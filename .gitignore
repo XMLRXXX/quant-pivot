@@ -1,0 +1,24 @@
+# Build output & local binaries
+dist/
+*.exe
+*.dll
+*.pdb
+*.lnk
+
+# User data & secrets (never commit)
+*.key
+config.json
+portfolio.json
+watchlist.json
+plan.json
+data/
+docs/sample_snapshot.json
+docs/holdings_*
+docs/开发聊天整理.md
+
+# IDE / temp
+.vs/
+bin/
+obj/
+*.user
+*.tmp

@@ -1,0 +1,1150 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Threading;
+
+namespace QuantPivot
+{
+    // ======================= v2.2 K-line data =======================
+
+    class Bar
+    {
+        public string date;
+        public double open, high, low, close, volume, amount, pct;
+        public Bar() { date = ""; open = high = low = close = volume = amount = pct = double.NaN; }
+    }
+
+    class KlineSeries
+    {
+        public bool ok;
+        public string error = "";
+        public string market = "";
+        public string code = "";
+        public string name = "";
+        public string period = "day";
+        public string source = "";
+        public List<Bar> bars = new List<Bar>();
+        public long fetchedAt;
+        public KlineSeries() { bars = new List<Bar>(); }
+    }
+
+    static class KlineService
+    {
+        public static string Dir
+        {
+            get { return Path.Combine(Store.DataRoot, "kline"); }
+        }
+
+        public static string PeriodLabel(string period)
+        {
+            if (period == "week") return "周K";
+            if (period == "month") return "月K";
+            if (period == "m60") return "60分";
+            return "日K";
+        }
+
+        public static string MarketForCode(string code)
+        {
+            code = code ?? "";
+            if (code.StartsWith("5") || code.StartsWith("6") || code.StartsWith("9")) return "sh";
+            if (code.StartsWith("0") || code.StartsWith("1") || code.StartsWith("2") || code.StartsWith("3")) return "sz";
+            return "sh";
+        }
+
+        // 场外基金没有交易所K线，映射到对应场内ETF/指数代理（明确标注代理）
+        public static bool ResolveFundProxy(PortfolioFund f, out string market, out string code, out string label)
+        {
+            market = ""; code = ""; label = "";
+            if (f == null) return false;
+            if (!string.IsNullOrEmpty(f.etfCode))
+            {
+                code = f.etfCode.Trim();
+                market = MarketForCode(code);
+                label = code + " " + (string.IsNullOrEmpty(f.etfName) ? "对应ETF" : f.etfName);
+                return true;
+            }
+            if (f.code == "016452")
+            {
+                market = "sh"; code = "513100"; label = "513100 纳指ETF（代理）";
+                return true;
+            }
+            if (f.code == "011630")
+            {
+                market = "sz"; code = "159876"; label = "159876 有色ETF（代理）";
+                return true;
+            }
+            return false;
+        }
+
+        static int TtlSeconds(string period)
+        {
+            DateTime now = DateTime.Now;
+            bool weekday = now.DayOfWeek != DayOfWeek.Saturday && now.DayOfWeek != DayOfWeek.Sunday;
+            TimeSpan t = now.TimeOfDay;
+            if (weekday && t >= new TimeSpan(9, 10, 0) && t <= new TimeSpan(15, 20, 0)) return 180;
+            return 6 * 3600;
+        }
+
+        public static KlineSeries LoadOrFetch(string market, string code, string kind, string period, int count, bool force)
+        {
+            market = (market ?? "").ToLowerInvariant();
+            period = string.IsNullOrEmpty(period) ? "day" : period;
+            KlineSeries cached = LoadCache(market, code, period);
+            long nowUnix = UnixNow();
+            if (!force && cached != null && cached.ok && cached.bars.Count > 0 && nowUnix - cached.fetchedAt < TtlSeconds(period))
+                return cached;
+            KlineSeries s = Fetch(market, code, kind, period, count);
+            if (s.ok && s.bars.Count > 0)
+            {
+                SaveCache(s);
+                return s;
+            }
+            if (cached != null && cached.ok && cached.bars.Count > 0)
+            {
+                cached.error = "实时刷新失败，显示缓存：" + (s.error ?? "");
+                return cached;
+            }
+            return s;
+        }
+
+        public static KlineSeries Fetch(string market, string code, string kind, string period, int count)
+        {
+            KlineSeries s = new KlineSeries();
+            s.market = market ?? ""; s.code = code ?? ""; s.period = period ?? "day";
+            if (count <= 0) count = period == "m60" ? 120 : (period == "month" ? 60 : 160);
+            if (s.market == "us")
+            {
+                try { return FetchSinaUs(s, count); }
+                catch (Exception ex)
+                {
+                    KlineSeries fail = new KlineSeries();
+                    fail.market = s.market; fail.code = s.code; fail.period = s.period;
+                    fail.ok = false; fail.error = "新浪美股K线：" + ex.Message;
+                    return fail;
+                }
+            }
+            try { s = FetchTencent(s, count); }
+            catch (Exception ex) { s = new KlineSeries(); s.market = market ?? ""; s.code = code ?? ""; s.period = period ?? "day"; s.error = ex.Message; }
+            if (s.ok && s.bars.Count > 0) return s;
+            if (period == "day" || period == "m60")
+            {
+                try
+                {
+                    KlineSeries s2 = FetchSina(s, count);
+                    if (s2.ok && s2.bars.Count > 0) return s2;
+                }
+                catch (Exception ex2) { s.error = (s.error ?? "") + " / 新浪：" + ex2.Message; }
+            }
+            if (string.IsNullOrEmpty(s.error)) s.error = "无K线数据";
+            return s;
+        }
+
+        static KlineSeries FetchTencent(KlineSeries s, int count)
+        {
+            string sym = s.market + s.code;
+            string url;
+            string arrKey;
+            if (s.period == "m60")
+            {
+                url = "https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=" + sym + ",m60,," + count;
+                arrKey = "m60";
+            }
+            else
+            {
+                url = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=" + sym + "," + s.period + ",,," + count + ",qfq";
+                arrKey = "qfq" + s.period;
+            }
+            string txt = Api.GetText(url, Encoding.UTF8, "https://gu.qq.com/");
+            Dictionary<string, object> root = Api.ParseJson(txt);
+            Dictionary<string, object> data = J.D(root == null ? null : root["data"]);
+            Dictionary<string, object> symObj = J.D(data == null ? null : data[sym]);
+            if (symObj == null) { s.ok = false; s.error = "腾讯K线无数据"; return s; }
+            IList arr = null;
+            if (symObj.ContainsKey(arrKey)) arr = J.L(symObj[arrKey]);
+            if (arr == null && symObj.ContainsKey(s.period)) arr = J.L(symObj[s.period]);
+            if (arr == null && symObj.ContainsKey("qfqday")) arr = J.L(symObj["qfqday"]);
+            if (arr == null && symObj.ContainsKey("day")) arr = J.L(symObj["day"]);
+            if (arr == null && s.period == "week" && symObj.ContainsKey("qfqweek")) arr = J.L(symObj["qfqweek"]);
+            if (arr == null && s.period == "month" && symObj.ContainsKey("qfqmonth")) arr = J.L(symObj["qfqmonth"]);
+            if (arr == null || arr.Count == 0) { s.ok = false; s.error = "腾讯K线为空"; return s; }
+            List<Bar> bars = new List<Bar>();
+            HashSet<string> seen = new HashSet<string>();
+            foreach (object o in arr)
+            {
+                IList row = o as IList;
+                if (row == null || row.Count < 6) continue;
+                Bar b = new Bar();
+                string rawDate = Convert.ToString(row[0], CultureInfo.InvariantCulture);
+                if (s.period == "m60" && rawDate.Length >= 12)
+                    b.date = rawDate.Substring(0, 4) + "-" + rawDate.Substring(4, 2) + "-" + rawDate.Substring(6, 2) + " " + rawDate.Substring(8, 2) + ":" + rawDate.Substring(10, 2);
+                else
+                    b.date = rawDate;
+                b.open = ParseD(row[1], double.NaN);
+                b.close = ParseD(row[2], double.NaN);
+                b.high = ParseD(row[3], double.NaN);
+                b.low = ParseD(row[4], double.NaN);
+                b.volume = ParseD(row[5], 0);
+                b.amount = row.Count > 6 ? ParseD(row[6], 0) : 0;
+                if (double.IsNaN(b.open) || double.IsNaN(b.close) || double.IsNaN(b.high) || double.IsNaN(b.low)) continue;
+                if (seen.Contains(b.date)) continue;
+                seen.Add(b.date);
+                bars.Add(b);
+            }
+            bars.Sort(delegate(Bar a, Bar b) { return string.CompareOrdinal(a.date, b.date); });
+            for (int i = 0; i < bars.Count; i++)
+            {
+                if (i == 0) bars[i].pct = double.NaN;
+                else if (bars[i - 1].close > 0) bars[i].pct = (bars[i].close / bars[i - 1].close - 1) * 100.0;
+                if (bars[i].amount <= 0 && bars[i].volume > 0) bars[i].amount = bars[i].volume * bars[i].close * 100.0;
+            }
+            s.bars = bars; s.ok = bars.Count > 0; s.source = "腾讯K线"; s.fetchedAt = UnixNow(); s.error = "";
+            return s;
+        }
+
+        static KlineSeries FetchSina(KlineSeries s, int count)
+        {
+            KlineSeries r = new KlineSeries();
+            r.market = s.market; r.code = s.code; r.period = s.period;
+            string sym = s.market + s.code;
+            string scale = s.period == "m60" ? "60" : "240";
+            string url = "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=" + sym + "&scale=" + scale + "&ma=no&datalen=" + count;
+            string txt = Api.GetText(url, Encoding.UTF8, "https://finance.sina.com.cn/");
+            object parsed = Api.DeserializeAny(txt);
+            IList arr = parsed as IList;
+            if (arr == null || arr.Count == 0) { r.ok = false; r.error = "新浪K线为空"; return r; }
+            List<Bar> bars = new List<Bar>();
+            HashSet<string> seen = new HashSet<string>();
+            foreach (object o in arr)
+            {
+                Dictionary<string, object> d = o as Dictionary<string, object>;
+                if (d == null) continue;
+                Bar b = new Bar();
+                b.date = J.FS(d, "day");
+                b.open = J.F(d, "open"); b.high = J.F(d, "high"); b.low = J.F(d, "low"); b.close = J.F(d, "close");
+                b.volume = J.F(d, "volume"); b.amount = 0;
+                if (string.IsNullOrEmpty(b.date) || double.IsNaN(b.close)) continue;
+                if (seen.Contains(b.date)) continue;
+                seen.Add(b.date);
+                bars.Add(b);
+            }
+            bars.Sort(delegate(Bar a, Bar b) { return string.CompareOrdinal(a.date, b.date); });
+            for (int i = 0; i < bars.Count; i++)
+            {
+                if (i == 0) bars[i].pct = double.NaN;
+                else if (bars[i - 1].close > 0) bars[i].pct = (bars[i].close / bars[i - 1].close - 1) * 100.0;
+            }
+            r.bars = bars; r.ok = bars.Count > 0; r.source = "新浪K线"; r.fetchedAt = UnixNow(); r.error = "";
+            return r;
+        }
+
+        static KlineSeries FetchSinaUs(KlineSeries s, int count)
+        {
+            KlineSeries r = new KlineSeries();
+            r.market = "us"; r.code = s.code; r.period = s.period;
+            if (s.period == "m60") { r.ok = false; r.error = "美股暂无60分钟K线，请切换日K/周K/月K"; return r; }
+            string c = (s.code ?? "").ToUpperInvariant();
+            string sym = c == "NDX" ? ".NDX" : (c == "SPX" ? ".INX" : (c == "DJI" ? ".DJI" : (c == "IXIC" ? ".IXIC" : c)));
+            string varName = "_" + c.Replace(".", "");
+            string url = "https://stock.finance.sina.com.cn/usstock/api/jsonp_v2.php/var%20" + varName + "/US_MinKService.getDailyK?symbol=" + Uri.EscapeDataString(sym) + "&___qn=3";
+            string txt = Api.GetText(url, Encoding.UTF8, "https://finance.sina.com.cn/");
+            int l = txt.IndexOf('['); int h = txt.LastIndexOf(']');
+            if (l < 0 || h <= l) { r.ok = false; r.error = "新浪美股K线为空"; return r; }
+            object parsed = Api.DeserializeAny(txt.Substring(l, h - l + 1));
+            IList arr = parsed as IList;
+            if (arr == null || arr.Count == 0) { r.ok = false; r.error = "新浪美股K线为空"; return r; }
+            List<Bar> daily = new List<Bar>();
+            foreach (object o in arr)
+            {
+                Dictionary<string, object> d = o as Dictionary<string, object>;
+                if (d == null) continue;
+                Bar b = new Bar();
+                b.date = J.FS(d, "d");
+                b.open = J.F(d, "o"); b.high = J.F(d, "h"); b.low = J.F(d, "l"); b.close = J.F(d, "c");
+                b.volume = J.F(d, "v"); b.amount = double.NaN;
+                if (b.date.Length < 10 || double.IsNaN(b.close) || double.IsNaN(b.open)) continue;
+                b.date = b.date.Substring(0, 10);
+                daily.Add(b);
+            }
+            if (daily.Count == 0) { r.ok = false; r.error = "新浪美股K线为空"; return r; }
+            daily.Sort(delegate(Bar a, Bar b) { return string.CompareOrdinal(a.date, b.date); });
+            List<Bar> bars = new List<Bar>();
+            if (s.period == "day")
+            {
+                int from = Math.Max(0, daily.Count - count);
+                for (int i = from; i < daily.Count; i++) bars.Add(daily[i]);
+            }
+            else
+            {
+                Dictionary<string, Bar> groups = new Dictionary<string, Bar>();
+                List<string> order = new List<string>();
+                foreach (Bar b in daily)
+                {
+                    DateTime dt;
+                    if (!DateTime.TryParseExact(b.date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out dt)) continue;
+                    string key = s.period == "month" ? dt.ToString("yyyy-MM") : (dt.Year.ToString("0000") + "-W" + System.Globalization.CultureInfo.InvariantCulture.Calendar.GetWeekOfYear(dt, System.Globalization.CalendarWeekRule.FirstFourDayWeek, DayOfWeek.Monday).ToString("00"));
+                    Bar g;
+                    if (!groups.TryGetValue(key, out g))
+                    {
+                        g = new Bar();
+                        g.date = b.date; g.open = b.open; g.high = b.high; g.low = b.low; g.close = b.close; g.volume = b.volume;
+                        groups[key] = g; order.Add(key);
+                    }
+                    else
+                    {
+                        g.date = b.date;
+                        g.high = Math.Max(g.high, b.high);
+                        g.low = Math.Min(g.low, b.low);
+                        g.close = b.close;
+                        g.volume += b.volume;
+                    }
+                }
+                int from = Math.Max(0, order.Count - count);
+                for (int i = from; i < order.Count; i++) bars.Add(groups[order[i]]);
+            }
+            for (int i = 0; i < bars.Count; i++)
+            {
+                if (i == 0) bars[i].pct = double.NaN;
+                else if (bars[i - 1].close > 0) bars[i].pct = (bars[i].close / bars[i - 1].close - 1) * 100.0;
+            }
+            r.bars = bars; r.ok = bars.Count > 0; r.source = "新浪美股K线"; r.fetchedAt = UnixNow(); r.error = "";
+            return r;
+        }
+
+        static double ParseD(object o, double fallback)
+        {
+            double v;
+            string t = Convert.ToString(o, CultureInfo.InvariantCulture);
+            if (double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out v)) return v;
+            return fallback;
+        }
+
+        static long UnixNow()
+        {
+            return (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+        }
+
+        public static string CachePath(string market, string code, string period)
+        {
+            return Path.Combine(Dir, (market + "_" + code + "_" + period + ".json").ToLowerInvariant());
+        }
+
+        static KlineSeries LoadCache(string market, string code, string period)
+        {
+            try
+            {
+                string p = CachePath(market, code, period);
+                if (!File.Exists(p)) return null;
+                return Api.Deserialize<KlineSeries>(File.ReadAllText(p, Encoding.UTF8));
+            }
+            catch { return null; }
+        }
+
+        static void SaveCache(KlineSeries s)
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                File.WriteAllText(CachePath(s.market, s.code, s.period), Api.Serialize(s), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+    }
+
+    // ======================= quote extension: valuation / turnover =======================
+
+    class StockProfile
+    {
+        public bool ok;
+        public double pe = double.NaN, pb = double.NaN, turnover = double.NaN, volRatio = double.NaN;
+        public double totalMv = double.NaN, floatMv = double.NaN; // 亿元
+        public double high52 = double.NaN, low52 = double.NaN, limitUp = double.NaN, limitDown = double.NaN, amplitude = double.NaN;
+        public string source = "";
+    }
+
+    static class StockProfileService
+    {
+        class Entry { public StockProfile p; public DateTime at; }
+        static readonly Dictionary<string, Entry> cache = new Dictionary<string, Entry>();
+        static readonly object sync = new object();
+
+        static double D(string[] f, int i)
+        {
+            double v;
+            if (f == null || i < 0 || i >= f.Length) return double.NaN;
+            if (double.TryParse((f[i] ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v)) return v;
+            return double.NaN;
+        }
+
+        public static StockProfile Fetch(string market, string code, string kind)
+        {
+            string key = market + code;
+            lock (sync)
+            {
+                Entry e;
+                if (cache.TryGetValue(key, out e) && (DateTime.Now - e.at).TotalSeconds < 90) return e.p;
+            }
+            StockProfile p = new StockProfile();
+            p.source = "腾讯行情";
+            if (market == "jj") { p.ok = false; return p; }
+            try
+            {
+                string url = "https://qt.gtimg.cn/q=" + MarketQuoteService.TencentSymbol(market, code);
+                string txt = Api.GetText(url, Encoding.GetEncoding("gbk"), "https://gu.qq.com/");
+                int a = txt.IndexOf("=\"");
+                if (a >= 0)
+                {
+                    int b = txt.IndexOf('"', a + 2);
+                    if (b > a)
+                    {
+                        string[] f = txt.Substring(a + 2, b - a - 2).Split('~');
+                        if (f.Length > 50)
+                        {
+                            if (market == "us")
+                            {
+                                p.turnover = D(f, 38); p.pe = D(f, 39); p.amplitude = D(f, 43);
+                                p.floatMv = D(f, 44); p.totalMv = D(f, 45);
+                                p.high52 = D(f, 48); p.low52 = D(f, 49);
+                                p.source = "腾讯美股";
+                                p.ok = true;
+                            }
+                            else
+                            {
+                                p.turnover = D(f, 38); p.pe = D(f, 39); p.amplitude = D(f, 43);
+                                p.floatMv = D(f, 44); p.totalMv = D(f, 45); p.pb = D(f, 46);
+                                p.limitUp = D(f, 47); p.limitDown = D(f, 48); p.volRatio = D(f, 49);
+                                if (f.Length > 66) { p.high52 = D(f, 65); p.low52 = D(f, 66); }
+                                if (double.IsNaN(p.high52) && f.Length > 84) p.high52 = D(f, 84);
+                                p.ok = true;
+                            }
+                        }
+                    }
+                }
+            }
+            catch { p.ok = false; }
+            lock (sync) { cache[key] = new Entry { p = p, at = DateTime.Now }; }
+            return p;
+        }
+    }
+
+    // ======================= macro strip =======================
+
+    class MacroQuote
+    {
+        public string name = "";
+        public double price = double.NaN, pct = double.NaN;
+        public string text = "";
+    }
+
+    static class MacroService
+    {
+        static List<MacroQuote> cached = new List<MacroQuote>();
+        static DateTime cachedAt = DateTime.MinValue;
+        static readonly object sync = new object();
+
+        public static List<MacroQuote> Fetch()
+        {
+            lock (sync)
+            {
+                if ((DateTime.Now - cachedAt).TotalSeconds < 90 && cached.Count > 0) return new List<MacroQuote>(cached);
+            }
+            List<MacroQuote> list = new List<MacroQuote>();
+            try
+            {
+                string url = "https://qt.gtimg.cn/q=usNDX,usINX,us.DJI,hf_GC,hf_CAD";
+                string txt = Api.GetText(url, Encoding.GetEncoding("gbk"), "https://gu.qq.com/");
+                foreach (string raw in txt.Split(';'))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0) continue;
+                    int eq = line.IndexOf('='); if (eq < 0) continue;
+                    string key = line.Substring(0, eq).Trim();
+                    if (key.StartsWith("v_")) key = key.Substring(2);
+                    int a = line.IndexOf('"'); int b = line.LastIndexOf('"');
+                    if (a < 0 || b <= a) continue;
+                    string body = line.Substring(a + 1, b - a - 1);
+                    string[] f = body.Split('~');
+                    MacroQuote m = new MacroQuote();
+                    if (key.StartsWith("us"))
+                    {
+                        if (f.Length < 33) continue;
+                        m.name = key == "usNDX" ? "纳指100" : ((key == "usINX" || key == "usSPX") ? "标普500" : (key == "us.DJI" ? "道琼斯" : key));
+                        m.price = D(f, 3); m.pct = D(f, 32);
+                        m.text = m.price.ToString("N0", CultureInfo.InvariantCulture);
+                    }
+                    else if (key.StartsWith("hf_"))
+                    {
+                        string[] p = body.Split(',');
+                        if (p.Length < 2) continue;
+                        m.name = key == "hf_GC" ? "COMEX黄金" : (key == "hf_CAD" ? "COMEX铜" : (key == "hf_CL" ? "NYMEX原油" : key));
+                        m.price = D(p, 0); m.pct = D(p, 1);
+                        m.text = m.price.ToString("N2", CultureInfo.InvariantCulture);
+                    }
+                    if (string.IsNullOrEmpty(m.name) || double.IsNaN(m.price)) continue;
+                    list.Add(m);
+                }
+            }
+            catch { }
+            if (list.Count > 0)
+            {
+                lock (sync) { cached = new List<MacroQuote>(list); cachedAt = DateTime.Now; }
+            }
+            return list;
+        }
+
+        static double D(string[] f, int i)
+        {
+            double v;
+            if (f == null || i < 0 || i >= f.Length) return double.NaN;
+            if (double.TryParse((f[i] ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v)) return v;
+            return double.NaN;
+        }
+    }
+
+    // ======================= US market snapshot =======================
+
+    class UsQuote
+    {
+        public string code = "", symbol = "", name = "", kind = "stock";
+        public double price = double.NaN, pct = double.NaN, change = double.NaN;
+        public string timeText = "";
+        public bool ok;
+    }
+
+    static class UsMarketService
+    {
+        static List<UsQuote> cached = new List<UsQuote>();
+        static DateTime cachedAt = DateTime.MinValue;
+        static readonly object sync = new object();
+        public static readonly string[] Codes = { "NDX", "SPX", "DJI", "NVDA", "AAPL", "TSLA", "MSFT" };
+
+        public static string NameOf(string code)
+        {
+            switch ((code ?? "").ToUpperInvariant())
+            {
+                case "NDX": return "纳斯达克100";
+                case "SPX": return "标普500";
+                case "DJI": return "道琼斯";
+                case "NVDA": return "英伟达";
+                case "AAPL": return "苹果";
+                case "TSLA": return "特斯拉";
+                case "MSFT": return "微软";
+                case "IXIC": return "纳斯达克";
+                default: return code;
+            }
+        }
+
+        public static string KindOf(string code)
+        {
+            string c = (code ?? "").ToUpperInvariant();
+            return (c == "NDX" || c == "SPX" || c == "DJI" || c == "IXIC") ? "index" : "stock";
+        }
+
+        public static string LabelOf(string code)
+        {
+            return KindOf(code) == "index" ? "美股指数" : "美股";
+        }
+
+        public static List<UsQuote> Fetch(bool force)
+        {
+            lock (sync)
+            {
+                if (!force && cached.Count > 0 && (DateTime.Now - cachedAt).TotalSeconds < 60) return new List<UsQuote>(cached);
+            }
+            List<UsQuote> list = new List<UsQuote>();
+            try
+            {
+                string url = "https://qt.gtimg.cn/q=usNDX,usINX,us.DJI,usNVDA,usAAPL,usTSLA,usMSFT";
+                string txt = Api.GetText(url, Encoding.GetEncoding("gbk"), "https://gu.qq.com/");
+                Dictionary<string, UsQuote> map = new Dictionary<string, UsQuote>();
+                foreach (string raw in txt.Split(';'))
+                {
+                    string line = raw.Trim();
+                    if (line.Length == 0) continue;
+                    int eq = line.IndexOf('='); if (eq < 0) continue;
+                    string key = line.Substring(0, eq).Trim();
+                    if (key.StartsWith("v_")) key = key.Substring(2);
+                    int a = line.IndexOf('"'); int b = line.LastIndexOf('"');
+                    if (a < 0 || b <= a) continue;
+                    string[] f = line.Substring(a + 1, b - a - 1).Split('~');
+                    if (f.Length < 33) continue;
+                    string code = key == "usINX" ? "SPX" : (key == "us.DJI" ? "DJI" : (key.StartsWith("us") ? key.Substring(2).ToUpperInvariant() : key.ToUpperInvariant()));
+                    UsQuote u = new UsQuote();
+                    u.code = code; u.symbol = key; u.name = NameOf(code); u.kind = KindOf(code);
+                    u.price = D(f, 3); u.pct = D(f, 32); u.change = D(f, 31);
+                    u.timeText = f.Length > 30 ? f[30].Trim() : "";
+                    u.ok = !double.IsNaN(u.price) && u.price > 0;
+                    if (u.name == code && f.Length > 1 && f[1].Trim().Length > 0) u.name = f[1].Trim();
+                    map[code] = u;
+                }
+                foreach (string c in Codes)
+                {
+                    UsQuote u;
+                    if (map.TryGetValue(c, out u)) list.Add(u);
+                }
+            }
+            catch { }
+            if (list.Count > 0)
+            {
+                lock (sync) { cached = new List<UsQuote>(list); cachedAt = DateTime.Now; }
+            }
+            return list;
+        }
+
+        static double D(string[] f, int i)
+        {
+            double v;
+            if (f == null || i < 0 || i >= f.Length) return double.NaN;
+            if (double.TryParse((f[i] ?? "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v)) return v;
+            return double.NaN;
+        }
+    }
+
+    // ======================= indicators & quant engine =======================
+
+    class SignalPoint
+    {
+        public int index;
+        public string kind; // B / S
+        public string reason = "";
+    }
+
+    class TechSnapshot
+    {
+        public bool ok;
+        public int bars;
+        public string error = "";
+        public double close = double.NaN, ma5 = double.NaN, ma10 = double.NaN, ma20 = double.NaN, ma60 = double.NaN;
+        public double rsi14 = double.NaN, macdDif = double.NaN, macdDea = double.NaN, macdHist = double.NaN;
+        public double kdjK = double.NaN, kdjD = double.NaN, kdjJ = double.NaN;
+        public double bollUp = double.NaN, bollMid = double.NaN, bollLow = double.NaN;
+        public double atr14 = double.NaN, atrPct = double.NaN, volRatio = double.NaN, obvTrend = double.NaN;
+        public double high20 = double.NaN, low20 = double.NaN, drawFromHigh20 = double.NaN;
+        public double rs20 = double.NaN; // 相对沪深300的20日超额(%)
+        public int score = 50;
+        public string rating = "—";
+        public string action = "观察";
+        public string summary = "";
+        public List<string> signals = new List<string>();
+    }
+
+    class RiskSummary
+    {
+        public bool ok;
+        public string error = "";
+        public int days;
+        public double annVol = double.NaN, maxDrawdown = double.NaN, annReturn = double.NaN, sharpe = double.NaN;
+        public double concentration = double.NaN, top5 = double.NaN, overlapExposure = double.NaN;
+        public List<double> equity = new List<double>();
+    }
+
+    class BacktestResult
+    {
+        public bool ok;
+        public string error = "";
+        public string strategy = "";
+        public string name = "";
+        public int days, trades;
+        public double totalReturn = double.NaN, annReturn = double.NaN, maxDrawdown = double.NaN, sharpe = double.NaN, winRate = double.NaN;
+        public double benchReturn = double.NaN, benchMaxDrawdown = double.NaN;
+        public List<double> equity = new List<double>();
+        public List<double> bench = new List<double>();
+    }
+
+    class ScanSignal
+    {
+        public string market = "", code = "", name = "", typeLabel = "";
+        public int score = 50;
+        public string rating = "—";
+        public string action = "观察";
+        public double price = double.NaN;
+        public string reason = "";
+        public bool ok;
+    }
+
+    static class Quant
+    {
+        public static double Last(double[] a)
+        {
+            if (a == null) return double.NaN;
+            for (int i = a.Length - 1; i >= 0; i--) if (!double.IsNaN(a[i])) return a[i];
+            return double.NaN;
+        }
+
+        public static double[] SMA(double[] src, int n)
+        {
+            double[] r = new double[src.Length];
+            for (int i = 0; i < r.Length; i++) r[i] = double.NaN;
+            if (n <= 0) return r;
+            double sum = 0;
+            for (int i = 0; i < src.Length; i++)
+            {
+                sum += src[i];
+                if (i >= n) sum -= src[i - n];
+                if (i >= n - 1) r[i] = sum / n;
+            }
+            return r;
+        }
+
+        public static double[] EMA(double[] src, int n)
+        {
+            double[] r = new double[src.Length];
+            for (int i = 0; i < r.Length; i++) r[i] = double.NaN;
+            if (src.Length == 0) return r;
+            double k = 2.0 / (n + 1.0);
+            r[0] = src[0];
+            for (int i = 1; i < src.Length; i++) r[i] = src[i] * k + r[i - 1] * (1 - k);
+            return r;
+        }
+
+        public static double[] Closes(List<Bar> bars)
+        {
+            double[] c = new double[bars == null ? 0 : bars.Count];
+            for (int i = 0; i < c.Length; i++) c[i] = bars[i].close;
+            return c;
+        }
+
+        public static void MACD(List<Bar> bars, out double[] dif, out double[] dea, out double[] hist)
+        {
+            double[] c = Closes(bars);
+            double[] e12 = EMA(c, 12), e26 = EMA(c, 26);
+            dif = new double[c.Length];
+            for (int i = 0; i < c.Length; i++) dif[i] = e12[i] - e26[i];
+            dea = EMA(dif, 9);
+            hist = new double[c.Length];
+            for (int i = 0; i < c.Length; i++) hist[i] = (dif[i] - dea[i]) * 2.0;
+        }
+
+        public static double[] RSI(List<Bar> bars, int n)
+        {
+            int len = bars == null ? 0 : bars.Count;
+            double[] r = new double[len];
+            for (int i = 0; i < len; i++) r[i] = double.NaN;
+            if (len <= n) return r;
+            double gain = 0, loss = 0;
+            for (int i = 1; i <= n; i++)
+            {
+                double ch = bars[i].close - bars[i - 1].close;
+                if (ch > 0) gain += ch; else loss -= ch;
+            }
+            double ag = gain / n, al = loss / n;
+            r[n] = al <= 1e-12 ? 100 : 100 - 100 / (1 + ag / al);
+            for (int i = n + 1; i < len; i++)
+            {
+                double ch = bars[i].close - bars[i - 1].close;
+                double g = ch > 0 ? ch : 0, l = ch < 0 ? -ch : 0;
+                ag = (ag * (n - 1) + g) / n;
+                al = (al * (n - 1) + l) / n;
+                r[i] = al <= 1e-12 ? 100 : 100 - 100 / (1 + ag / al);
+            }
+            return r;
+        }
+
+        public static void KDJ(List<Bar> bars, out double[] k, out double[] d, out double[] j)
+        {
+            int len = bars == null ? 0 : bars.Count;
+            k = new double[len]; d = new double[len]; j = new double[len];
+            double kv = 50, dv = 50;
+            for (int i = 0; i < len; i++)
+            {
+                int s = Math.Max(0, i - 8);
+                double hh = double.MinValue, ll = double.MaxValue;
+                for (int x = s; x <= i; x++) { if (bars[x].high > hh) hh = bars[x].high; if (bars[x].low < ll) ll = bars[x].low; }
+                double rsv = hh - ll > 1e-12 ? (bars[i].close - ll) / (hh - ll) * 100.0 : 50;
+                if (i == 0) { kv = 50; dv = 50; }
+                kv = kv * 2 / 3 + rsv / 3;
+                dv = dv * 2 / 3 + kv / 3;
+                k[i] = kv; d[i] = dv; j[i] = 3 * kv - 2 * dv;
+            }
+        }
+
+        public static void BOLL(List<Bar> bars, out double[] up, out double[] mid, out double[] low)
+        {
+            int len = bars == null ? 0 : bars.Count;
+            up = new double[len]; mid = new double[len]; low = new double[len];
+            for (int i = 0; i < len; i++)
+            {
+                up[i] = mid[i] = low[i] = double.NaN;
+                if (i < 19) continue;
+                double sum = 0;
+                for (int x = i - 19; x <= i; x++) sum += bars[x].close;
+                double m = sum / 20.0, var = 0;
+                for (int x = i - 19; x <= i; x++) { double df = bars[x].close - m; var += df * df; }
+                double sd = Math.Sqrt(var / 20.0);
+                mid[i] = m; up[i] = m + 2 * sd; low[i] = m - 2 * sd;
+            }
+        }
+
+        public static double[] ATR(List<Bar> bars, int n)
+        {
+            int len = bars == null ? 0 : bars.Count;
+            double[] r = new double[len];
+            for (int i = 0; i < len; i++) r[i] = double.NaN;
+            double sum = 0;
+            for (int i = 0; i < len; i++)
+            {
+                double tr;
+                if (i == 0) tr = bars[i].high - bars[i].low;
+                else tr = Math.Max(bars[i].high - bars[i].low, Math.Max(Math.Abs(bars[i].high - bars[i - 1].close), Math.Abs(bars[i].low - bars[i - 1].close)));
+                sum += tr;
+                if (i >= n) sum -= (i - n == 0 ? bars[0].high - bars[0].low : Math.Max(bars[i - n].high - bars[i - n].low, Math.Max(Math.Abs(bars[i - n].high - bars[i - n - 1].close), Math.Abs(bars[i - n].low - bars[i - n - 1].close))));
+                if (i >= n - 1) r[i] = sum / n;
+            }
+            return r;
+        }
+
+        public static double[] OBV(List<Bar> bars)
+        {
+            int len = bars == null ? 0 : bars.Count;
+            double[] r = new double[len];
+            double acc = 0;
+            for (int i = 0; i < len; i++)
+            {
+                if (i > 0)
+                {
+                    if (bars[i].close > bars[i - 1].close) acc += bars[i].volume;
+                    else if (bars[i].close < bars[i - 1].close) acc -= bars[i].volume;
+                }
+                r[i] = acc;
+            }
+            return r;
+        }
+
+        public static TechSnapshot Analyze(List<Bar> bars, List<Bar> bench)
+        {
+            TechSnapshot t = new TechSnapshot();
+            if (bars == null || bars.Count < 20) { t.ok = false; t.error = "K线不足20根，无法计算指标"; return t; }
+            t.ok = true; t.bars = bars.Count;
+            int n = bars.Count;
+            double[] c = Closes(bars);
+            double[] ma5 = SMA(c, 5), ma10 = SMA(c, 10), ma20 = SMA(c, 20), ma60 = SMA(c, 60);
+            t.close = c[n - 1]; t.ma5 = ma5[n - 1]; t.ma10 = ma10[n - 1]; t.ma20 = ma20[n - 1]; t.ma60 = ma60[n - 1];
+            double[] dif, dea, hist; MACD(bars, out dif, out dea, out hist);
+            t.macdDif = dif[n - 1]; t.macdDea = dea[n - 1]; t.macdHist = hist[n - 1];
+            double[] rsi = RSI(bars, 14); t.rsi14 = rsi[n - 1];
+            double[] k, d, j; KDJ(bars, out k, out d, out j);
+            t.kdjK = k[n - 1]; t.kdjD = d[n - 1]; t.kdjJ = j[n - 1];
+            double[] bu, bm, bl; BOLL(bars, out bu, out bm, out bl);
+            t.bollUp = bu[n - 1]; t.bollMid = bm[n - 1]; t.bollLow = bl[n - 1];
+            double[] atr = ATR(bars, 14); t.atr14 = atr[n - 1]; t.atrPct = c[n - 1] > 0 ? t.atr14 / c[n - 1] * 100 : double.NaN;
+            double vsum = 0; int vcnt = 0;
+            for (int i = Math.Max(0, n - 6); i < n - 1; i++) { if (bars[i].volume > 0) { vsum += bars[i].volume; vcnt++; } }
+            t.volRatio = (vcnt > 0 && bars[n - 1].volume > 0) ? bars[n - 1].volume / (vsum / vcnt) : double.NaN;
+            double[] obv = OBV(bars);
+            t.obvTrend = n >= 6 ? obv[n - 1] - obv[n - 6] : 0;
+            double hh = double.MinValue, ll = double.MaxValue;
+            for (int i = Math.Max(0, n - 20); i < n; i++) { if (bars[i].high > hh) hh = bars[i].high; if (bars[i].low < ll) ll = bars[i].low; }
+            t.high20 = hh; t.low20 = ll;
+            t.drawFromHigh20 = hh > 0 ? (c[n - 1] / hh - 1) * 100 : double.NaN;
+            if (bench != null && bench.Count >= 21 && n >= 21)
+            {
+                double bNow = bench[bench.Count - 1].close, bPrev = bench[bench.Count - 21].close;
+                if (bPrev > 0 && c[n - 21] > 0)
+                    t.rs20 = (c[n - 1] / c[n - 21] - 1) * 100 - (bNow / bPrev - 1) * 100;
+            }
+            int sc = 50;
+            if (c[n - 1] > ma20[n - 1]) sc += 10; else sc -= 8;
+            if (ma5[n - 1] > ma20[n - 1]) sc += 6;
+            if (!double.IsNaN(ma60[n - 1])) { if (ma20[n - 1] > ma60[n - 1]) sc += 6; else sc -= 4; }
+            if (hist[n - 1] > 0) sc += 8; else sc -= 6;
+            if (dif[n - 1] > dea[n - 1]) sc += 4;
+            if (!double.IsNaN(t.rsi14))
+            {
+                if (t.rsi14 >= 45 && t.rsi14 <= 70) sc += 6;
+                else if (t.rsi14 > 75) sc -= 8;
+                else if (t.rsi14 < 30) sc += 4;
+            }
+            if (k[n - 1] > d[n - 1]) sc += 4;
+            if (!double.IsNaN(t.volRatio) && t.volRatio > 1.2) sc += 4;
+            if (!double.IsNaN(t.bollMid) && c[n - 1] > t.bollMid) sc += 4;
+            t.score = Math.Max(0, Math.Min(100, sc));
+            t.rating = t.score >= 70 ? "偏多" : (t.score <= 40 ? "偏空" : "中性");
+
+            t.action = "持有";
+            double pctLast = bars[n - 1].pct;
+            if (c[n - 1] < ma20[n - 1] && hist[n - 1] < 0)
+            {
+                t.action = "止损减仓";
+                t.signals.Add("跌破MA20且MACD走弱");
+                t.summary = "收盘 " + c[n - 1].ToString("F2", CultureInfo.InvariantCulture) + " < MA20 " + ma20[n - 1].ToString("F2", CultureInfo.InvariantCulture) + "，DIF " + dif[n - 1].ToString("F3", CultureInfo.InvariantCulture) + " < DEA " + dea[n - 1].ToString("F3", CultureInfo.InvariantCulture);
+            }
+            else if (!double.IsNaN(t.rsi14) && t.rsi14 > 75)
+            {
+                t.action = "止盈减仓"; t.signals.Add("RSI14 超买（>75）");
+                t.summary = "RSI14 " + t.rsi14.ToString("F1", CultureInfo.InvariantCulture) + " 超买，按纪律止盈 50%";
+            }
+            else if (!double.IsNaN(t.drawFromHigh20) && t.drawFromHigh20 < -5 && c[n - 1] < ma10[n - 1])
+            {
+                t.action = "止盈减仓"; t.signals.Add("较20日高点回撤>5%且跌破MA10");
+                t.summary = "较20日高点回撤 " + t.drawFromHigh20.ToString("F1", CultureInfo.InvariantCulture) + "%，收盘跌破 MA10 " + ma10[n - 1].ToString("F2", CultureInfo.InvariantCulture);
+            }
+            else if (c[n - 1] > ma20[n - 1] && hist[n - 1] > 0)
+            {
+                t.action = "持有"; t.signals.Add("站上MA20且MACD多头");
+                t.summary = "趋势向上：收盘 " + c[n - 1].ToString("F2", CultureInfo.InvariantCulture) + " > MA20 " + ma20[n - 1].ToString("F2", CultureInfo.InvariantCulture) + "，MACD 红柱";
+            }
+            else
+            {
+                t.action = "观察"; t.signals.Add("均线附近整理");
+                t.summary = "多空信号不充分，等待趋势确认";
+            }
+            if (pctLast > 1 && !double.IsNaN(t.volRatio) && t.volRatio > 1.5) t.signals.Add("放量上攻");
+            if (!double.IsNaN(t.bollUp) && c[n - 1] > t.bollUp) t.signals.Add("突破布林上轨");
+            if (!double.IsNaN(t.bollLow) && c[n - 1] < t.bollLow) t.signals.Add("跌破布林下轨");
+            return t;
+        }
+
+        public static List<SignalPoint> Markers(List<Bar> bars)
+        {
+            List<SignalPoint> pts = new List<SignalPoint>();
+            if (bars == null || bars.Count < 25) return pts;
+            double[] c = Closes(bars);
+            double[] ma20 = SMA(c, 20);
+            double[] dif, dea, hist;
+            MACD(bars, out dif, out dea, out hist);
+            for (int i = 21; i < bars.Count; i++)
+            {
+                bool prevUp = c[i - 1] > ma20[i - 1] && hist[i - 1] > 0;
+                bool nowUp = c[i] > ma20[i] && hist[i] > 0;
+                bool prevDn = c[i - 1] < ma20[i - 1] && hist[i - 1] < 0;
+                bool nowDn = c[i] < ma20[i] && hist[i] < 0;
+                if (!prevUp && nowUp)
+                {
+                    SignalPoint s = new SignalPoint(); s.index = i; s.kind = "B"; s.reason = "站上MA20+MACD翻红"; pts.Add(s);
+                }
+                else if (!prevDn && nowDn)
+                {
+                    SignalPoint s = new SignalPoint(); s.index = i; s.kind = "S"; s.reason = "跌破MA20+MACD走弱"; pts.Add(s);
+                }
+            }
+            if (pts.Count > 8) pts.RemoveRange(0, pts.Count - 8);
+            return pts;
+        }
+
+        public static double MaxDrawdown(List<double> eq)
+        {
+            if (eq == null || eq.Count == 0) return double.NaN;
+            double peak = eq[0], mdd = 0;
+            for (int i = 0; i < eq.Count; i++)
+            {
+                if (eq[i] > peak) peak = eq[i];
+                if (peak > 0)
+                {
+                    double dd = eq[i] / peak - 1;
+                    if (dd < mdd) mdd = dd;
+                }
+            }
+            return mdd * 100.0;
+        }
+
+        static double Std(double[] a)
+        {
+            if (a == null || a.Length < 2) return double.NaN;
+            double mean = 0; for (int i = 0; i < a.Length; i++) mean += a[i]; mean /= a.Length;
+            double var = 0; for (int i = 0; i < a.Length; i++) { double d = a[i] - mean; var += d * d; }
+            return Math.Sqrt(var / (a.Length - 1));
+        }
+
+        public static RiskSummary PortfolioRisk(PortfolioState st, List<KeyValuePair<string, List<Bar>>> seriesByFund)
+        {
+            RiskSummary r = new RiskSummary();
+            if (st == null || st.TotalAmount <= 0.01 || seriesByFund == null || seriesByFund.Count == 0) { r.ok = false; r.error = "暂无足够净值/代理K线数据"; return r; }
+            Dictionary<string, double> retSum = new Dictionary<string, double>();
+            Dictionary<string, int> retCnt = new Dictionary<string, int>();
+            double maxW = 0, top5 = 0;
+            List<double> ws = new List<double>();
+            foreach (KeyValuePair<string, List<Bar>> kv in seriesByFund)
+            {
+                List<Bar> bars = kv.Value;
+                if (bars == null || bars.Count < 25) continue;
+                double w = 0;
+                FundPosition fp = PortfolioStore.GetPosition(st, kv.Key);
+                if (fp != null) w = fp.amount / st.TotalAmount;
+                if (w <= 0) continue;
+                ws.Add(w);
+                if (w > maxW) maxW = w;
+                // 按每只基金最近交易日对齐到末尾（简化组合合成）
+                int start = Math.Max(1, bars.Count - 120);
+                double baseRet = 0;
+                for (int i = start; i < bars.Count; i++)
+                {
+                    if (bars[i - 1].close <= 0) continue;
+                    double ret = bars[i].close / bars[i - 1].close - 1;
+                    int idx = bars.Count - 1 - i; // 0 = latest
+                    baseRet += w * ret;
+                    double prev; int cnt;
+                    if (retSum.TryGetValue("d" + idx, out prev)) { retSum["d" + idx] = prev + w * ret; retCnt["d" + idx] = retCnt["d" + idx] + 1; }
+                    else { retSum["d" + idx] = w * ret; retCnt["d" + idx] = 1; }
+                }
+            }
+            if (ws.Count < 2) { r.ok = false; r.error = "代理K线不足，无法计算组合风险"; return r; }
+            ws.Sort(delegate(double a, double b) { return b.CompareTo(a); });
+            for (int i = 0; i < ws.Count && i < 5; i++) top5 += ws[i];
+            r.concentration = maxW * 100; r.top5 = top5 * 100;
+            List<int> idxs = new List<int>();
+            foreach (string k in retSum.Keys) idxs.Add(int.Parse(k.Substring(1), CultureInfo.InvariantCulture));
+            idxs.Sort();
+            List<double> rets = new List<double>();
+            List<double> eq = new List<double>();
+            double cur = 1.0;
+            for (int i = 0; i < idxs.Count; i++)
+            {
+                int cnt = retCnt["d" + idxs[i]];
+                double ret = retSum["d" + idxs[i]] / (cnt > 0 ? cnt : 1);
+                rets.Add(ret); cur *= (1 + ret); eq.Add(cur);
+            }
+            if (eq.Count < 10) { r.ok = false; r.error = "有效交易日不足"; return r; }
+            r.days = eq.Count; r.equity = eq;
+            r.maxDrawdown = MaxDrawdown(eq);
+            double[] ra = rets.ToArray();
+            double sd = Std(ra);
+            r.annVol = double.IsNaN(sd) ? double.NaN : sd * Math.Sqrt(252) * 100;
+            r.annReturn = (Math.Pow(eq[eq.Count - 1], 252.0 / eq.Count) - 1) * 100;
+            if (!double.IsNaN(r.annVol) && r.annVol > 0.01) r.sharpe = (r.annReturn - 1.5) / r.annVol;
+            r.ok = true;
+            return r;
+        }
+
+        public static BacktestResult Backtest(List<Bar> bars, string strategy, double feeRate)
+        {
+            BacktestResult res = new BacktestResult();
+            res.strategy = strategy ?? "趋势波段";
+            if (bars == null || bars.Count < 40) { res.ok = false; res.error = "K线不足40根，无法回测"; return res; }
+            int n = bars.Count;
+            double[] c = Closes(bars);
+            double[] ma10 = SMA(c, 10), ma20 = SMA(c, 20);
+            double[] dif, dea, hist; MACD(bars, out dif, out dea, out hist);
+            double[] rsi = RSI(bars, 14);
+            if (feeRate <= 0) feeRate = 0.0025;
+            double cash = 1.0, shares = 0, entry = 0;
+            bool holding = false;
+            List<double> eq = new List<double>(); List<double> bh = new List<double>();
+            int wins = 0, closed = 0;
+            double startClose = c[0];
+            for (int i = 0; i < n; i++)
+            {
+                // T+1：今日使用昨日收盘信号，在今日收盘执行（避免未来函数）
+                if (i >= 21)
+                {
+                    bool prevBuy = false, prevSell = false;
+                    int p = i - 1;
+                    if (res.strategy == "20日突破")
+                    {
+                        double hh = double.MinValue;
+                        for (int x = p - 20; x < p; x++) if (bars[x].high > hh) hh = bars[x].high;
+                        prevBuy = c[p] > hh;
+                        prevSell = c[p] < ma10[p];
+                    }
+                    else if (res.strategy == "回踩均线")
+                    {
+                        prevBuy = c[p] > ma20[p] && bars[p].low <= ma10[p] * 1.005 && c[p] >= ma10[p];
+                        prevSell = c[p] < ma20[p];
+                    }
+                    else
+                    {
+                        prevBuy = c[p] > ma20[p] && hist[p] > 0 && !(c[p - 1] > ma20[p - 1] && hist[p - 1] > 0);
+                        prevSell = c[p] < ma20[p] || hist[p] < 0;
+                    }
+                    if (!holding && prevBuy) { shares = cash * (1 - feeRate) / c[i]; cash = 0; entry = c[i]; holding = true; res.trades++; }
+                    else if (holding && prevSell && i > 0)
+                    {
+                        double proceeds = shares * c[i] * (1 - feeRate);
+                        if (c[i] > entry) wins++;
+                        closed++; cash = proceeds; shares = 0; holding = false; res.trades++;
+                    }
+                }
+                double val = holding ? shares * c[i] : cash;
+                eq.Add(val); bh.Add(c[i] / startClose);
+            }
+            res.days = n; res.totalReturn = (eq[n - 1] - 1) * 100;
+            res.benchReturn = (bh[n - 1] - 1) * 100;
+            res.annReturn = (Math.Pow(Math.Max(0.0001, eq[n - 1]), 252.0 / Math.Max(1, n - 21)) - 1) * 100;
+            res.maxDrawdown = MaxDrawdown(eq); res.benchMaxDrawdown = MaxDrawdown(bh);
+            List<double> rets = new List<double>();
+            for (int i = 1; i < n; i++) if (eq[i - 1] > 0) rets.Add(eq[i] / eq[i - 1] - 1);
+            double sd = Std(rets.ToArray());
+            res.sharpe = (double.IsNaN(sd) || sd < 1e-9) ? double.NaN : (res.annReturn - 1.5) / (sd * Math.Sqrt(252) * 100);
+            res.winRate = closed > 0 ? (double)wins / closed * 100 : double.NaN;
+            res.equity = eq; res.bench = bh; res.ok = true;
+            return res;
+        }
+
+        public static List<ScanSignal> Scan(List<KeyValuePair<string, List<Bar>>> inputs, List<Bar> bench)
+        {
+            List<ScanSignal> list = new List<ScanSignal>();
+            if (inputs == null) return list;
+            foreach (KeyValuePair<string, List<Bar>> kv in inputs)
+            {
+                string[] parts = (kv.Key ?? "").Split('|');
+                if (parts.Length < 4) continue;
+                ScanSignal sig = new ScanSignal();
+                sig.market = parts[0]; sig.code = parts[1]; sig.name = parts[2]; sig.typeLabel = parts[3];
+                TechSnapshot t = Analyze(kv.Value, bench);
+                sig.ok = t.ok;
+                if (t.ok)
+                {
+                    sig.score = t.score; sig.rating = t.rating; sig.action = t.action;
+                    sig.price = t.close; sig.reason = t.summary;
+                }
+                else sig.reason = t.error;
+                list.Add(sig);
+            }
+            list.Sort(delegate(ScanSignal a, ScanSignal b) { return b.score.CompareTo(a.score); });
+            return list;
+        }
+    }
+
+    // ======================= look-through aggregation =======================
+
+    class LookStock
+    {
+        public string code = "", name = "";
+        public double exposure = double.NaN; // 占整个组合比例 %
+        public int fundCount;
+        public string funds = "";
+    }
+
+    static class LookthroughEngine
+    {
+        public static List<LookStock> Build(PortfolioState st, Dictionary<string, HoldingsEntry> cache, out double overlapExposure)
+        {
+            overlapExposure = 0;
+            List<LookStock> list = new List<LookStock>();
+            if (st == null || st.TotalAmount <= 0.01 || cache == null) return list;
+            Dictionary<string, LookStock> map = new Dictionary<string, LookStock>();
+            Dictionary<string, HashSet<string>> fundSets = new Dictionary<string, HashSet<string>>();
+            foreach (PortfolioFund f in st.ActiveFunds)
+            {
+                FundPosition fp = PortfolioStore.GetPosition(st, f.code);
+                if (fp == null || fp.amount <= 0.005) continue;
+                string look = !string.IsNullOrEmpty(f.lookthroughCode) ? f.lookthroughCode : f.etfCode;
+                HoldingsEntry he = null;
+                if (!string.IsNullOrEmpty(look)) cache.TryGetValue(look, out he);
+                if (he == null && !string.IsNullOrEmpty(f.code)) cache.TryGetValue(f.code, out he);
+                if (he == null || he.items == null) continue;
+                double fw = fp.amount / st.TotalAmount * 100.0;
+                for (int i = 0; i < he.items.Count && i < 10; i++)
+                {
+                    HoldingItem it = he.items[i];
+                    if (it == null || string.IsNullOrEmpty(it.code)) continue;
+                    string key = it.code;
+                    LookStock ls;
+                    if (!map.TryGetValue(key, out ls))
+                    {
+                        ls = new LookStock(); ls.code = it.code; ls.name = it.name; ls.exposure = 0; ls.fundCount = 0;
+                        map[key] = ls; list.Add(ls);
+                        fundSets[key] = new HashSet<string>();
+                    }
+                    double ew = fw * it.weight / 100.0;
+                    ls.exposure += ew;
+                    if (fundSets[key].Add(f.code)) { ls.fundCount++; ls.funds += (ls.funds.Length > 0 ? "、" : "") + f.name; }
+                }
+            }
+            list.Sort(delegate(LookStock a, LookStock b) { return b.exposure.CompareTo(a.exposure); });
+            foreach (LookStock ls in list) if (ls.fundCount >= 2) overlapExposure += ls.exposure;
+            return list;
+        }
+    }
+}
