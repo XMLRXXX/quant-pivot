@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
@@ -19,8 +19,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("枢机 QuantPivot")]
 [assembly: System.Reflection.AssemblyProduct("枢机 QuantPivot")]
 [assembly: System.Reflection.AssemblyDescription("A股/美股/基金盯盘与量化辅助桌面看板")]
-[assembly: System.Reflection.AssemblyVersion("3.7.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("3.7.0.0")]
+[assembly: System.Reflection.AssemblyVersion("3.7.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("3.7.1.0")]
 
 namespace QuantPivot
 {
@@ -172,11 +172,44 @@ namespace QuantPivot
         public string valuationName { get; set; }
         public string proxyCode { get; set; }
         public string proxyLabel { get; set; }
+        public string fundType { get; set; }
+        public string shareClass { get; set; }
+        public bool qdii { get; set; }
+        public double buyFeeRate { get; set; }
+        public double redeemLt7 { get; set; }
+        public double redeemLt30 { get; set; }
+        public double redeemLt180 { get; set; }
+        public double redeemGe180 { get; set; }
+        public double minBuyAmount { get; set; }
+        public double maxDailyBuy { get; set; }
+        public double minRedeemAmount { get; set; }
+        public int lockDays { get; set; }
+        public int confirmDays { get; set; }
+        public bool purchasePaused { get; set; }
+        public bool redeemPaused { get; set; }
+        public bool exchangeTraded { get; set; }
+        public double salesServiceRate { get; set; }
+        public bool feeAuto { get; set; }
+        public string feeSourceNote { get; set; }
+        public bool annLimit { get; set; }
+        public bool annApproxLimit { get; set; }
+        public string annUpdatedAt { get; set; }
+        public string annDate { get; set; }
+        public string annTitle { get; set; }
+        public string annCode { get; set; }
+        public string annNote { get; set; }
+        public string giantRedemptionDate { get; set; }
 
         public HoldingConfig()
         {
             code = ""; name = ""; group = ""; etfCode = ""; lookthroughCode = ""; etfName = ""; indexName = "";
             valuationType = ""; valuationBoard = ""; valuationName = ""; proxyCode = ""; proxyLabel = "";
+            fundType = "other"; shareClass = ""; qdii = false;
+            buyFeeRate = -1; redeemLt7 = -1; redeemLt30 = -1; redeemLt180 = -1; redeemGe180 = -1;
+            minBuyAmount = 0; maxDailyBuy = 0; minRedeemAmount = 0; lockDays = 0; confirmDays = 0;
+            purchasePaused = false; redeemPaused = false; exchangeTraded = false; salesServiceRate = -1;
+            feeAuto = false; feeSourceNote = ""; annLimit = false; annApproxLimit = false;
+            annUpdatedAt = ""; annDate = ""; annTitle = ""; annCode = ""; annNote = ""; giantRedemptionDate = "";
         }
     }
 
@@ -195,6 +228,7 @@ namespace QuantPivot
         public double fundAlertPct { get; set; }
         public string holdingsBaseDate { get; set; }
         public List<HoldingConfig> holdings { get; set; }
+        public List<string> customHolidays { get; set; }
         public string theme { get; set; }
 
         public AppConfig()
@@ -212,52 +246,164 @@ namespace QuantPivot
             fundAlertPct = 3.0;
             holdingsBaseDate = "2026-12-30";
             holdings = new List<HoldingConfig>();
+            customHolidays = new List<string>();
             theme = "system";
+        }
+    }
+
+    // 通用持仓规则：估值方式、板块关键词、常见指数代理均按持仓自身名称/跟踪指数推断，不绑定任何具体基金代码。
+    static class HoldingRules
+    {
+        public static string BoardKeyFromText(string text)
+        {
+            string s = text ?? "";
+            if (Regex.IsMatch(s, "纳斯达克|纳指|NASDAQ", RegexOptions.IgnoreCase)) return "ndx";
+            if (Regex.IsMatch(s, "黄金|贵金属")) return "gold";
+            if (Regex.IsMatch(s, "稀有金属|小金属|稀土")) return "rare";
+            if (Regex.IsMatch(s, "电网|电力设备|智能电网")) return "grid";
+            if (Regex.IsMatch(s, "化工")) return "chem";
+            if (Regex.IsMatch(s, "电子|半导体|芯片")) return "elec";
+            if (Regex.IsMatch(s, "科技|人工智能|算力|软件|通信|传媒")) return "tech";
+            if (Regex.IsMatch(s, "有色|工业金属|基本金属|铜|铝")) return "metal";
+            return "";
+        }
+
+        public static string NormalizeBoardKey(string key)
+        {
+            string k = (key ?? "").Trim().ToLowerInvariant();
+            if (k == "grid" || k == "metal" || k == "gold" || k == "rare" || k == "elec" || k == "chem" || k == "tech" || k == "ndx") return k;
+            if (k.Contains("电网") || k.Contains("电力设备")) return "grid";
+            if (k.Contains("稀有") || k.Contains("小金属") || k.Contains("稀土")) return "rare";
+            if (k.Contains("黄金") || k.Contains("贵金属")) return "gold";
+            if (k.Contains("纳指") || k.Contains("纳斯达克")) return "ndx";
+            if (k.Contains("电子")) return "elec";
+            if (k.Contains("化工")) return "chem";
+            if (k.Contains("科技")) return "tech";
+            if (k.Contains("有色")) return "metal";
+            return "";
+        }
+
+        public static string BoardKey(HoldingConfig h)
+        {
+            if (h == null) return "";
+            string vt = (h.valuationType ?? "").Trim().ToLowerInvariant();
+            if (vt == "none") return "none";
+            if (vt == "ndx") return "ndx";
+            if (vt == "board")
+            {
+                string bk = NormalizeBoardKey(h.valuationBoard);
+                if (bk.Length > 0) return bk;
+                string bk2 = BoardKeyFromText((h.valuationName ?? "") + " " + (h.name ?? "") + " " + (h.indexName ?? "") + " " + (h.etfName ?? "") + " " + (h.group ?? ""));
+                if (bk2.Length > 0) return bk2;
+            }
+            string text = (h.name ?? "") + " " + (h.indexName ?? "") + " " + (h.etfName ?? "") + " " + (h.group ?? "") + " " + (h.valuationName ?? "");
+            string key = BoardKeyFromText(text);
+            if (key.Length > 0) return key;
+            if (!string.IsNullOrEmpty((h.etfCode ?? "").Trim())) return "etf";
+            return "";
+        }
+
+        public static string BoardName(string key)
+        {
+            switch (key)
+            {
+                case "grid": return "电网设备";
+                case "metal": return "有色均值";
+                case "gold": return "贵金属";
+                case "rare": return "小金属";
+                case "ndx": return "纳指100";
+                case "elec": return "电子均值";
+                case "chem": return "化工均值";
+                case "tech": return "科技均值";
+                case "etf": return "场内ETF";
+                case "none": return "不估值";
+                default: return "板块估算";
+            }
+        }
+
+        public static double BoardEstimate(string key, double grid, double metal, double gold, double rare, double ndxPct, double elec, double chem, double tech)
+        {
+            switch (key)
+            {
+                case "grid": return grid;
+                case "metal": return metal;
+                case "gold": return gold;
+                case "rare": return rare;
+                case "ndx": return ndxPct;
+                case "elec": return elec;
+                case "chem": return chem;
+                case "tech": return tech;
+                default: return double.NaN;
+            }
+        }
+
+        public static bool IsNdxName(string text)
+        {
+            return Regex.IsMatch(text ?? "", "纳斯达克|纳指|NASDAQ", RegexOptions.IgnoreCase);
+        }
+
+        // 常见指数/主题 → 场内 ETF 代理（与 Android 同口径，仅按名称/跟踪指数匹配）
+        static readonly string[][] ProxyHints = new string[][]
+        {
+            new string[] { "纳斯达克100|纳指100|NASDAQ\\s*100", "513100", "513100 纳指ETF（代理）" },
+            new string[] { "纳斯达克|纳指", "513100", "513100 纳指ETF（代理）" },
+            new string[] { "标普500|标普", "513500", "513500 标普500ETF（代理）" },
+            new string[] { "沪深300", "510300", "510300 沪深300ETF（代理）" },
+            new string[] { "中证500", "510500", "510500 中证500ETF（代理）" },
+            new string[] { "中证1000", "512100", "512100 中证1000ETF（代理）" },
+            new string[] { "创业板", "159915", "159915 创业板ETF（代理）" },
+            new string[] { "科创50", "588000", "588000 科创50ETF（代理）" },
+            new string[] { "红利", "510880", "510880 红利ETF（代理）" },
+            new string[] { "稀有金属|小金属|稀土", "159608", "159608 稀有金属ETF（代理）" },
+            new string[] { "有色金属|有色", "159876", "159876 有色ETF（代理）" },
+            new string[] { "黄金|贵金属", "518880", "518880 黄金ETF（代理）" },
+            new string[] { "电网|电力设备", "562720", "562720 电网设备ETF（代理）" },
+            new string[] { "电子|半导体|芯片", "515260", "515260 电子ETF（代理）" },
+            new string[] { "化工", "516120", "516120 化工ETF（代理）" },
+            new string[] { "白酒", "512690", "512690 酒ETF（代理）" },
+            new string[] { "食品饮料|消费", "159928", "159928 消费ETF（代理）" },
+            new string[] { "证券|券商", "512000", "512000 券商ETF（代理）" },
+            new string[] { "医药|医疗", "512010", "512010 医药ETF（代理）" },
+            new string[] { "军工|国防", "512660", "512660 军工ETF（代理）" },
+            new string[] { "光伏", "515790", "515790 光伏ETF（代理）" },
+            new string[] { "新能源车|新能车|新能源汽车", "515030", "515030 新能源车ETF（代理）" }
+        };
+
+        public static bool TryProxyHint(string text, out string code, out string label)
+        {
+            code = ""; label = "";
+            string s = text ?? "";
+            foreach (string[] p in ProxyHints)
+            {
+                if (Regex.IsMatch(s, p[0], RegexOptions.IgnoreCase)) { code = p[1]; label = p[2]; return true; }
+            }
+            return false;
         }
     }
 
     static class FundCatalog
     {
-        // 支付宝 2026-12-30 持仓截图；金额与收益均为基准日口径
+        // 新用户默认空账本：不再内置任何个人持仓；用户可在设置/手机同步中自行添加。
         public static List<HoldingConfig> DefaultHoldings()
         {
-            List<HoldingConfig> list = new List<HoldingConfig>();
-            Add(list, "016452", "南方纳指100A", "纳指", 1537.77, -76.43, -3.81, "", "", "", "纳斯达克100");
-            Add(list, "025832", "天弘电网A", "电网设备", 796.34, -368.55, 0.00, "562720", "562720", "电网设备ETF天弘", "中证电网设备主题");
-            Add(list, "025833", "天弘电网C", "电网设备", 722.01, -254.21, -0.08, "562720", "562720", "电网设备ETF天弘", "中证电网设备主题");
-            Add(list, "017141", "华宝有色C", "有色金属", 401.89, -252.19, -0.71, "159876", "159876", "有色ETF华宝", "中证有色金属");
-            Add(list, "012551", "华宝电子50C", "其他", 141.41, -123.27, 1.31, "515260", "515260", "电子ETF华宝", "中证电子50");
-            Add(list, "016708", "华夏有色C", "有色金属", 214.75, -160.24, -0.38, "516650", "516650", "有色金属ETF华夏", "中证细分有色金属");
-            Add(list, "021075", "华夏黄金股C", "黄金", 200.60, -162.15, 2.32, "159562", "159562", "黄金股ETF华夏", "中证沪深港黄金产业");
-            Add(list, "011630", "东财有色增强A", "有色金属", 178.76, -121.23, -0.32, "", "011630", "", "中证有色金属");
-            Add(list, "020274", "富国化工C", "其他", 146.00, -56.64, -0.77, "516120", "516120", "化工ETF富国", "中证细分化工");
-            Add(list, "019875", "广发稀有金属C", "有色金属", 102.58, -64.08, -0.69, "159608", "159608", "稀有金属ETF广发", "中证稀有金属");
-            Add(list, "025500", "阿尔法科技C", "其他", 13.02, -27.13, 0.14, "", "025500", "", "主动混合");
-            return list;
-        }
-
-        static void Add(List<HoldingConfig> list, string code, string name, string group, double amount, double profit, double yesterday,
-            string etfCode, string lookCode, string etfName, string indexName)
-        {
-            HoldingConfig h = new HoldingConfig();
-            h.code = code; h.name = name; h.group = group; h.amount = amount; h.holdingProfit = profit; h.yesterdayPnl = yesterday;
-            h.etfCode = etfCode; h.lookthroughCode = lookCode; h.etfName = etfName; h.indexName = indexName;
-            list.Add(h);
+            return new List<HoldingConfig>();
         }
 
         public static void Normalize(HoldingConfig h)
         {
             if (h == null) return;
-            List<HoldingConfig> defs = DefaultHoldings();
-            HoldingConfig d = null;
-            foreach (HoldingConfig x in defs) if (x.code == h.code) { d = x; break; }
-            if (d == null) return;
-            if (string.IsNullOrEmpty(h.name)) h.name = d.name;
-            if (string.IsNullOrEmpty(h.group)) h.group = d.group;
-            if (string.IsNullOrEmpty(h.etfCode)) h.etfCode = d.etfCode;
-            if (string.IsNullOrEmpty(h.lookthroughCode)) h.lookthroughCode = d.lookthroughCode;
-            if (string.IsNullOrEmpty(h.etfName)) h.etfName = d.etfName;
-            if (string.IsNullOrEmpty(h.indexName)) h.indexName = d.indexName;
+            h.code = (h.code ?? "").Trim();
+            h.name = (h.name ?? "").Trim();
+            h.group = (h.group ?? "").Trim();
+            h.etfCode = (h.etfCode ?? "").Trim();
+            h.lookthroughCode = (h.lookthroughCode ?? "").Trim();
+            h.etfName = (h.etfName ?? "").Trim();
+            h.indexName = (h.indexName ?? "").Trim();
+            h.valuationType = (h.valuationType ?? "").Trim();
+            h.valuationBoard = (h.valuationBoard ?? "").Trim();
+            h.valuationName = (h.valuationName ?? "").Trim();
+            h.proxyCode = (h.proxyCode ?? "").Trim();
+            h.proxyLabel = (h.proxyLabel ?? "").Trim();
         }
     }
 
@@ -281,16 +427,34 @@ namespace QuantPivot
             if (cfg == null) cfg = new AppConfig();
             if (cfg.newsBias < -15) cfg.newsBias = -15;
             if (cfg.newsBias > 15) cfg.newsBias = 15;
-            if (cfg.targetAmount <= 0) cfg.targetAmount = 13000;
+            if (cfg.targetAmount <= 0) cfg.targetAmount = 10000;
             if (cfg.refreshSec < 15) cfg.refreshSec = 15;
             if (cfg.refreshSec > 300) cfg.refreshSec = 300;
             if (cfg.fundAlertPct <= 0) cfg.fundAlertPct = 3.0;
             if (string.IsNullOrEmpty(cfg.theme)) cfg.theme = "system";
             if (cfg.theme != "light" && cfg.theme != "dark") cfg.theme = "system";
-            if (!existed && (cfg.holdings == null || cfg.holdings.Count == 0)) cfg.holdings = FundCatalog.DefaultHoldings();
             if (cfg.holdings == null) cfg.holdings = new List<HoldingConfig>();
+            if (cfg.customHolidays == null) cfg.customHolidays = new List<string>();
+            cfg.customHolidays = SanitizeHolidayList(cfg.customHolidays);
+            QpTradeCalendar.SetExtraClosed(cfg.customHolidays);
             foreach (HoldingConfig h in cfg.holdings) FundCatalog.Normalize(h);
             return cfg;
+        }
+
+        public static List<string> SanitizeHolidayList(List<string> src)
+        {
+            List<string> outp = new List<string>();
+            if (src == null) return outp;
+            foreach (string raw in src)
+            {
+                DateTime d;
+                string x = (raw ?? "").Trim();
+                if (!DateTime.TryParseExact(x, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d)) continue;
+                string k = d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                if (!outp.Contains(k)) outp.Add(k);
+                if (outp.Count >= 120) break;
+            }
+            return outp;
         }
 
         static string Q(string s)
@@ -336,6 +500,16 @@ namespace QuantPivot
             sb.AppendLine("  \"fundAlertPct\": " + D(cfg.fundAlertPct) + ",");
             sb.AppendLine("  \"holdingsBaseDate\": " + Q(cfg.holdingsBaseDate ?? "") + ",");
             sb.AppendLine("  \"theme\": " + Q(string.IsNullOrEmpty(cfg.theme) ? "system" : cfg.theme) + ",");
+            sb.Append("  \"customHolidays\": [");
+            if (cfg.customHolidays != null)
+            {
+                for (int i = 0; i < cfg.customHolidays.Count; i++)
+                {
+                    if (i > 0) sb.Append(", ");
+                    sb.Append(Q(cfg.customHolidays[i] ?? ""));
+                }
+            }
+            sb.AppendLine("],");
             sb.AppendLine("  \"holdings\": [");
             for (int i = 0; i < cfg.holdings.Count; i++)
             {
@@ -1386,7 +1560,7 @@ class Collector
                     s.funds = BuildFundsFromConfig(cfg, s.pctGrid, s.pctMetal, s.pctGold, s.pctMetal, s.pctNdx, double.NaN, double.NaN, double.NaN);
                 }
             }
-            // 支付宝持仓：优先按前十大持仓股票实时加权；覆盖率不足用对应场内 ETF；QDII 用纳指100
+            // 销售平台持仓：优先按前十大持仓股票实时加权；覆盖率不足用对应场内 ETF；QDII 用纳指100
             ApplyLookthrough(s, cfg, now, warns);
             ApplyThsNav(s);
 
@@ -1818,32 +1992,6 @@ class Collector
             return 240;
         }
 
-        static double BoardEstimate(string code, double grid, double metal, double gold, double rare, double ndxPct, double elec, double chem, double tech)
-        {
-            if (code == "025832" || code == "025833") return grid;
-            if (code == "017141" || code == "016708" || code == "011630") return metal;
-            if (code == "019875") return rare;
-            if (code == "021075") return gold;
-            if (code == "016452") return ndxPct;
-            if (code == "012551") return elec;
-            if (code == "020274") return chem;
-            if (code == "025500") return tech;
-            return double.NaN;
-        }
-
-        static string BoardBasis(string code)
-        {
-            if (code == "025832" || code == "025833") return "电网设备";
-            if (code == "017141" || code == "016708" || code == "011630") return "有色均值";
-            if (code == "019875") return "小金属";
-            if (code == "021075") return "贵金属";
-            if (code == "016452") return "纳指100";
-            if (code == "012551") return "电子均值";
-            if (code == "020274") return "化工均值";
-            if (code == "025500") return "科技均值";
-            return "板块估算";
-        }
-
         static List<FundRow> BuildFundsFromConfig(AppConfig cfg, double grid, double metal, double gold, double rare, double ndxPct, double elec, double chem, double tech)
         {
             List<FundRow> list = new List<FundRow>();
@@ -1862,14 +2010,10 @@ class Collector
                 f.lookthroughCode = h.lookthroughCode ?? "";
                 f.etfName = h.etfName ?? "";
                 f.indexName = h.indexName ?? "";
-                f.pct = BoardEstimate(h.code, grid, metal, gold, rare, ndxPct, elec, chem, tech);
-                f.basis = BoardBasis(h.code);
-                f.quoteKind = "板块估算";
-                if (h.code == "016452")
-                {
-                    f.basis = "纳指100";
-                    f.quoteKind = "指数";
-                }
+                string bk = HoldingRules.BoardKey(h);
+                f.pct = HoldingRules.BoardEstimate(bk, grid, metal, gold, rare, ndxPct, elec, chem, tech);
+                f.basis = HoldingRules.BoardName(bk);
+                f.quoteKind = (bk == "ndx") ? "指数" : ((bk == "none") ? "不估值" : "板块估算");
                 list.Add(f);
             }
             return list;
@@ -2070,7 +2214,8 @@ class Collector
             HashSet<string> syms = new HashSet<string>();
             foreach (FundRow f in s.funds)
             {
-                if (f == null || f.code == "016452") continue;
+                if (f == null) continue;
+                if (string.IsNullOrEmpty(f.etfCode) && HoldingRules.IsNdxName((f.name ?? "") + " " + (f.indexName ?? "") + " " + (f.etfName ?? ""))) continue;
                 HoldingsEntry e;
                 if (!string.IsNullOrEmpty(f.lookthroughCode) && holdingsCache.TryGetValue(f.lookthroughCode, out e) && e != null && e.items != null)
                 {
@@ -2096,7 +2241,7 @@ class Collector
             foreach (FundRow f in s.funds)
             {
                 if (f == null) continue;
-                if (f.code == "016452")
+                if (string.IsNullOrEmpty(f.etfCode) && HoldingRules.IsNdxName((f.name ?? "") + " " + (f.indexName ?? "") + " " + (f.etfName ?? "")))
                 {
                     if (!double.IsNaN(s.ndxPct))
                     {
@@ -3258,10 +3403,28 @@ class Collector
             foreach (HoldingConfig h in cfg.holdings)
             {
                 string lookFull;
-                if (h.code == "016452") lookFull = "纳斯达克100";
-                else if (!string.IsNullOrEmpty(h.etfCode)) lookFull = h.etfName + " " + h.etfCode + (h.lookthroughCode == h.etfCode ? "" : " / " + h.lookthroughCode);
-                else lookFull = "前十大持仓 " + h.lookthroughCode;
-                string lookShort = h.code == "016452" ? "纳指100" : (!string.IsNullOrEmpty(h.etfCode) ? "ETF " + h.etfCode : "持仓 " + h.lookthroughCode);
+                string lookShort;
+                string lookText = (h.name ?? "") + " " + (h.indexName ?? "") + " " + (h.etfName ?? "") + " " + (h.group ?? "");
+                if (!string.IsNullOrEmpty(h.etfCode))
+                {
+                    lookFull = (h.etfName ?? "") + " " + h.etfCode + (h.lookthroughCode == h.etfCode ? "" : " / " + (h.lookthroughCode ?? ""));
+                    lookShort = "ETF " + h.etfCode;
+                }
+                else if (HoldingRules.IsNdxName(lookText))
+                {
+                    lookFull = "纳斯达克100";
+                    lookShort = "纳指100";
+                }
+                else if (!string.IsNullOrEmpty(h.lookthroughCode))
+                {
+                    lookFull = "前十大持仓 " + h.lookthroughCode;
+                    lookShort = "持仓 " + h.lookthroughCode;
+                }
+                else
+                {
+                    lookFull = HoldingRules.BoardName(HoldingRules.BoardKey(h));
+                    lookShort = lookFull;
+                }
                 int ri = grid.Rows.Add(h.name, h.amount, h.holdingProfit, h.yesterdayPnl, lookShort);
                 grid.Rows[ri].Height = 26;
                 grid.Rows[ri].Cells["name"].ToolTipText = h.name + " " + h.code + "（" + h.group + "）";

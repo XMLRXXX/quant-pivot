@@ -28,11 +28,45 @@ namespace QuantPivot
         public string valuationName { get; set; }
         public string proxyCode { get; set; }
         public string proxyLabel { get; set; }
+        // 基金级交易规则元数据（不依赖名称猜测；未知费率用 -1 表示未配置）
+        public string fundType { get; set; }      // equity/index/hybrid/bond/money/qdii/fof/etf/stock/other
+        public string shareClass { get; set; }    // A/C/E/I/空
+        public bool qdii { get; set; }
+        public double buyFeeRate { get; set; }    // 小数，如 0.0012；-1=未配置
+        public double redeemLt7 { get; set; }
+        public double redeemLt30 { get; set; }
+        public double redeemLt180 { get; set; }
+        public double redeemGe180 { get; set; }
+        public double minBuyAmount { get; set; }
+        public double maxDailyBuy { get; set; }   // 0=不限
+        public double minRedeemAmount { get; set; } // 原份额/金额门槛（按金额近似）
+        public int lockDays { get; set; }
+        public int confirmDays { get; set; }      // 申赎确认 T+N；0=自动（QDII=2，其余=1）
+        public bool purchasePaused { get; set; }
+        public bool redeemPaused { get; set; }
+        public bool exchangeTraded { get; set; }
+        public double salesServiceRate { get; set; } // 年费率，-1=未配置
+        public bool feeAuto { get; set; }
+        public string feeSourceNote { get; set; }
+        public bool annLimit { get; set; }
+        public bool annApproxLimit { get; set; }
+        public string annUpdatedAt { get; set; }
+        public string annDate { get; set; }
+        public string annTitle { get; set; }
+        public string annCode { get; set; }
+        public string annNote { get; set; }
+        public string giantRedemptionDate { get; set; }
 
         public PortfolioFund()
         {
             code = ""; name = ""; group = "其他"; etfCode = ""; lookthroughCode = ""; etfName = ""; indexName = ""; addedDate = "";
             valuationType = ""; valuationBoard = ""; valuationName = ""; proxyCode = ""; proxyLabel = "";
+            fundType = "other"; shareClass = ""; qdii = false;
+            buyFeeRate = -1; redeemLt7 = -1; redeemLt30 = -1; redeemLt180 = -1; redeemGe180 = -1;
+            minBuyAmount = 0; maxDailyBuy = 0; minRedeemAmount = 0; lockDays = 0; confirmDays = 0;
+            purchasePaused = false; redeemPaused = false; exchangeTraded = false; salesServiceRate = -1;
+            feeAuto = false; feeSourceNote = ""; annLimit = false; annApproxLimit = false;
+            annUpdatedAt = ""; annDate = ""; annTitle = ""; annCode = ""; annNote = ""; giantRedemptionDate = "";
         }
     }
 
@@ -57,9 +91,12 @@ namespace QuantPivot
         public double amount { get; set; }
         public double profit { get; set; } // calibrate: new holdingProfit
         public double? yesterdayPnl { get; set; } // calibrate 可选：同时校准昨日收益
+        public string confirmDate { get; set; }   // 实际/预计确认日（持有天数从确认日起算）
+        public string status { get; set; }        // confirmed/pending/failed/cancelled（空=confirmed）
+        public double fee { get; set; }
         public string note { get; set; }
         public long createdAt { get; set; }
-        public TradeRecord() { id = ""; date = ""; code = ""; type = "buy"; note = ""; }
+        public TradeRecord() { id = ""; date = ""; code = ""; type = "buy"; note = ""; confirmDate = ""; status = "confirmed"; fee = 0; }
     }
 
     class PortfolioData
@@ -130,10 +167,11 @@ namespace QuantPivot
                         f.etfCode = h.etfCode ?? ""; f.lookthroughCode = h.lookthroughCode ?? "";
                         f.etfName = h.etfName ?? ""; f.indexName = h.indexName ?? "";
                         f.archived = false; f.addedDate = baseDate;
+                        CopyMeta(h, f);
                         data.funds.Add(f);
                         OpeningPosition op = new OpeningPosition();
                         op.code = h.code; op.amount = h.amount; op.holdingProfit = h.holdingProfit;
-                        op.yesterdayPnl = h.yesterdayPnl; op.date = baseDate; op.note = "期初快照（支付宝）"; op.snapshot = true;
+                        op.yesterdayPnl = h.yesterdayPnl; op.date = baseDate; op.note = "期初快照（销售平台）"; op.snapshot = true;
                         data.openings.Add(op);
                     }
                 }
@@ -141,6 +179,21 @@ namespace QuantPivot
             }
             Normalize(data);
             return data;
+        }
+
+        static void CopyMeta(HoldingConfig h, PortfolioFund f)
+        {
+            if (h == null || f == null) return;
+            f.fundType = h.fundType; f.shareClass = h.shareClass; f.qdii = h.qdii;
+            f.buyFeeRate = h.buyFeeRate; f.redeemLt7 = h.redeemLt7; f.redeemLt30 = h.redeemLt30;
+            f.redeemLt180 = h.redeemLt180; f.redeemGe180 = h.redeemGe180;
+            f.minBuyAmount = h.minBuyAmount; f.maxDailyBuy = h.maxDailyBuy; f.minRedeemAmount = h.minRedeemAmount;
+            f.lockDays = h.lockDays; f.confirmDays = h.confirmDays;
+            f.purchasePaused = h.purchasePaused; f.redeemPaused = h.redeemPaused; f.exchangeTraded = h.exchangeTraded;
+            f.salesServiceRate = h.salesServiceRate;
+            f.feeAuto = h.feeAuto; f.feeSourceNote = h.feeSourceNote ?? "";
+            f.annLimit = h.annLimit; f.annApproxLimit = h.annApproxLimit; f.annUpdatedAt = h.annUpdatedAt ?? "";
+            f.annDate = h.annDate ?? ""; f.annTitle = h.annTitle ?? ""; f.annCode = h.annCode ?? ""; f.annNote = h.annNote ?? ""; f.giantRedemptionDate = h.giantRedemptionDate ?? "";
         }
 
         static void Normalize(PortfolioData data)
@@ -167,6 +220,29 @@ namespace QuantPivot
                 if (f.valuationName == null) f.valuationName = "";
                 if (f.proxyCode == null) f.proxyCode = "";
                 if (f.proxyLabel == null) f.proxyLabel = "";
+                if (f.fundType == null || f.fundType.Length == 0) f.fundType = "other";
+                if (f.shareClass == null) f.shareClass = "";
+                if (f.fundType == "other" && f.shareClass.Length == 0) AutoMeta(f, "");
+                if (double.IsNaN(f.buyFeeRate)) f.buyFeeRate = -1;
+                if (double.IsNaN(f.redeemLt7)) f.redeemLt7 = -1;
+                if (double.IsNaN(f.redeemLt30)) f.redeemLt30 = -1;
+                if (double.IsNaN(f.redeemLt180)) f.redeemLt180 = -1;
+                if (double.IsNaN(f.redeemGe180)) f.redeemGe180 = -1;
+                if (double.IsNaN(f.salesServiceRate)) f.salesServiceRate = -1;
+                if (f.minBuyAmount < 0) f.minBuyAmount = 0;
+                if (f.maxDailyBuy < 0) f.maxDailyBuy = 0;
+                if (f.minRedeemAmount < 0) f.minRedeemAmount = 0;
+                if (f.lockDays < 0) f.lockDays = 0;
+                if (f.confirmDays < 0) f.confirmDays = 0;
+                if (f.feeSourceNote == null) f.feeSourceNote = "";
+                if (f.annUpdatedAt == null) f.annUpdatedAt = "";
+                if (f.annDate == null) f.annDate = "";
+                if (f.annTitle == null) f.annTitle = "";
+                if (f.annCode == null) f.annCode = "";
+                if (f.annNote == null) f.annNote = "";
+                if (f.giantRedemptionDate == null) f.giantRedemptionDate = "";
+                // 存量基金费率自动补全：只补五档全未配置的，不覆盖手工值
+                QpFeeGuard.AutoFillFundFees(f);
             }
             foreach (OpeningPosition op in data.openings)
             {
@@ -174,7 +250,7 @@ namespace QuantPivot
                 if (op.code == null) op.code = "";
                 if (op.date == null) op.date = "";
                 if (op.note == null) op.note = "";
-                // 兼容旧账本：来自支付宝的期初快照从未记录真实买入日，date 只是建账基准日
+                // 兼容旧账本：来自销售平台的期初快照从未记录真实买入日，date 只是建账基准日
                 if (!string.IsNullOrEmpty(op.note) && op.note.IndexOf("期初快照", StringComparison.Ordinal) >= 0) op.snapshot = true;
             }
             foreach (TradeRecord t in data.trades)
@@ -183,6 +259,8 @@ namespace QuantPivot
                 if (t.id == null) t.id = Guid.NewGuid().ToString("N");
                 if (t.type == null) t.type = "buy";
                 if (t.date == null) t.date = DateTime.Now.ToString("yyyy-MM-dd");
+                if (t.confirmDate == null) t.confirmDate = "";
+                if (string.IsNullOrEmpty(t.status)) t.status = "confirmed";
                 if (t.note == null) t.note = "";
             }
         }
@@ -261,6 +339,8 @@ namespace QuantPivot
                     st.Positions[t.code] = p;
                 }
                 string type = (t.type ?? "").ToLowerInvariant();
+                string status = string.IsNullOrEmpty(t.status) ? "confirmed" : t.status.Trim().ToLowerInvariant();
+                if (status != "confirmed") continue; // 仅已确认流水计入持仓；待确认/已撤单/失败均不计入
                 double amt = t.amount;
                 if (double.IsNaN(amt) || double.IsInfinity(amt)) amt = 0;
                 if (type == "buy")
@@ -269,7 +349,12 @@ namespace QuantPivot
                 }
                 else if (type == "dividend")
                 {
-                    p.amount += amt; // 分红再投；负值可表示现金分红转出
+                    p.amount += amt; // 红利再投（增加份额金额）
+                    if (p.amount < 0) p.amount = 0;
+                }
+                else if (type == "cashdividend")
+                {
+                    p.amount -= Math.Max(0, amt); // 现金分红转出持仓价值（不计入持仓，另计现金）
                     if (p.amount < 0) p.amount = 0;
                 }
                 else if (type == "sell")
@@ -312,6 +397,16 @@ namespace QuantPivot
                     h.etfName = f.etfName ?? ""; h.indexName = f.indexName ?? "";
                     h.valuationType = f.valuationType ?? ""; h.valuationBoard = f.valuationBoard ?? "";
                     h.valuationName = f.valuationName ?? ""; h.proxyCode = f.proxyCode ?? ""; h.proxyLabel = f.proxyLabel ?? "";
+                    h.fundType = f.fundType ?? "other"; h.shareClass = f.shareClass ?? ""; h.qdii = f.qdii;
+                    h.buyFeeRate = f.buyFeeRate; h.redeemLt7 = f.redeemLt7; h.redeemLt30 = f.redeemLt30;
+                    h.redeemLt180 = f.redeemLt180; h.redeemGe180 = f.redeemGe180;
+                    h.minBuyAmount = f.minBuyAmount; h.maxDailyBuy = f.maxDailyBuy; h.minRedeemAmount = f.minRedeemAmount;
+                    h.lockDays = f.lockDays; h.confirmDays = f.confirmDays;
+                    h.purchasePaused = f.purchasePaused; h.redeemPaused = f.redeemPaused; h.exchangeTraded = f.exchangeTraded;
+                    h.salesServiceRate = f.salesServiceRate;
+                    h.feeAuto = f.feeAuto; h.feeSourceNote = f.feeSourceNote ?? "";
+                    h.annLimit = f.annLimit; h.annApproxLimit = f.annApproxLimit; h.annUpdatedAt = f.annUpdatedAt ?? "";
+                    h.annDate = f.annDate ?? ""; h.annTitle = f.annTitle ?? ""; h.annCode = f.annCode ?? ""; h.annNote = f.annNote ?? ""; h.giantRedemptionDate = f.giantRedemptionDate ?? "";
                     st.ActiveHoldings.Add(h);
                     st.TotalAmount += p.amount;
                     st.TotalProfit += p.holdingProfit;
@@ -337,10 +432,47 @@ namespace QuantPivot
                 c.etfCode = h.etfCode; c.lookthroughCode = h.lookthroughCode; c.etfName = h.etfName; c.indexName = h.indexName;
                 c.valuationType = h.valuationType; c.valuationBoard = h.valuationBoard; c.valuationName = h.valuationName;
                 c.proxyCode = h.proxyCode; c.proxyLabel = h.proxyLabel;
+                c.fundType = h.fundType; c.shareClass = h.shareClass; c.qdii = h.qdii;
+                c.buyFeeRate = h.buyFeeRate; c.redeemLt7 = h.redeemLt7; c.redeemLt30 = h.redeemLt30;
+                c.redeemLt180 = h.redeemLt180; c.redeemGe180 = h.redeemGe180;
+                c.minBuyAmount = h.minBuyAmount; c.maxDailyBuy = h.maxDailyBuy; c.minRedeemAmount = h.minRedeemAmount;
+                c.lockDays = h.lockDays; c.confirmDays = h.confirmDays;
+                c.purchasePaused = h.purchasePaused; c.redeemPaused = h.redeemPaused; c.exchangeTraded = h.exchangeTraded;
+                c.salesServiceRate = h.salesServiceRate;
+                c.feeAuto = h.feeAuto; c.feeSourceNote = h.feeSourceNote ?? "";
+                c.annLimit = h.annLimit; c.annApproxLimit = h.annApproxLimit; c.annUpdatedAt = h.annUpdatedAt ?? "";
+                c.annDate = h.annDate ?? ""; c.annTitle = h.annTitle ?? ""; c.annCode = h.annCode ?? ""; c.annNote = h.annNote ?? ""; c.giantRedemptionDate = h.giantRedemptionDate ?? "";
                 list.Add(c);
             }
             cfg.holdings = list;
             if (data != null && !string.IsNullOrEmpty(data.openingDate)) cfg.holdingsBaseDate = data.openingDate;
+        }
+
+        public static void AutoMeta(PortfolioFund f, string kind)
+        {
+            if (f == null) return;
+            string nm = (f.name ?? "") + " " + (f.indexName ?? "") + " " + (f.etfName ?? "");
+            if (string.IsNullOrEmpty(f.shareClass))
+            {
+                string n = (f.name ?? "").Trim();
+                if (n.EndsWith("A", StringComparison.OrdinalIgnoreCase) || n.IndexOf("A类", StringComparison.Ordinal) >= 0) f.shareClass = "A";
+                else if (n.EndsWith("C", StringComparison.OrdinalIgnoreCase) || n.IndexOf("C类", StringComparison.Ordinal) >= 0) f.shareClass = "C";
+                else if (n.EndsWith("E", StringComparison.OrdinalIgnoreCase) || n.IndexOf("E类", StringComparison.Ordinal) >= 0) f.shareClass = "E";
+                else if (n.EndsWith("I", StringComparison.OrdinalIgnoreCase) || n.IndexOf("I类", StringComparison.Ordinal) >= 0) f.shareClass = "I";
+            }
+            if (kind == "etf") { f.fundType = "etf"; f.exchangeTraded = true; return; }
+            if (string.IsNullOrEmpty(f.fundType) || f.fundType == "other")
+            {
+                if (nm.IndexOf("QDII", StringComparison.OrdinalIgnoreCase) >= 0 || nm.IndexOf("纳斯达克", StringComparison.Ordinal) >= 0 || nm.IndexOf("纳指", StringComparison.Ordinal) >= 0
+                    || nm.IndexOf("标普", StringComparison.Ordinal) >= 0 || nm.IndexOf("全球", StringComparison.Ordinal) >= 0 || nm.IndexOf("海外", StringComparison.Ordinal) >= 0) f.fundType = "qdii";
+                else if (nm.IndexOf("货币", StringComparison.Ordinal) >= 0) f.fundType = "money";
+                else if (nm.IndexOf("债券", StringComparison.Ordinal) >= 0 || nm.IndexOf("债", StringComparison.Ordinal) >= 0) f.fundType = "bond";
+                else if (nm.IndexOf("FOF", StringComparison.OrdinalIgnoreCase) >= 0) f.fundType = "fof";
+                else if (nm.IndexOf("指数", StringComparison.Ordinal) >= 0 || nm.IndexOf("沪深300", StringComparison.Ordinal) >= 0 || nm.IndexOf("中证", StringComparison.Ordinal) >= 0) f.fundType = "index";
+                else if (nm.IndexOf("混合", StringComparison.Ordinal) >= 0) f.fundType = "hybrid";
+                else if (nm.IndexOf("股票", StringComparison.Ordinal) >= 0) f.fundType = "equity";
+            }
+            if (f.fundType == "qdii") f.qdii = true;
         }
 
         public static void EnsureFund(PortfolioData data, string code, string name, string kind)
@@ -359,6 +491,7 @@ namespace QuantPivot
             {
                 f.lookthroughCode = code;
             }
+            AutoMeta(f, kind);
             data.funds.Add(f);
         }
 
@@ -397,6 +530,23 @@ namespace QuantPivot
             if (data == null || string.IsNullOrEmpty(id)) return null;
             foreach (TradeRecord t in data.trades) if (t != null && t.id == id) return t;
             return null;
+        }
+
+        // 待确认的卖出/现金分红占用持仓额度（尚未计入持仓，但不能重复卖出）
+        public static double PendingOutReserved(PortfolioData data, string code, string excludeId)
+        {
+            if (data == null || data.trades == null || string.IsNullOrEmpty(code)) return 0;
+            double sum = 0;
+            foreach (TradeRecord t in data.trades)
+            {
+                if (t == null || t.code != code) continue;
+                if (excludeId != null && t.id == excludeId) continue;
+                string st = string.IsNullOrEmpty(t.status) ? "confirmed" : t.status.Trim().ToLowerInvariant();
+                if (st != "pending") continue;
+                string ty = (t.type ?? "").Trim().ToLowerInvariant();
+                if (ty == "sell" || ty == "cashdividend") sum += Math.Max(0, t.amount);
+            }
+            return sum;
         }
     }
 

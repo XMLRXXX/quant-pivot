@@ -10,7 +10,6 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 WWW = os.path.join(ROOT, 'app', 'src', 'main', 'assets', 'www')
-SEED = os.path.join(ROOT, 'app', 'src', 'main', 'assets', 'seed')
 
 
 def decode_charset(data, charset):
@@ -100,10 +99,6 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parsed.path == '/':
             self._serve_file(os.path.join(WWW, 'index.html'))
-            return
-        if parsed.path.startswith('/seed/'):
-            name = os.path.basename(parsed.path)
-            self._serve_file(os.path.join(SEED, name))
             return
         name = os.path.normpath(parsed.path.lstrip('/'))
         if '..' in name:

@@ -389,7 +389,7 @@ namespace QuantPivot
                 cached.notes.Add("本次网络刷新失败，沿用缓存数据（" + cached.updatedAt + "）");
                 return cached;
             }
-            res.notes.Add("数据来自公开接口，存在延迟；推荐仅为量化观察清单，不构成投资建议，交易请在支付宝本人确认");
+            res.notes.Add("数据来自公开接口，存在延迟；推荐仅为量化观察清单，不构成投资建议，交易请在销售平台本人确认");
             SaveCache(res);
             return res;
         }

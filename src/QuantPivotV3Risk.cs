@@ -40,29 +40,107 @@ namespace QuantPivot
 
     static class QpTradeCalendar
     {
+        // 沪深交易所 2025-2027 年休市安排（含周末调休休市；来源：上交所历年休市通知）
+        static readonly string[] ClosedRanges = new string[]
+        {
+            "2025-01-01,2025-01-01", "2025-01-28,2025-02-04", "2025-04-04,2025-04-06", "2025-05-01,2025-05-05", "2025-05-31,2025-06-02", "2025-10-01,2025-10-08",
+            "2026-01-01,2026-01-03", "2026-02-15,2026-02-23", "2026-04-04,2026-04-06", "2026-05-01,2026-05-05", "2026-06-19,2026-06-21", "2026-09-25,2026-09-27", "2026-10-01,2026-10-07",
+            "2027-01-01,2027-01-03", "2027-02-05,2027-02-13", "2027-04-03,2027-04-05", "2027-05-01,2027-05-05", "2027-06-09,2027-06-09", "2027-09-15,2027-09-15", "2027-10-01,2027-10-07"
+        };
+        static readonly HashSet<string> Closed = BuildClosed();
+        static HashSet<string> ExtraClosed = new HashSet<string>();
+        public static void SetExtraClosed(IEnumerable<string> list)
+        {
+            HashSet<string> next = new HashSet<string>();
+            if (list != null)
+            {
+                foreach (string raw in list)
+                {
+                    string x = (raw ?? "").Trim();
+                    DateTime d;
+                    if (DateTime.TryParseExact(x, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d))
+                        next.Add(d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+                }
+            }
+            ExtraClosed = next;
+        }
+        public static bool CalendarConfirmed(DateTime d)
+        {
+            return (d.Year >= 2025 && d.Year <= 2027) || QpDataCalendar.HasYear(d.Year);
+        }
+        public static string CalendarNote(DateTime d)
+        {
+            return CalendarConfirmed(d) ? "内置 2025–2027 休市表 + 自定义休市日" : (d.Year + " 年休市安排未公布：按工作日估算，可在 config 自定义休市日");
+        }
+        static HashSet<string> BuildClosed()
+        {
+            HashSet<string> set = new HashSet<string>();
+            foreach (string r in ClosedRanges)
+            {
+                string[] p = r.Split(',');
+                DateTime a, b;
+                if (p.Length != 2) continue;
+                if (!DateTime.TryParseExact(p[0], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out a)) continue;
+                if (!DateTime.TryParseExact(p[1], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out b)) continue;
+                for (DateTime d = a.Date; d <= b.Date; d = d.AddDays(1)) set.Add(d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            }
+            return set;
+        }
+
         public static bool IsWeekday(DateTime d)
         {
             return d.DayOfWeek != DayOfWeek.Saturday && d.DayOfWeek != DayOfWeek.Sunday;
         }
 
+        public static bool IsHoliday(DateTime d)
+        {
+            string k = d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            return Closed.Contains(k) || ExtraClosed.Contains(k);
+        }
+        public static DateTime NextTradingDay(DateTime d)
+        {
+            DateTime cur = d.Date; int guard = 0;
+            while (!(IsWeekday(cur) && !IsHoliday(cur)) && guard++ < 366) cur = cur.AddDays(1);
+            return cur;
+        }
+        public static int CountTradingDays(DateTime from, DateTime to)
+        {
+            DateTime a = from.Date, b = to.Date;
+            if (b <= a) return 0;
+            int cnt = 0;
+            for (DateTime d = a.AddDays(1); d <= b; d = d.AddDays(1))
+                if (IsWeekday(d) && !IsHoliday(d)) cnt++;
+            return cnt;
+        }
+
         public static DateTime AddTradingDays(DateTime d, int n)
         {
-            if (n == 0) return d;
+            if (n == 0) return d.Date;
             int step = n > 0 ? 1 : -1;
             int left = Math.Abs(n);
-            DateTime cur = d;
+            DateTime cur = d.Date;
             while (left > 0)
             {
                 cur = cur.AddDays(step);
-                if (IsWeekday(cur)) left--;
+                if (IsWeekday(cur) && !IsHoliday(cur)) left--;
             }
             return cur;
         }
 
+        public static int TradingDaysBetween(DateTime from, DateTime to)
+        {
+            DateTime a = from.Date, b = to.Date;
+            if (b <= a) return 0;
+            int cnt = 0;
+            for (DateTime d = a.AddDays(1); d <= b; d = d.AddDays(1))
+                if (IsWeekday(d) && !IsHoliday(d)) cnt++;
+            return cnt;
+        }
+
         public static bool IsTradingDay(DateTime d, PlanRiskContext ctx)
         {
-            if (!IsWeekday(d)) return false;
-            // 有同花顺交易日历缓存时优先按真实节假日判断；否则退回工作日 + 快照交易日提示。
+            if (!IsWeekday(d) || IsHoliday(d)) return false;
+            // 有同花顺交易日历缓存时优先按真实节假日判断；内置 2025-2027 休市表已覆盖当前年份。
             if (QpDataCalendar.HasYear(d.Year)) return QpDataCalendar.IsTradingDay(d);
             if (ctx != null && ctx.hasSnapshot && ctx.tradingDayHint == false) return false;
             return true;
@@ -72,9 +150,8 @@ namespace QuantPivot
         {
             if (!IsTradingDay(now, ctx)) return "休市 · 仅供下一交易日预排";
             TimeSpan t = now.TimeOfDay;
-            if (t < new TimeSpan(14, 40, 0) && t >= new TimeSpan(14, 30, 0)) return "14:30–14:45 · 决策窗口（可提交）";
             if (t < new TimeSpan(14, 30, 0)) return "14:30 前 · 预演（未到决策窗口）";
-            if (t <= new TimeSpan(15, 0, 0)) return "14:45–15:00 · 最后确认窗口（可提交）";
+            if (t < new TimeSpan(15, 0, 0)) return "14:30–15:00 · 决策窗口（15:00 前可提交）";
             return "15:00 后 · 今日已截止，仅供下一交易日预排";
         }
 
@@ -82,7 +159,7 @@ namespace QuantPivot
         {
             if (!IsTradingDay(now, ctx)) return false;
             TimeSpan t = now.TimeOfDay;
-            return t >= new TimeSpan(14, 30, 0) && t <= new TimeSpan(15, 0, 0);
+            return t >= new TimeSpan(14, 30, 0) && t < new TimeSpan(15, 0, 0);
         }
     }
 
@@ -243,24 +320,137 @@ namespace QuantPivot
     {
         public static string ShareClass(PortfolioFund f)
         {
-            string n = (f == null ? "" : (f.name ?? "")).Trim();
-            if (n.EndsWith("A", StringComparison.OrdinalIgnoreCase)) return "A";
-            if (n.EndsWith("C", StringComparison.OrdinalIgnoreCase)) return "C";
+            if (f == null) return "U";
+            string sc = (f.shareClass ?? "").Trim().ToUpperInvariant();
+            if (sc == "A" || sc == "C" || sc == "E" || sc == "I") return sc;
+            string n = (f.name ?? "").Trim();
+            if (n.EndsWith("A", StringComparison.OrdinalIgnoreCase) || n.IndexOf("A类", StringComparison.Ordinal) >= 0) return "A";
+            if (n.EndsWith("C", StringComparison.OrdinalIgnoreCase) || n.IndexOf("C类", StringComparison.Ordinal) >= 0) return "C";
+            if (n.EndsWith("E", StringComparison.OrdinalIgnoreCase) || n.IndexOf("E类", StringComparison.Ordinal) >= 0) return "E";
+            if (n.EndsWith("I", StringComparison.OrdinalIgnoreCase) || n.IndexOf("I类", StringComparison.Ordinal) >= 0) return "I";
             return "U";
         }
 
         public static bool IsQdii(PortfolioFund f)
         {
             if (f == null) return false;
+            if (f.qdii || string.Equals((f.fundType ?? "").Trim(), "qdii", StringComparison.OrdinalIgnoreCase)) return true;
+            string ft = (f.fundType ?? "").Trim();
+            if (ft.Length > 0 && !string.Equals(ft, "other", StringComparison.OrdinalIgnoreCase)) return false;
+            // 兼容旧数据：未填写基金类型时才按名称提示；用户可在编辑基金里显式指定。
             string all = (f.name ?? "") + " " + (f.indexName ?? "") + " " + (f.etfName ?? "");
-            return f.code == "016452" || all.IndexOf("QDII", StringComparison.OrdinalIgnoreCase) >= 0 || all.IndexOf("纳斯达克") >= 0 || all.IndexOf("纳指") >= 0 || all.IndexOf("标普") >= 0;
+            return all.IndexOf("QDII", StringComparison.OrdinalIgnoreCase) >= 0
+                || all.IndexOf("纳斯达克", StringComparison.Ordinal) >= 0 || all.IndexOf("纳指", StringComparison.Ordinal) >= 0
+                || all.IndexOf("标普", StringComparison.Ordinal) >= 0 || all.IndexOf("道琼斯", StringComparison.Ordinal) >= 0
+                || all.IndexOf("日经", StringComparison.Ordinal) >= 0 || all.IndexOf("德国", StringComparison.Ordinal) >= 0
+                || all.IndexOf("法国", StringComparison.Ordinal) >= 0 || all.IndexOf("欧洲", StringComparison.Ordinal) >= 0
+                || all.IndexOf("全球", StringComparison.Ordinal) >= 0 || all.IndexOf("海外", StringComparison.Ordinal) >= 0
+                || all.IndexOf("美国", StringComparison.Ordinal) >= 0;
+        }
+
+        public static int ConfirmDays(PortfolioFund f)
+        {
+            if (f != null && f.confirmDays > 0) return f.confirmDays;
+            return IsQdii(f) ? 2 : 1;
+        }
+
+        public static DateTime EstimateConfirmDate(PortfolioFund f, DateTime applyDate)
+        {
+            DateTime d = applyDate;
+            if (d.TimeOfDay >= new TimeSpan(15, 0, 0)) d = d.Date.AddDays(1);
+            return QpTradeCalendar.AddTradingDays(QpTradeCalendar.NextTradingDay(d), ConfirmDays(f));
+        }
+        public static int RedemptionArrivalDays(PortfolioFund f)
+        {
+            return IsQdii(f) ? 10 : 7;
+        }
+        public static DateTime EstimateRedeemArrival(PortfolioFund f, DateTime applyDate)
+        {
+            DateTime d = applyDate;
+            if (d.TimeOfDay >= new TimeSpan(15, 0, 0)) d = d.Date.AddDays(1);
+            DateTime baseDay = QpTradeCalendar.NextTradingDay(d);
+            return QpTradeCalendar.AddTradingDays(baseDay, ConfirmDays(f) + RedemptionArrivalDays(f));
+        }
+        public static string SettlementDatesText(PortfolioFund f, DateTime now)
+        {
+            return (IsQdii(f) ? "QDII" : "普通基金") + "：预计 " + EstimateConfirmDate(f, now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " 确认（T+" + ConfirmDays(f) + "），赎回到账最迟 " + EstimateRedeemArrival(f, now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "（T+" + RedemptionArrivalDays(f) + "，以销售机构为准）";
+        }
+
+        public static bool FeeConfigured(PortfolioFund f)
+        {
+            if (f == null) return false;
+            return f.buyFeeRate >= 0 || f.redeemLt7 >= 0 || f.redeemLt30 >= 0 || f.redeemLt180 >= 0 || f.redeemGe180 >= 0;
+        }
+
+        // 按基金类型与份额类别补全默认费率；仅补五档全未配置的基金，不覆盖手工值。
+        public static void DefaultFeeSchedule(PortfolioFund f, out double buy, out double r7, out double r30, out double r180, out double rge, out string note)
+        {
+            string ft = (f == null || string.IsNullOrEmpty(f.fundType)) ? "other" : f.fundType.Trim().ToLowerInvariant();
+            string sc = (f == null || string.IsNullOrEmpty(f.shareClass)) ? "" : f.shareClass.Trim().ToUpperInvariant();
+            if (f != null && f.exchangeTraded) { buy = 0; r7 = 0; r30 = 0; r180 = 0; rge = 0; note = "场内交易不适用场外申赎费"; return; }
+            if (ft == "money") { buy = 0; r7 = 0; r30 = 0; r180 = 0; rge = 0; note = "货币基金通常无申赎费"; return; }
+            if (sc == "C" || sc == "E" || sc == "I")
+            {
+                buy = 0;
+                if (ft == "bond") { r7 = 0.015; r30 = 0; r180 = 0; rge = 0; note = "债券/C类默认：7天内1.5%，满7天0"; }
+                else { r7 = 0.015; r30 = 0; r180 = 0; rge = 0; note = (IsQdii(f) ? "QDII/C类" : "权益/C类") + "默认：无申购费，7天内1.5%，满7天0"; }
+                return;
+            }
+            if (ft == "bond") { buy = 0.0008; r7 = 0.015; r30 = 0.001; r180 = 0.0005; rge = 0; note = "债券/A类默认：申购0.08%，赎回7天1.5%/30天0.1%/180天0.05%"; return; }
+            if (IsQdii(f) || ft == "qdii") { buy = 0.0015; r7 = 0.015; r30 = 0.005; r180 = 0.0025; rge = 0; note = "QDII/A类默认：申购0.15%，赎回7天1.5%/30天0.5%/180天0.25%"; return; }
+            if (ft == "other" && sc.Length == 0 && !IsQdii(f)) { buy = 0.0015; r7 = 0.015; r30 = 0.01; r180 = 0.005; rge = 0; note = "未指定类型默认：申购0.15%，赎回7天1.5%/30天1%/180天0.5%"; return; }
+            buy = 0.0015; r7 = 0.015; r30 = 0.0075; r180 = 0.005; rge = 0; note = "权益/指数/A类默认：申购0.15%，赎回7天1.5%/30天0.75%/180天0.5%";
+        }
+        public static bool AutoFillFundFees(PortfolioFund f)
+        {
+            if (f == null || FeeConfigured(f)) return false;
+            double b, r7, r30, r180, rge; string note;
+            DefaultFeeSchedule(f, out b, out r7, out r30, out r180, out rge, out note);
+            f.buyFeeRate = b; f.redeemLt7 = r7; f.redeemLt30 = r30; f.redeemLt180 = r180; f.redeemGe180 = rge;
+            f.feeAuto = true; f.feeSourceNote = note;
+            return true;
+        }
+        public static int MissingFeeCount(PortfolioData data)
+        {
+            int n = 0;
+            if (data != null && data.funds != null) foreach (PortfolioFund f in data.funds) if (f != null && !FeeConfigured(f)) n++;
+            return n;
         }
 
         public static double BuyFeeRate(PortfolioFund f)
         {
+            if (f != null && f.buyFeeRate >= 0) return f.buyFeeRate;
+            if (f != null && f.exchangeTraded) return 0;
             string cls = ShareClass(f);
-            if (cls == "A") return 0.0015; // 常见 1.5% 打 1 折，保守预估
-            return 0.0005;
+            if (cls == "C") return 0;               // C 类通常无申购费，收销售服务费（净值内扣）
+            if (cls == "A") return 0.0015;          // 未配置时的保守估算，界面会标注“未配置”
+            return 0.0015;
+        }
+
+        // 外扣法：净申购金额 = 申购金额 / (1 + 费率)，申购费用 = 申购金额 - 净申购金额
+        public static double BuyFeeAmount(PortfolioFund f, double amount)
+        {
+            if (amount <= 0) return 0;
+            double r = BuyFeeRate(f);
+            if (r <= 0) return 0;
+            return amount - amount / (1.0 + r);
+        }
+
+        public static double RedemptionFeeRateForAge(PortfolioFund f, double ageDays)
+        {
+            if (f != null)
+            {
+                if (ageDays < 7 && f.redeemLt7 >= 0) return f.redeemLt7;
+                if (ageDays >= 7 && ageDays < 30 && f.redeemLt30 >= 0) return f.redeemLt30;
+                if (ageDays >= 30 && ageDays < 180 && f.redeemLt180 >= 0) return f.redeemLt180;
+                if (ageDays >= 180 && f.redeemGe180 >= 0) return f.redeemGe180;
+                bool any = f.redeemLt7 >= 0 || f.redeemLt30 >= 0 || f.redeemLt180 >= 0 || f.redeemGe180 >= 0;
+                if (any) return 0; // 已配置基金费率时，未填档位视为 0，不再套用通用档位
+            }
+            if (ageDays < 7) return 0.015;
+            if (ageDays < 30) return 0.01;
+            if (ageDays < 180) return 0.005;
+            return 0.0;
         }
 
         public static double RedemptionFeeRateForAge(double ageDays)
@@ -273,10 +463,10 @@ namespace QuantPivot
 
         public static int SettlementDays(PortfolioFund f)
         {
-            return IsQdii(f) ? 8 : 2;
+            return IsQdii(f) ? 10 : 7; // 合同最迟支付口径：普通 T+7 工作日内、QDII 常见 T+10 内
         }
 
-        class Lot { public DateTime date; public decimal amount; public bool snapshot; }
+        class Lot { public DateTime date; public DateTime confirmDate; public decimal amount; public bool snapshot; }
 
         static bool IsSnapshotOpening(OpeningPosition o)
         {
@@ -285,13 +475,29 @@ namespace QuantPivot
             return !string.IsNullOrEmpty(o.note) && o.note.IndexOf("期初快照", StringComparison.Ordinal) >= 0;
         }
 
-        // 期初快照（支付宝建账导入）没有真实买入日：date 只是快照基准日，绝不能当成买入日算成“持有 1 天”。
-        // 用户确认这类存量持仓均已满 7 天，按最低 7 天计（若保护期设得更高则按保护期计），费率仍按 7–30 天档保守估算。
-        static double LotAge(Lot l, DateTime asOf, int guardDays, bool qdii)
+        static DateTime ParseDate(string s, DateTime fallback)
+        {
+            DateTime d;
+            if (!string.IsNullOrEmpty(s) && DateTime.TryParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d)) return d.Date;
+            return fallback.Date;
+        }
+
+        // 期初快照没有真实买入日，不能当买入日算成持有 1 天；按已满 max(7, guardDays) 天保守处理。
+        static double LotAge(Lot l, DateTime sellConfirmDate, int guardDays)
         {
             if (l.snapshot) return (double)Math.Max(7, guardDays);
-            double age = (asOf.Date - l.date.Date).TotalDays - (qdii ? 2 : 0); // QDII T+2 确认，持有天数保守后移
+            double age = (sellConfirmDate.Date - l.confirmDate.Date).TotalDays;
             return age < 0 ? 0 : age;
+        }
+
+        static void ConsumeFefo(List<Lot> lots, decimal amount)
+        {
+            decimal remain = amount;
+            for (int i = 0; i < lots.Count && remain > 0; i++)
+            {
+                decimal take = Math.Min(lots[i].amount, remain);
+                lots[i].amount -= take; remain -= take;
+            }
         }
 
         public static QpFeeCheck Evaluate(PortfolioData data, PortfolioState st, PortfolioFund f, decimal requested, DateTime asOf, int guardDays, bool qdii)
@@ -312,10 +518,9 @@ namespace QuantPivot
                 foreach (OpeningPosition o in data.openings)
                 {
                     if (o == null || o.code != f.code) continue;
-                    DateTime d = openDate;
-                    try { if (!string.IsNullOrEmpty(o.date)) d = DateTime.ParseExact(o.date, "yyyy-MM-dd", CultureInfo.InvariantCulture); } catch { }
+                    DateTime d = ParseDate(o.date, openDate);
                     decimal a = decimal.Round((decimal)o.amount, 2, MidpointRounding.AwayFromZero);
-                    if (a > 0) lots.Add(new Lot { date = d, amount = a, snapshot = IsSnapshotOpening(o) });
+                    if (a > 0) lots.Add(new Lot { date = d, confirmDate = d, amount = a, snapshot = IsSnapshotOpening(o) });
                 }
             }
             List<TradeRecord> trades = new List<TradeRecord>();
@@ -323,8 +528,9 @@ namespace QuantPivot
                 foreach (TradeRecord t in data.trades)
                 {
                     if (t == null || t.code != f.code) continue;
-                    DateTime td = asOf.Date;
-                    try { if (!string.IsNullOrEmpty(t.date)) td = DateTime.ParseExact(t.date, "yyyy-MM-dd", CultureInfo.InvariantCulture); } catch { }
+                    string stt = string.IsNullOrEmpty(t.status) ? "confirmed" : t.status.Trim().ToLowerInvariant();
+                    if (stt != "confirmed") continue; // 仅已确认流水参与持有期批次
+                    DateTime td = ParseDate(t.date, asOf.Date);
                     if (td.Date > asOf.Date) continue; // PIT: ignore future trades
                     trades.Add(t);
                 }
@@ -336,21 +542,48 @@ namespace QuantPivot
             });
             foreach (TradeRecord t in trades)
             {
-                DateTime d = asOf.Date;
-                try { if (!string.IsNullOrEmpty(t.date)) d = DateTime.ParseExact(t.date, "yyyy-MM-dd", CultureInfo.InvariantCulture); } catch { }
+                DateTime d = ParseDate(t.date, asOf.Date);
                 decimal a = decimal.Round((decimal)t.amount, 2, MidpointRounding.AwayFromZero);
-                if (t.type == "buy" || t.type == "dividend")
+                string type = (t.type ?? "").ToLowerInvariant();
+                if (type == "buy")
                 {
-                    if (a > 0) lots.Add(new Lot { date = d, amount = a });
-                }
-                else if (t.type == "sell")
-                {
-                    decimal remain = a;
-                    for (int i = 0; i < lots.Count && remain > 0; i++)
+                    if (a > 0)
                     {
-                        decimal take = Math.Min(lots[i].amount, remain);
-                        lots[i].amount -= take; remain -= take;
+                        DateTime cd = string.IsNullOrEmpty(t.confirmDate) ? EstimateConfirmDate(f, d) : ParseDate(t.confirmDate, EstimateConfirmDate(f, d));
+                        lots.Add(new Lot { date = d, confirmDate = cd, amount = a });
                     }
+                }
+                else if (type == "dividend")
+                {
+                    if (a > 0)
+                    {
+                        // 2027-01-01 起红利再投份额持有期起始日与原份额相同；多笔原份额按金额比例分摊。
+                        decimal total = 0m;
+                        foreach (Lot l in lots) if (l.amount > 0) total += l.amount;
+                        if (total <= 0m) lots.Add(new Lot { date = d, confirmDate = EstimateConfirmDate(f, d), amount = a });
+                        else
+                        {
+                            List<Lot> adds = new List<Lot>();
+                            foreach (Lot l in lots)
+                            {
+                                if (l.amount <= 0) continue;
+                                decimal part = a * l.amount / total;
+                                if (part > 0) adds.Add(new Lot { date = l.date, confirmDate = l.confirmDate, amount = part, snapshot = l.snapshot });
+                            }
+                            decimal allocated = 0m; foreach (Lot x in adds) allocated += x.amount;
+                            if (a > allocated) adds.Add(new Lot { date = d, confirmDate = EstimateConfirmDate(f, d), amount = a - allocated });
+                            lots.AddRange(adds);
+                        }
+                    }
+                    else if (a < 0) ConsumeFefo(lots, -a);
+                }
+                else if (type == "cashdividend")
+                {
+                    if (a > 0) ConsumeFefo(lots, a);
+                }
+                else if (type == "sell")
+                {
+                    ConsumeFefo(lots, a);
                 }
             }
             decimal sum = 0m;
@@ -358,19 +591,20 @@ namespace QuantPivot
             if (Math.Abs(sum - current) > 0.01m)
             {
                 decimal diff = current - sum;
-                if (lots.Count == 0) lots.Add(new Lot { date = openDate, amount = current, snapshot = true });
+                if (lots.Count == 0) lots.Add(new Lot { date = openDate, confirmDate = openDate, amount = current, snapshot = true });
                 else { lots[0].amount += diff; if (lots[0].amount < 0) lots[0].amount = 0; }
             }
-            lots.Sort(delegate(Lot a, Lot b) { return a.date.CompareTo(b.date); });
+            lots.Sort(delegate(Lot a, Lot b) { return a.confirmDate.CompareTo(b.confirmDate); });
             bool hasLot = false, allSnapshot = true;
             foreach (Lot l in lots) { if (l.amount <= 0) continue; hasLot = true; if (!l.snapshot) allSnapshot = false; }
             c.snapshotHeld = hasLot && allSnapshot;
 
+            DateTime sellConfirm = EstimateConfirmDate(f, asOf.Date);
             decimal eligible = 0m; double ageSum = 0; decimal ageW = 0m;
             foreach (Lot l in lots)
             {
                 if (l.amount <= 0) continue;
-                double age = LotAge(l, asOf, guardDays, qdii);
+                double age = LotAge(l, sellConfirm, guardDays);
                 ageSum += age * (double)l.amount; ageW += l.amount;
                 if (guardDays <= 0 || age >= guardDays) eligible += l.amount;
             }
@@ -385,35 +619,37 @@ namespace QuantPivot
             {
                 Lot l = lots[i];
                 if (l.amount <= 0) continue;
-                double age = LotAge(l, asOf, guardDays, qdii);
+                double age = LotAge(l, sellConfirm, guardDays);
                 if (guardDays > 0 && age < guardDays) continue;
                 decimal take = Math.Min(l.amount, remainCheck);
-                double rate = RedemptionFeeRateForAge(age);
+                double rate = RedemptionFeeRateForAge(f, age);
                 feeSum += rate * (double)take;
                 feeBase += take;
                 remainCheck -= take;
             }
-            c.feeRate = feeBase > 0 ? feeSum / (double)feeBase : RedemptionFeeRateForAge(Math.Max(0, double.IsNaN(c.heldDays) ? 0 : c.heldDays));
+            c.feeRate = feeBase > 0 ? feeSum / (double)feeBase : RedemptionFeeRateForAge(f, Math.Max(0, double.IsNaN(c.heldDays) ? 0 : c.heldDays));
             c.feeAmount = decimal.Round((toCheck > 0 ? toCheck : requested) * (decimal)c.feeRate, 2, MidpointRounding.AwayFromZero);
             if (guardDays > 0 && eligible < Math.Min(requested, current))
             {
                 c.locked = true;
                 string cls = ShareClass(f);
-                string clsLabel = cls == "A" ? "A类" : (cls == "C" ? "C类" : "未识别份额");
-                c.lockReason = "持有约 " + (double.IsNaN(c.heldDays) ? 0 : Math.Round(c.heldDays)).ToString("F0", CultureInfo.InvariantCulture) + " 天 < " + guardDays + " 天（" + clsLabel + "同样适用 " + guardDays + " 天保护；QDII 按 T+2 确认后移），预计赎回费 1.50%（约 ¥" + c.feeAmount.ToString("N2", CultureInfo.InvariantCulture) + "）";
+                string clsLabel = cls == "A" ? "A类" : (cls == "C" ? "C类" : (cls == "E" ? "E类" : (cls == "I" ? "I类" : "未识别份额")));
+                c.lockReason = "持有约 " + (double.IsNaN(c.heldDays) ? 0 : Math.Round(c.heldDays)).ToString("F0", CultureInfo.InvariantCulture) + " 天 < " + guardDays + " 天（" + clsLabel + "适用；持有期按申赎确认日计算），预计赎回费 " + (c.feeRate * 100).ToString("F2", CultureInfo.InvariantCulture) + "%（约 ¥" + c.feeAmount.ToString("N2", CultureInfo.InvariantCulture) + "）";
             }
-            string settle = qdii ? "QDII 赎回 T+2 确认，预计 T+7–T+10 到账（按 T+8 估算）" : "普通基金预计 T+1–T+3 到账（按 T+2 估算）";
+            string settle = qdii || IsQdii(f) ? "QDII：T+2 确认，到账常见 T+10 内（以销售机构为准）" : "普通基金：T+1 确认，到账最迟 T+7 个工作日（股混常见 T+4–T+5，以销售机构为准）";
             string cls2 = ShareClass(f);
+            string clsLabel2 = cls2 == "A" ? "A类" : (cls2 == "C" ? "C类" : (cls2 == "E" ? "E类" : (cls2 == "I" ? "I类" : "未识别份额")));
             string feeRatePct = (c.feeRate * 100.0).ToString("F2", CultureInfo.InvariantCulture) + "%";
+            string source = (f != null && f.feeAuto) ? "按基金类型默认费率补全（以合同为准）" : (FeeConfigured(f) ? "按基金档案费率" : "费率未配置，按默认档位估算（可在编辑基金中维护）");
             if (c.snapshotHeld)
-                c.feeNote = "期初快照持仓已确认满 " + Math.Max(7, guardDays) + " 天（未录入实际买入日，费率按 7–30 天档保守估算 " + feeRatePct + "，约 ¥" + c.feeAmount.ToString("N2", CultureInfo.InvariantCulture) + "；实际持有超 30 天以支付宝为准）；" + cls2 + "类费率以支付宝公告为准；" + settle;
+                c.feeNote = "期初快照持仓按已满 " + Math.Max(7, guardDays) + " 天处理（未录入实际买入日，费率 " + feeRatePct + "，约 ¥" + c.feeAmount.ToString("N2", CultureInfo.InvariantCulture) + "；" + source + "）；" + clsLabel2 + "；" + settle;
             else if (c.feeRate > 0)
             {
                 string guardTxt = guardDays <= 0 ? "（未开启持有期冻结，仅提示费用，不拦卖单）" : "";
-                c.feeNote = "持有约 " + (double.IsNaN(c.heldDays) ? 0 : Math.Round(c.heldDays)).ToString("F0", CultureInfo.InvariantCulture) + " 天，预估赎回费 " + feeRatePct + "（约 ¥" + c.feeAmount.ToString("N2", CultureInfo.InvariantCulture) + "）" + guardTxt + "；" + cls2 + "类费率以支付宝公告为准；" + settle;
+                c.feeNote = "持有约 " + (double.IsNaN(c.heldDays) ? 0 : Math.Round(c.heldDays)).ToString("F0", CultureInfo.InvariantCulture) + " 天，预估赎回费 " + feeRatePct + "（约 ¥" + c.feeAmount.ToString("N2", CultureInfo.InvariantCulture) + "）" + guardTxt + "；" + clsLabel2 + "；" + source + "；" + settle;
             }
             else
-                c.feeNote = "持有满 " + Math.Max(0, guardDays) + " 天，预估赎回费 ¥0.00；" + cls2 + "类费率以支付宝公告为准；" + settle;
+                c.feeNote = "持有满 " + Math.Max(0, guardDays) + " 天，预估赎回费 ¥0.00；" + clsLabel2 + "；" + source + "；" + settle;
             return c;
         }
     }
@@ -727,13 +963,7 @@ namespace QuantPivot
             if (drawdownPct < 15.0 || IsActive(asOf)) return;
             try
             {
-                DateTime d = asOf.Date.AddDays(1);
-                int added = 0;
-                while (added < CooldownTradingDays)
-                {
-                    if (d.DayOfWeek != DayOfWeek.Saturday && d.DayOfWeek != DayOfWeek.Sunday) added++;
-                    if (added < CooldownTradingDays) d = d.AddDays(1);
-                }
+                DateTime d = QpTradeCalendar.AddTradingDays(asOf.Date, CooldownTradingDays);
                 Directory.CreateDirectory(Store.DataRoot);
                 File.WriteAllText(FilePath, "trigger=" + asOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "\nuntil=" + d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "\nreason=drawdown>=15%\n", Encoding.UTF8);
             }
@@ -741,7 +971,44 @@ namespace QuantPivot
         }
     }
 
-    static class QpRiskGate
+    class QpBatchInfo
+  {
+      public int days = 3, day = 1, remainDays = 3;
+      public string startDate = "";
+      public double pct = 33.0;
+  }
+
+  static class QpBatchPlan
+  {
+      public static QpBatchInfo Resolve(PlanConfig cfg, DateTime now)
+      {
+          if (cfg == null) cfg = new PlanConfig();
+          QpBatchInfo bi = new QpBatchInfo();
+          double pct = cfg.dailyBuyPct;
+          if (pct <= 0 || pct > 100) pct = PlanConfig.DefaultDailyBuyPct;
+          bi.pct = pct;
+          bi.days = Math.Max(1, (int)Math.Round(100.0 / pct, MidpointRounding.AwayFromZero));
+          DateTime today = now.Date;
+          DateTime start;
+          if (string.IsNullOrEmpty(cfg.batchStartDate) || !DateTime.TryParseExact(cfg.batchStartDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out start))
+          {
+              start = today;
+              cfg.batchStartDate = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+          }
+          int elapsed = Math.Max(0, QpTradeCalendar.CountTradingDays(start, today));
+          if (elapsed >= bi.days)
+          {
+              start = today; elapsed = 0;
+              cfg.batchStartDate = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+          }
+          bi.startDate = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+          bi.day = Math.Min(bi.days, elapsed + 1);
+          bi.remainDays = Math.Max(1, bi.days - bi.day + 1);
+          return bi;
+      }
+  }
+
+  static class QpRiskGate
     {
         public const double GapBuffer = 0.015; // 1.5% 跳空/净值滞后缓冲
 
@@ -751,6 +1018,9 @@ namespace QuantPivot
             if (cash < 0) cash = 0;
             double gap = Math.Max(0, targetEquity - holdings);
             double b = Math.Min(cash, gap);
+            // 跨日分批建仓：缺口按剩余交易日摊分（33% ≈ 3 批）；batchStartDate 持久化，次日仍按剩余缺口÷剩余天数
+            QpBatchInfo bi = QpBatchPlan.Resolve(cfg, now);
+            b = b / Math.Max(1, bi.remainDays);
             if (!double.IsNaN(drawdownPct))
             {
                 // v3.6 三级回撤风控：≥5% 预算减半；≥10% 暂停新增；≥15% 熔断并冷静 5 个交易日
@@ -840,6 +1110,47 @@ namespace QuantPivot
             if (role == "core") return "仅做目标权重再平衡；代理指数收盘≥MA60";
             if (role == "value") return "仅做目标权重再平衡；代理指数收盘≥MA60，不追涨";
             return "收盘站上MA20且MA20走平/上行，20日动量>0，RSI≤75，MACD未死叉";
+        }
+    }
+
+    class QpExchangeFeeResult
+    {
+        public double amount, commission, transfer, stamp, total, ratePct, net;
+        public double commissionPct, minCommission, stampPct, transferPct;
+        public string kind = "stock", side = "buy";
+    }
+
+    static class QpExchangeFee
+    {
+        static double Clamp(double v, double min, double max, double dft)
+        {
+            if (double.IsNaN(v) || double.IsInfinity(v) || v < min || v > max) return dft;
+            return v;
+        }
+
+        // 场内 ETF / 股票交易费用估算。费率参数均为百分比数值（如 0.025 表示万 2.5）。
+        public static QpExchangeFeeResult Quote(double amount, bool sell, bool etf, double commissionPct, double minCommission, double stampPct, double transferPct)
+        {
+            QpExchangeFeeResult r = new QpExchangeFeeResult();
+            if (double.IsNaN(amount) || amount < 0) amount = 0;
+            if (amount > 1e12) amount = 0;
+            commissionPct = Clamp(commissionPct, 0, 1, 0.025);
+            minCommission = Clamp(minCommission, 0, 1000, 5);
+            stampPct = Clamp(stampPct, 0, 1, 0.05);
+            transferPct = Clamp(transferPct, 0, 0.1, 0.001);
+            r.amount = Math.Round(amount, 2, MidpointRounding.AwayFromZero);
+            r.kind = etf ? "etf" : "stock"; r.side = sell ? "sell" : "buy";
+            r.commissionPct = commissionPct; r.minCommission = minCommission; r.stampPct = stampPct; r.transferPct = transferPct;
+            if (amount > 0)
+            {
+                r.commission = Math.Round(Math.Max(amount * commissionPct / 100.0, minCommission), 2, MidpointRounding.AwayFromZero);
+                r.transfer = etf ? 0 : Math.Round(amount * transferPct / 100.0, 2, MidpointRounding.AwayFromZero);
+                r.stamp = (!etf && sell) ? Math.Round(amount * stampPct / 100.0, 2, MidpointRounding.AwayFromZero) : 0;
+            }
+            r.total = Math.Round(r.commission + r.transfer + r.stamp, 2, MidpointRounding.AwayFromZero);
+            r.ratePct = amount > 0 ? r.total / amount * 100.0 : 0;
+            r.net = Math.Round(sell ? amount - r.total : amount + r.total, 2, MidpointRounding.AwayFromZero);
+            return r;
         }
     }
 }

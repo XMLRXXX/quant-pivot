@@ -5,6 +5,7 @@
   'use strict';
   const Q = global.QP || {};
   function num(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
+  function numOrUnknown(v, def) { if (v === undefined || v === null || v === '') return def; const n = Number(v); return Number.isFinite(n) ? n : def; }
   function toTimeMs(v, date) {
     if (typeof v === 'number' && Number.isFinite(v)) return v > 1e15 ? Math.floor((v - 621355968000000000) / 10000) : v;
     const s = String(v == null ? '' : v).trim();
@@ -22,23 +23,58 @@
   function uid(prefix) {
     return (prefix || 'id') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
   }
-  const LEGACY_BOARD = {
-    '025832': { key: 'grid', name: '电网设备' }, '025833': { key: 'grid', name: '电网设备' },
-    '017141': { key: 'metal', name: '有色均值' }, '016708': { key: 'metal', name: '有色均值' }, '011630': { key: 'metal', name: '有色均值' },
-    '019875': { key: 'rare', name: '小金属' }, '021075': { key: 'gold', name: '贵金属' },
-    '012551': { key: 'elec', name: '电子均值' }, '020274': { key: 'chem', name: '化工均值' }, '025500': { key: 'tech', name: '科技均值' }
-  };
-  function migrateValuation(h) {
+  // 通用估值映射：按持仓自带的 ETF 代码 / 名称 / 跟踪指数推断，不写死任何基金代码。
+  const BOARD_HINTS = [
+    { key: 'gold', name: '贵金属', re: /黄金|贵金属/ },
+    { key: 'rare', name: '小金属', re: /稀有金属|小金属|稀土/ },
+    { key: 'grid', name: '电网设备', re: /电网|电力设备|智能电网/ },
+    { key: 'chem', name: '化工均值', re: /化工/ },
+    { key: 'elec', name: '电子均值', re: /电子|半导体|芯片/ },
+    { key: 'tech', name: '科技均值', re: /科技|人工智能|算力|软件|通信|传媒/ },
+    { key: 'metal', name: '有色均值', re: /有色|工业金属|基本金属|铜|铝/ }
+  ];
+  function inferValuation(h) {
     if (!h) return h;
     if (h.valuationType && ['etf', 'ndx', 'board', 'none'].indexOf(h.valuationType) >= 0) return h;
     const etf = String(h.etfCode || '').trim();
-    const nm = String(h.indexName || '') + ' ' + String(h.name || '');
-    if (etf.length === 6) { h.valuationType = 'etf'; }
-    else if (h.code === '016452' || /纳斯达克|纳指/.test(nm)) { h.valuationType = 'ndx'; }
-    else if (LEGACY_BOARD[h.code]) {
-      h.valuationType = 'board'; h.valuationBoard = LEGACY_BOARD[h.code].key; h.valuationName = LEGACY_BOARD[h.code].name;
-    } else { h.valuationType = 'none'; }
+    const nm = [h.indexName, h.name, h.etfName, h.group].map(function (x) { return String(x || ''); }).join(' ');
+    if (/^\d{6}$/.test(etf)) { h.valuationType = 'etf'; return h; }
+    if (/纳斯达克|纳指/.test(nm)) { h.valuationType = 'ndx'; return h; }
+    for (let i = 0; i < BOARD_HINTS.length; i++) {
+      if (BOARD_HINTS[i].re.test(nm)) { h.valuationType = 'board'; h.valuationBoard = BOARD_HINTS[i].key; h.valuationName = BOARD_HINTS[i].name; return h; }
+    }
+    h.valuationType = 'none';
     return h;
+  }
+  function applyFundMeta(x, src) {
+    x.fundType = String(src.fundType || 'other');
+    x.shareClass = String(src.shareClass || '');
+    x.qdii = src.qdii === true || x.fundType === 'qdii';
+    x.buyFeeRate = numOrUnknown(src.buyFeeRate, -1);
+    x.redeemLt7 = numOrUnknown(src.redeemLt7, -1);
+    x.redeemLt30 = numOrUnknown(src.redeemLt30, -1);
+    x.redeemLt180 = numOrUnknown(src.redeemLt180, -1);
+    x.redeemGe180 = numOrUnknown(src.redeemGe180, -1);
+    x.minBuyAmount = Math.max(0, num(src.minBuyAmount));
+    x.maxDailyBuy = Math.max(0, num(src.maxDailyBuy));
+    x.minRedeemAmount = Math.max(0, num(src.minRedeemAmount));
+    x.lockDays = Math.max(0, Math.round(num(src.lockDays)));
+    x.confirmDays = Math.max(0, Math.round(num(src.confirmDays)));
+    x.purchasePaused = !!src.purchasePaused;
+    x.redeemPaused = !!src.redeemPaused;
+    x.exchangeTraded = !!src.exchangeTraded;
+    x.salesServiceRate = numOrUnknown(src.salesServiceRate, -1);
+    x.feeAuto = !!src.feeAuto;
+    x.feeSourceNote = String(src.feeSourceNote || '');
+    x.annLimit = !!src.annLimit;
+    x.annApproxLimit = !!src.annApproxLimit;
+    x.annUpdatedAt = String(src.annUpdatedAt || '');
+    x.annDate = String(src.annDate || '');
+    x.annTitle = String(src.annTitle || '');
+    x.annCode = String(src.annCode || '');
+    x.annNote = String(src.annNote || '');
+    x.giantRedemptionDate = String(src.giantRedemptionDate || '');
+    return x;
   }
   function normalizeHolding(h) {
     const x = {
@@ -50,7 +86,9 @@
       valuationName: String(h.valuationName || ''), proxyCode: String(h.proxyCode || '').trim(),
       proxyLabel: String(h.proxyLabel || '')
     };
-    return migrateValuation(x);
+    applyFundMeta(x, h);
+    if (h.demoSeed === true) x.demoSeed = true;
+    return inferValuation(x);
   }
   function normalizeConfig(cfg) {
     cfg = cfg && typeof cfg === 'object' ? cfg : {};
@@ -60,10 +98,16 @@
     cfg.refreshSec = Number.isFinite(Number(cfg.refreshSec)) && Number(cfg.refreshSec) >= 15 ? Number(cfg.refreshSec) : 60;
     cfg.theme = ['system', 'light', 'dark'].indexOf(cfg.theme) >= 0 ? cfg.theme : 'system';
     cfg.holdings = cfg.holdings.filter(function (h) { return h && String(h.code || '').trim(); }).map(normalizeHolding);
+    const chSeen = {};
+    cfg.customHolidays = (Array.isArray(cfg.customHolidays) ? cfg.customHolidays : []).filter(function (x) {
+      const d = String(x || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || chSeen[d]) return false;
+      chSeen[d] = true; return true;
+    }).slice(0, 120);
     return cfg;
   }
   function normalizeFund(f) {
-    return {
+    const x = {
       code: String(f.code || '').trim(), name: String(f.name || ''), group: String(f.group || ''),
       etfCode: String(f.etfCode || '').trim(), lookthroughCode: String(f.lookthroughCode || '').trim(),
       etfName: String(f.etfName || ''), indexName: String(f.indexName || ''),
@@ -72,6 +116,9 @@
       proxyLabel: String(f.proxyLabel || ''),
       archived: !!f.archived, addedDate: String(f.addedDate || '')
     };
+    applyFundMeta(x, f);
+    if (f.demoSeed === true) x.demoSeed = true;
+    return x;
   }
   function normalizePortfolio(p) {
     p = p && typeof p === 'object' ? p : {};
@@ -79,21 +126,37 @@
     if (!Array.isArray(p.openings)) p.openings = [];
     if (!Array.isArray(p.trades)) p.trades = [];
     if (!p.version) p.version = 2;
+    if (!Array.isArray(p.migrations)) p.migrations = [];
     p.funds = p.funds.filter(function (f) { return f && f.code; }).map(normalizeFund);
     p.openings = p.openings.filter(function (o) { return o && o.code; }).map(function (o) {
-      return {
+      const x = {
         code: String(o.code), amount: num(o.amount), holdingProfit: num(o.holdingProfit), yesterdayPnl: num(o.yesterdayPnl),
         date: String(o.date || p.openingDate || ''), note: String(o.note || ''),
         snapshot: o.snapshot === true || String(o.note || '').indexOf('期初快照') >= 0
       };
+      if (o.demoSeed === true) x.demoSeed = true;
+      return x;
     });
     p.trades = p.trades.filter(function (t) { return t && t.code; }).map(function (t) {
-      const type = ['buy', 'sell', 'dividend', 'calibrate'].indexOf(String(t.type || '').toLowerCase()) >= 0 ? String(t.type).toLowerCase() : 'buy';
+      const rawType = String(t.type || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+      const typeMap = { buy: 'buy', subscribe: 'buy', purchase: 'buy', add: 'buy', 申购: 'buy', 买入: 'buy', 加仓: 'buy',
+        sell: 'sell', redeem: 'sell', 赎回: 'sell', 卖出: 'sell', 减仓: 'sell',
+        dividend: 'dividend', reinvest: 'dividend', 红利再投: 'dividend',
+        cashdividend: 'cashDividend', 现金分红: 'cashDividend',
+        calibrate: 'calibrate', reconcile: 'calibrate', 校准: 'calibrate' };
+      // 未知类型保留原值，不再静默改成 buy，避免把卖出/其他流水误当买入
+      const type = typeMap[rawType] || rawType || 'buy';
+      let status = String(t.status == null || t.status === '' ? 'confirmed' : t.status).trim().toLowerCase();
+      // 未知状态保留原值，不静默当成 confirmed 计入持仓（仅空值默认 confirmed）
+      if (!status) status = 'confirmed';
       const x = {
         id: String(t.id || uid('tr')), date: String(t.date || ''), code: String(t.code), type: type,
-        amount: num(t.amount), profit: num(t.profit), note: String(t.note || ''), createdAt: toTimeMs(t.createdAt, t.date)
+        amount: num(t.amount), profit: num(t.profit), note: String(t.note || ''), createdAt: toTimeMs(t.createdAt, t.date),
+        confirmDate: String(t.confirmDate || ''), status: status, fee: num(t.fee)
       };
       if (t.yesterdayPnl !== undefined && t.yesterdayPnl !== null && t.yesterdayPnl !== '') x.yesterdayPnl = num(t.yesterdayPnl);
+      if (t.dcaPlanId) x.dcaPlanId = String(t.dcaPlanId);
+      if (t.dcaPeriod) x.dcaPeriod = String(t.dcaPeriod);
       return x;
     });
     return p;
@@ -104,9 +167,13 @@
     p.targets = p.targets.filter(function (t) { return t && t.code; }).map(function (t) {
       const x = { code: String(t.code), weight: num(t.weight) };
       if (t.strategyType) x.strategyType = String(t.strategyType);
+      if (t.demoSeed === true) x.demoSeed = true;
       return x;
     });
     p.minCashReserve = Math.max(0, num(p.minCashReserve) || 0);
+    p.minRedeemAmount = Math.max(0, num(p.minRedeemAmount) || 1);
+    const dbb = num(p.dailyBuyPct);
+    p.dailyBuyPct = (isFinite(dbb) && dbb > 0 && dbb <= 100) ? dbb : 33;
     const hist = [];
     const seen = {};
     if (Array.isArray(p.assetHistory)) {
@@ -125,6 +192,24 @@
     }
     p.takeProfitDone = tp;
     if (p.circuitBreakerUntil && !/^\d{4}-\d{2}-\d{2}$/.test(String(p.circuitBreakerUntil))) delete p.circuitBreakerUntil;
+    if (p.batchStartDate && !/^\d{4}-\d{2}-\d{2}$/.test(String(p.batchStartDate))) delete p.batchStartDate;
+    // 独立定投模块：计划与执行记录独立存放于 plan.json，不混入每日再平衡操作单
+    p.dcaPlans = (Array.isArray(p.dcaPlans) ? p.dcaPlans : []).filter(function (x) { return x && x.code && num(x.amount) > 0; }).map(function (x) {
+      const d = Math.max(1, Math.min(28, Math.round(num(x.day) || 1)));
+      return {
+        id: String(x.id || uid('dca')), code: String(x.code), name: String(x.name || x.code),
+        amount: Math.round(num(x.amount) * 100) / 100, day: d,
+        startDate: /^\d{4}-\d{2}-\d{2}$/.test(String(x.startDate || '')) ? String(x.startDate) : todayStr(),
+        enabled: x.enabled !== false, note: String(x.note || ''), createdAt: toTimeMs(x.createdAt, x.startDate)
+      };
+    });
+    p.dcaRuns = (Array.isArray(p.dcaRuns) ? p.dcaRuns : []).filter(function (x) { return x && x.planId; }).map(function (x) {
+      return {
+        id: String(x.id || uid('dcar')), planId: String(x.planId), period: String(x.period || ''),
+        date: String(x.date || ''), amount: num(x.amount), nav: Math.max(0, num(x.nav)),
+        shares: Math.max(0, num(x.shares)), tradeId: String(x.tradeId || ''), note: String(x.note || '')
+      };
+    });
     return p;
   }
   function normalizeWatchlist(w) {
@@ -133,13 +218,135 @@
       return { code: String(x.code), name: String(x.name || x.code), market: String(x.market).toLowerCase(), kind: String(x.kind || 'stock'), typeLabel: String(x.typeLabel || '') };
     });
   }
+  // 演示账本与真实持仓隔离（v1.2.3 全盘清理）：
+  // 1) 新版种子带 demoSeed 标记（公开演示基金 110020/161725/000478，5000/3000/2000）；纯演示账本保留，一旦导入/添加真实持仓即自动剥离演示记录。
+  // 2) 对 v1.2.0/v1.2.1 旧版混入的公开演示种子做一次性升级迁移（防止旧版同步把演示期初改名为“期初快照（迁移）”后无法识别），迁移后打上标记不再重复执行。
+  const DEMO_SEED_CODES = ['110020', '161725', '000478'];
+  const DEMO_SEED_AMOUNTS = { '110020': 5000, '161725': 3000, '000478': 2000 };
+  const DEMO_SEED_WEIGHTS = { '110020': 40, '161725': 35, '000478': 25 };
+  const DEMO_MIGRATION_ID = 'v120-public-demo-cleanup';
+  function isDemoCode(code) { return DEMO_SEED_CODES.indexOf(String(code || '')) >= 0; }
+  function isDemoNote(x) { return !!x && /公开演示数据|示例期初快照/.test(String(x.note || '')); }
+  function isDemoEntry(x) { return !!x && (x.demoSeed === true || isDemoNote(x)); }
+
+  // 一次性旧版迁移：仅针对同时满足“三只公开演示种子金额 5000/3000/2000、旧演示权重 40/35/25 或缺目标”的整组记录；
+  // 纯演示账本保留并补 demoSeed 标记；真实账本混入演示记录则删除。
+  function migrateLegacyPublicDemo(data) {
+    const cfg = data && data.config, pf = data && data.portfolio, plan = data && data.plan;
+    if (!cfg || !pf || !plan) return false;
+    if (!Array.isArray(pf.migrations)) pf.migrations = [];
+    const migratedBefore = pf.migrations.indexOf(DEMO_MIGRATION_ID) >= 0;
+    const funds = Array.isArray(pf.funds) ? pf.funds : [];
+    const openings = Array.isArray(pf.openings) ? pf.openings : [];
+    const holdings = Array.isArray(cfg.holdings) ? cfg.holdings : [];
+    const targets = Array.isArray(plan.targets) ? plan.targets : [];
+    const allCodes = {};
+    [].concat(funds, openings, holdings, targets).forEach(function (x) { if (x && x.code) allCodes[String(x.code)] = true; });
+    const hasAllThree = DEMO_SEED_CODES.every(function (c) { return !!allCodes[c]; });
+    let matches = false;
+    if (hasAllThree) {
+      const amountsOk = DEMO_SEED_CODES.every(function (c) {
+        const amt = openings.filter(function (o) { return o && String(o.code) === c; }).reduce(function (a, o) { return a + num(o.amount); }, 0);
+        return Math.abs(amt - DEMO_SEED_AMOUNTS[c]) <= 0.01;
+      });
+      const notesOk = [].concat(openings, holdings, funds).some(isDemoNote);
+      const weightsOk = DEMO_SEED_CODES.every(function (c) {
+        const ts = targets.filter(function (t) { return t && String(t.code) === c; });
+        return ts.length === 0 || ts.some(function (t) { return Math.abs(num(t.weight) - DEMO_SEED_WEIGHTS[c]) <= 0.05; });
+      });
+      matches = (amountsOk || notesOk) && weightsOk;
+    }
+    if (!matches) {
+      // 已执行过迁移的旧账本/正常真实账本不再重复处理；首次执行只记录迁移标记
+      if (!migratedBefore) { pf.migrations.push(DEMO_MIGRATION_ID); return true; }
+      return false;
+    }
+    const hasReal = [].concat(funds, openings, holdings).some(function (x) { return x && x.code && !isDemoCode(x.code) && !isDemoEntry(x); });
+    if (!hasReal) {
+      // 纯演示账本：不删，只补标记；日后添加真实持仓时按标记剥离
+      let marked = false;
+      [].concat(funds, openings, holdings, targets).forEach(function (x) { if (x && isDemoCode(x.code) && x.demoSeed !== true) { x.demoSeed = true; marked = true; } });
+      if (!migratedBefore) pf.migrations.push(DEMO_MIGRATION_ID);
+      return marked || !migratedBefore;
+    }
+    if (!migratedBefore) pf.migrations.push(DEMO_MIGRATION_ID);
+    // 混合脏数据：只删除整组公开演示代码且仅当该代码没有真实记录（非演示标记）时
+    const realCodes = {};
+    [].concat(funds, openings, holdings).forEach(function (x) { if (x && x.code && !isDemoCode(x.code)) realCodes[String(x.code)] = true; });
+    const removeCodes = {};
+    DEMO_SEED_CODES.forEach(function (c) { if (allCodes[c] && !realCodes[c]) removeCodes[c] = true; });
+    if (!Object.keys(removeCodes).length) return true;
+    const before = [funds.length, openings.length, (pf.trades || []).length, targets.length, holdings.length];
+    pf.funds = funds.filter(function (f) { return !(f && removeCodes[String(f.code)]); });
+    pf.openings = openings.filter(function (o) { return !(o && removeCodes[String(o.code)]); });
+    pf.trades = (Array.isArray(pf.trades) ? pf.trades : []).filter(function (t) { return !(t && removeCodes[String(t.code)]); });
+    plan.targets = targets.filter(function (t) { return !(t && removeCodes[String(t.code)]); });
+    cfg.holdings = holdings.filter(function (h) { return !(h && removeCodes[String(h.code)]); });
+    data.__removedDemoCodes = Object.keys(removeCodes);
+    return before[0] !== pf.funds.length || before[1] !== pf.openings.length || before[2] !== (pf.trades || []).length || before[3] !== plan.targets.length || before[4] !== cfg.holdings.length;
+  }
+
+  // 返回 { changed, removedCodes }；同时供 boot / 同步 / 导入备份 / 恢复回滚调用。
+  function sanitizeDemoData(data) {
+    const cfg = data && data.config, pf = data && data.portfolio, plan = data && data.plan;
+    const removed = {};
+    let changed = false;
+    if (!cfg || !pf || !plan) return { changed: false, removedCodes: [] };
+    data.__removedDemoCodes = [];
+    if (migrateLegacyPublicDemo(data)) changed = true;
+    (data.__removedDemoCodes || []).forEach(function (c) { removed[c] = true; });
+    delete data.__removedDemoCodes;
+    if (!Array.isArray(pf.funds)) pf.funds = [];
+    if (!Array.isArray(pf.openings)) pf.openings = [];
+    if (!Array.isArray(pf.trades)) pf.trades = [];
+    if (!Array.isArray(cfg.holdings)) cfg.holdings = [];
+    if (!Array.isArray(plan.targets)) plan.targets = [];
+    // 记录级：如果某代码同时有真实记录，则不删该代码，只清除演示标记；只有全部记录均为演示源的代码才整体剥离。
+    const byCode = {};
+    function scan(arr) { (arr || []).forEach(function (x) { if (!x || !x.code) return; const c = String(x.code); if (!byCode[c]) byCode[c] = { demo: 0, real: 0 }; if (isDemoEntry(x)) byCode[c].demo++; else byCode[c].real++; }); }
+    scan(pf.funds); scan(pf.openings); scan(cfg.holdings); scan(plan.targets); scan(pf.trades);
+    const removeCodes = {};
+    Object.keys(byCode).forEach(function (c) {
+      if (byCode[c].demo > 0 && byCode[c].real === 0) removeCodes[c] = true;
+      else if (byCode[c].demo > 0 && byCode[c].real > 0) {
+        // 同一代码同时存在真实记录：保留真实数据并清掉演示标记
+        [].concat(pf.funds, pf.openings, cfg.holdings, plan.targets, pf.trades).forEach(function (x) { if (x && String(x.code || '') === c && x.demoSeed === true) { delete x.demoSeed; changed = true; } });
+      }
+    });
+    // 但只有“存在真实持仓/真实账本记录”时才剥离纯演示代码；纯演示账本保持原样。
+    const hasRealLedger = [].concat(pf.funds, pf.openings, cfg.holdings).some(function (x) { return x && x.code && !isDemoEntry(x); });
+    if (hasRealLedger && Object.keys(removeCodes).length) {
+      ['funds', 'openings', 'trades'].forEach(function (k) {
+        const arr = pf[k] || []; const n = arr.length;
+        pf[k] = arr.filter(function (x) { return !(x && removeCodes[String(x.code)]); });
+        if (pf[k].length !== n) changed = true;
+      });
+      const t0 = plan.targets.length;
+      plan.targets = plan.targets.filter(function (t) { return !(t && removeCodes[String(t.code)]); });
+      if (plan.targets.length !== t0) changed = true;
+      const h0 = cfg.holdings.length;
+      cfg.holdings = cfg.holdings.filter(function (h) { return !(h && removeCodes[String(h.code)]); });
+      if (cfg.holdings.length !== h0) changed = true;
+      Object.keys(removeCodes).forEach(function (c) { removed[c] = true; });
+    }
+    // takeProfitDone 里已不存在的代码一并清掉（不影响真实持仓）
+    if (plan.takeProfitDone && typeof plan.takeProfitDone === 'object') {
+      const active = {};
+      cfg.holdings.forEach(function (h) { if (h && h.code) active[String(h.code)] = true; });
+      Object.keys(plan.takeProfitDone).forEach(function (c) { if (!active[c]) { delete plan.takeProfitDone[c]; changed = true; } });
+    }
+    return { changed: changed, removedCodes: Object.keys(removed) };
+  }
+
+  function purgeMixedDemoSeed(data) { return sanitizeDemoData(data).changed; }
+
   // 迁移：旧版直接编辑 config.holdings 的持仓若账本中不存在，自动补为基金档案 + 期初快照
   function ensureLedger(data) {
     const cfg = data.config, pf = data.portfolio;
+    let changed = sanitizeDemoData(data).changed;
     const baseDate = String(pf.openingDate || cfg.holdingsBaseDate || todayStr());
     if (!pf.openingDate) pf.openingDate = baseDate;
     if (!cfg.holdingsBaseDate) cfg.holdingsBaseDate = baseDate;
-    let changed = false;
     cfg.holdings.forEach(function (h) {
       const hasFund = pf.funds.some(function (f) { return f.code === h.code; });
       const hasOpening = pf.openings.some(function (o) { return o.code === h.code; });
@@ -160,11 +367,25 @@
         changed = true;
       } else {
         const f = pf.funds.filter(function (z) { return z.code === h.code; })[0];
-        ['valuationType', 'valuationBoard', 'valuationName', 'proxyCode', 'proxyLabel'].forEach(function (k) {
+        ['valuationType', 'valuationBoard', 'valuationName', 'proxyCode', 'proxyLabel', 'fundType', 'shareClass'].forEach(function (k) {
+          if (!f[k] && h[k]) { f[k] = h[k]; changed = true; }
+        });
+        ['buyFeeRate', 'redeemLt7', 'redeemLt30', 'redeemLt180', 'redeemGe180', 'minBuyAmount', 'maxDailyBuy', 'minRedeemAmount', 'lockDays', 'confirmDays', 'salesServiceRate'].forEach(function (k) {
+          if ((f[k] === undefined || f[k] === null || f[k] === '') && h[k] !== undefined && h[k] !== null && h[k] !== '') { f[k] = h[k]; changed = true; }
+        });
+        ['qdii', 'purchasePaused', 'redeemPaused', 'exchangeTraded', 'feeAuto', 'annLimit', 'annApproxLimit'].forEach(function (k) {
+          if (!f[k] && h[k]) { f[k] = true; changed = true; }
+        });
+        ['annUpdatedAt', 'annDate', 'annTitle', 'annCode', 'annNote', 'giantRedemptionDate', 'feeSourceNote'].forEach(function (k) {
           if (!f[k] && h[k]) { f[k] = h[k]; changed = true; }
         });
       }
     });
+    // 存量基金费率自动补全：仅对五档费率都未配置的基金按类型/份额类别补默认档位，不覆盖手工值
+    const def = global.QP && typeof global.QP.autoFillFundFees === 'function' ? global.QP.autoFillFundFees : null;
+    if (def) {
+      pf.funds.forEach(function (f) { if (f && def(f)) changed = true; });
+    }
     if (changed) recalculate(data);
     return changed;
   }
@@ -188,11 +409,14 @@
     });
     trades.forEach(function (t) {
       if (!t || !t.code) return;
+      const stt = String(t.status || 'confirmed').trim().toLowerCase();
+      if (stt !== 'confirmed') return; // 仅已确认流水计入持仓；待确认/已撤单/失败不计入
       let p = positions[t.code];
       if (!p) { p = { code: t.code, amount: 0, holdingProfit: 0, yesterdayPnl: 0 }; positions[t.code] = p; }
       const amt = num(t.amount);
       if (t.type === 'buy') { p.amount += Math.max(0, amt); }
       else if (t.type === 'dividend') { p.amount += amt; if (p.amount < 0) p.amount = 0; }
+      else if (t.type === 'cashDividend') { p.amount -= Math.max(0, amt); if (p.amount < 0) p.amount = 0; }
       else if (t.type === 'sell') {
         const old = p.amount;
         if (old > 0) {
@@ -216,12 +440,24 @@
       if (p.amount <= 0.005) { p.amount = 0; p.holdingProfit = 0; p.yesterdayPnl = 0; }
       if (p.amount > 0.005 && !f.archived) {
         activeCodes[f.code] = true;
-        holdings.push({
+        const hobj = {
           code: f.code, name: f.name, group: f.group, amount: p.amount, holdingProfit: p.holdingProfit, yesterdayPnl: p.yesterdayPnl,
           etfCode: f.etfCode, lookthroughCode: f.lookthroughCode, etfName: f.etfName, indexName: f.indexName,
           valuationType: f.valuationType, valuationBoard: f.valuationBoard, valuationName: f.valuationName,
-          proxyCode: f.proxyCode, proxyLabel: f.proxyLabel
-        });
+          proxyCode: f.proxyCode, proxyLabel: f.proxyLabel,
+          fundType: f.fundType, shareClass: f.shareClass, qdii: f.qdii,
+          buyFeeRate: f.buyFeeRate, redeemLt7: f.redeemLt7, redeemLt30: f.redeemLt30, redeemLt180: f.redeemLt180, redeemGe180: f.redeemGe180,
+          minBuyAmount: f.minBuyAmount, maxDailyBuy: f.maxDailyBuy, minRedeemAmount: f.minRedeemAmount,
+          lockDays: f.lockDays, confirmDays: f.confirmDays,
+          purchasePaused: f.purchasePaused, redeemPaused: f.redeemPaused, exchangeTraded: f.exchangeTraded,
+          salesServiceRate: f.salesServiceRate,
+          feeAuto: !!f.feeAuto, feeSourceNote: f.feeSourceNote || '',
+          annLimit: !!f.annLimit, annApproxLimit: !!f.annApproxLimit, annUpdatedAt: f.annUpdatedAt || '',
+          annDate: f.annDate || '', annTitle: f.annTitle || '', annCode: f.annCode || '', annNote: f.annNote || '',
+          giantRedemptionDate: f.giantRedemptionDate || ''
+        };
+        if (f.demoSeed === true) hobj.demoSeed = true;
+        holdings.push(hobj);
       }
     });
     cfg.holdings = holdings.map(normalizeHolding);
@@ -240,27 +476,27 @@
   }
   function blankPlan() {
     return {
-      cash: 0, band: 3, minDiff: 200, minTrade: 100, maxOrders: 4, enableShortTerm: true, feeGuardDays: 0,
+      cash: 0, band: 3, minDiff: 200, minTrade: 100, minRedeemAmount: 1, maxOrders: 4, enableShortTerm: true, feeGuardDays: 0,
       attackRatio: 1, neutralRatio: 0.85, defenseRatio: 0.7, defenseNoBuy: true, takeProfitEnabled: true,
       riskPerTradePct: 0.0075, maxDailyRiskPct: 0.02, maxFundPct: 25, maxClusterPct: 35,
       dailyLossLimitPct: 0.02, weeklyLossLimitPct: 0.05, monthlyLossLimitPct: 0.10,
-      minCashReserve: 0, assetHistory: [], takeProfitDone: {},
-      targets: [], isDefault: true
+      minCashReserve: 0, dailyBuyPct: 33, assetHistory: [], takeProfitDone: {},
+      targets: [], isDefault: true, dcaPlans: [], dcaRuns: [], batchStartDate: ''
     };
   }
   function blankData() {
     return {
-      config: blankConfig(), portfolio: blankPortfolio(), plan: normalizePlan(blankPlan()), watchlist: []
+      config: blankConfig(), portfolio: blankPortfolio(), plan: normalizePlan(blankPlan()), watchlist: [], researchPool: []
     };
   }
   function targetSum(targets) {
     return (targets || []).reduce(function (a, t) { return a + num(t && t.weight); }, 0);
   }
   global.QPLedger = {
-    todayStr: todayStr, toTimeMs: toTimeMs, uid: uid, migrateValuation: migrateValuation, normalizeHolding: normalizeHolding,
+    todayStr: todayStr, toTimeMs: toTimeMs, uid: uid, inferValuation: inferValuation, normalizeHolding: normalizeHolding,
     normalizeFund: normalizeFund, normalizeConfig: normalizeConfig, normalizePortfolio: normalizePortfolio,
     normalizePlan: normalizePlan, normalizeWatchlist: normalizeWatchlist,
-    ensureLedger: ensureLedger, recalculate: recalculate, blankData: blankData, targetSum: targetSum,
-    LEGACY_BOARD: LEGACY_BOARD
+    ensureLedger: ensureLedger, recalculate: recalculate, purgeMixedDemoSeed: purgeMixedDemoSeed, sanitizeDemoData: sanitizeDemoData,
+    blankData: blankData, targetSum: targetSum, inferValuation: inferValuation
   };
 })(window);

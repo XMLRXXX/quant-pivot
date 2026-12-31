@@ -1,9 +1,9 @@
-# 枢机（QuantPivot）v3.7.0
+# 枢机（QuantPivot）v3.7.1
 
-Windows 纯窗口桌面盯盘与量化辅助软件（附 Android 独立账本 App，同一 Wi-Fi 局域网双向同步）：A 股大盘打分 + 涨跌停池/涨跌分布 + 美股指数与个股（报价/资料/K 线）+ 支付宝场外基金持仓与穿透估算 + 股票/ETF/基金/美股搜索与自选 + 可交互 K 线 + 量化指标/信号扫描/策略回测/风险与穿透分析 + 回测样本外验证 + 数据质量中心 + 成本看板 + 组合回撤熔断 + v3 风控闸门操作单 + 非持仓量化推荐 + 小资金渐进回本计划 + 规则前向验证/修订账本/压力测算 + 公开资讯中心 + Tushare 收盘日线备份校验 + 手机局域网同步（合并 / 直接覆盖开关）+ v3.7 数据层（来源注册表/TTL、原始与标准化快照、质量报告驱动数据闸门、PIT 历史）+ 交易内核全盘修正。
+Windows 纯窗口桌面盯盘与量化辅助软件（附 Android 独立账本 App，同一 Wi-Fi 局域网双向同步）：A 股大盘打分 + 涨跌停池/涨跌分布 + 美股指数与个股（报价/资料/K 线）+ 支付宝场外基金持仓与穿透估算 + 股票/ETF/基金/美股搜索与自选 + 可交互 K 线 + 量化指标/信号扫描/策略回测/风险与穿透分析 + 回测样本外验证 + 数据质量中心 + 成本看板 + 组合回撤熔断 + v3 风控闸门操作单 + 非持仓量化推荐 + 小资金渐进回本计划 + 规则前向验证/修订账本/压力测算 + 公开资讯中心 + Tushare 收盘日线备份校验 + 手机局域网同步（合并 / 直接覆盖开关）+ v3.7 数据层（来源注册表/TTL、原始与标准化快照、质量报告驱动数据闸门、PIT 历史）+ 交易内核全盘修正 + v3.7.1 申赎公告/独立定投/跨日分批/交易日历与 QDII 结算/默认费率补全。
 
-- 程序：`dist\QuantPivot.exe`（.NET Framework 4.x WinForms，单文件，免安装，约 747 KB，内嵌「K线脉冲」图标，版本 3.7.0）
-- 安卓端：`android/`（WebView 独立账本 App，v1.2.0，包名 `com.xmlrxxx.quantpivot`；Release 提供 `QuantPivot-Android-v1.2.0.apk`）
+- 程序：`dist\QuantPivot.exe`（.NET Framework 4.x WinForms，单文件，免安装，约 819 KB，内嵌「K线脉冲」图标，版本 3.7.1）
+- 安卓端：`android/`（WebView 独立账本 App，v1.3.7，包名 `com.xmlrxxx.quantpivot`；Release 提供 `QuantPivot-Android-v1.3.7.apk`）
 - 运行目录：`dist\`（配置、账本、缓存都在此目录，可整体拷贝迁移）
 - 不自动下单：所有交易由用户在支付宝/券商 App 本人确认；软件输出的是按规则计算的参考操作单。
 - 主数据：
@@ -71,7 +71,7 @@ QuantPivot.exe --limit  out.txt [YYYY-MM-DD]                拉取涨停池/跌�
 QuantPivot.exe --uishot <page> <out.png> [w h] [variant]    离屏渲染页面截图（用于检查/分享）
 QuantPivot.exe --liveshot <page> <out.png> [w h] [variant] [scroll]  按实时缓存路径渲染截图（用于检查滚动缓存）
    page: overview | quotes | holdings | review | plan | news | settings（或 0-6）
-   variant: 持仓代码 017141；行情 016452 / sh510300 / search / search_us / us / usndx / usnvda；
+   variant: 持仓代码 sh510300；行情 sh510300 / search / search_us / us / usndx / usnvda；
             overview scroll；plan today / signals / backtest
 QuantPivot.exe --selftest out.txt                           全量自检（会改写所在目录配置，只用于临时副本！）
 ```
@@ -127,10 +127,10 @@ QuantPivot.exe --selftest out.txt                           全量自检（会�
 
 **v3.3 持有期数据修正（期初快照 ≠ 买入日）**
 
-- **问题根因**：`portfolio.json` 中期初快照的 `date` 只是支付宝建账基准日（2026-12-30），之前被当成买入日，次日算出“持有约 1 天”导致存量持仓（如 025832 天弘电网A）被 7 天保护误冻结。
+- **问题根因**：`portfolio.json` 中期初快照的 `date` 只是支付宝建账基准日，之前被当成买入日，次日算出“持有约 1 天”导致存量持仓被 7 天保护误冻结。
 - **修正**：`OpeningPosition` 新增 `snapshot` 字段，期初快照（含旧账本中备注为“期初快照”的条目自动迁移）不再用 `date` 计算持有天数，按用户确认的“已确认满 7 天”计（若保护期设得更高则按保护期计）；QDII 期初快照同样不再额外扣减 2 天。
 - **费率与提示**：期初快照未录入实际买入日，赎回费率按 7–30 天档保守估算（1.00%）并明确标注“实际持有超 30 天以支付宝为准”；新增买入（加仓/新持仓）仍按真实买入日期严格触发 7 天冻结，混合持仓只放行期初快照部分。
-- **真实数据**：已为 `dist\portfolio.json` 的 11 条期初快照补写 `snapshot:true`（备份在 `docs\portfolio_backup_before_v33.json`），并按修正后数据重算今日操作单：025832 卖出不再冻结，仅因盘前旧快照 DATA FAIL 转人工复核。
+- **旧账本迁移**：升级时自动为旧账本中的期初快照补写 `snapshot: true`，不改动持仓金额与交易记录；迁移后存量持仓不再被误冻结，盘前旧快照仍按 DATA FAIL 转人工复核。
 - **自检扩展**：新增期初快照（A 类/QDII/显式标记）不再误冻结、期初快照+新买入混合仍保护 7 天 4 项断言。
 
 **v3.4 默认不冻结卖单（仅提示赎回费）**
@@ -202,6 +202,18 @@ QuantPivot.exe --selftest out.txt                           全量自检（会�
 - 发布附件：`QuantPivot.exe`（Windows v3.7.0）、`QuantPivot-Android-v1.2.0.apk`（公开演示种子，不含个人持仓）。
 - 桌面自检 94 项全部通过（含 v3.7 交易内核、质量报告、清洗与 PIT 未来日期拦截）；Android 四文件语法检查与 Node 业务用例通过、Chromium 预览操作页无脚本错误。
 
+
+**v3.7.1 申赎公告、独立定投、跨日分批与结算细节**
+
+- **申赎状态公告**：启动与手动刷新读取东方财富基金公告，识别限制申购、暂停/恢复申购、暂停/恢复赎回与近 30 天巨额赎回；限购金额自动提取，解析失败按 ¥1,000 保守估算并标注；仅限直销/代销等特定渠道或仅非港股通交易日的暂停不计为全渠道暂停。
+- **独立定投计划**：操作页顶栏「定投计划」维护每月扣款日（1–28）、每期金额、起始日、启停与备注；展示累计投入、累计份额（录入确认净值后累计）与收益估算；到扣款日「记一期」写入已确认买入流水并校验暂停申购/限购。
+- **跨日分批建仓**：按单日建仓上限把目标缺口拆成多个交易日执行，批次起始日与进度跨日保留，每日预算 = 剩余缺口 ÷ 剩余交易日，再经回撤/亏损限额折减。
+- **交易日历与 QDII 结算**：内置休市表支持自定义休市日；15:00 后自动顺延下一开放日；QDII 按 T+2 确认、T+10 到账提示，普通场外基金按 T+7 提示。
+- **存量费率补全**：升级后按基金类型与 A/C 份额自动补全未配置的申购/赎回费率，不覆盖手工填写；编辑持仓保存后以手工费率与状态为准。
+- **持仓流水显示修正**：流水页统一展示买入、卖出、分红、校准等全部交易类型，不再只出现买入记录。
+- **版本与发布资产**：桌面端 v3.7.1、Android v1.3.7（versionCode 22），发布附件 `QuantPivot.exe` 与 `QuantPivot-Android-v1.3.7.apk`。
+
+
 ## 六、源码与构建
 
 `build.ps1`（PowerShell 5.1 + csc v4.0.30319）：
@@ -222,6 +234,7 @@ QuantPivot.exe --selftest out.txt                           全量自检（会�
 - `src\QuantPivotV3Ledger.cs`：v3.1 修订账本、前向统计、压力测算、本地备份服务
 - `src\QuantPivotV3Recommend.cs`：非持仓基金量化推荐
 - `src\QuantPivotV3Recovery.cs` / `QuantPivotV3RecoveryUi.cs`：小资金渐进回本计划算法与弹窗
+- `src\QuantPivotV4Features.cs`：独立定投计划与执行记录、基金申赎公告抓取/分类/应用
 - `src\QuantPivotV4Sync.cs`：`QpSyncEngine` 三方字段合并引擎 + `PhoneSyncForm` 手机同步弹窗（局域网发现、配对码、合并预览、备份写回）
 - `src\QuantPivotV36Insights.cs`：v3.6+ 数据质量中心 / 成本看板只读报告与弹窗（v3.7 展示质量报告/来源矩阵/PIT）
 - `src\QuantPivotV37Data.cs`：v3.7 数据层（来源注册表/TTL、清洗口径、交易日历、质量报告、原始快照、PIT 历史）
@@ -248,6 +261,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ## 七、文档
 
 - `docs\使用说明.txt`：日常启动、页面操作、操作单执行流程、FAQ
+- `docs\v3.7.1_更新说明.md`：v3.7.1 申赎公告、独立定投、跨日分批、交易日历/QDII 与默认费率
 - `docs\v3.7.0_更新说明.md`：v3.7.0 发布前整体改造（交易内核/同步覆盖开关/数据层 D1–D6/Android v1.2.0）
 - `docs\v3.6.1_更新说明.md`：v3.6.1 桌面端主界面设置页手机同步入口、Ctrl+K 命令与同步后刷新
 - `docs\v3.6_更新说明.md`：v3.6 桌面端数据质量/成本看板/回测样本外/回撤熔断与 Android v1.1.0

@@ -28,19 +28,53 @@
     return Math.sqrt(v / (arr.length - 1));
   }
 
-  // 与桌面 Quant.Backtest 同口径：三套固定参数、T+1 收盘信号次日收盘执行、双边各 0.25% 费用
-  function backtest(bars, strategy, feeRate) {
+  // 与桌面 Quant.Backtest 同口径：三套固定策略参数、T+1 收盘信号次日收盘执行；手续费与样本切分由调用方传入
+  function backtestBarDateMs(s) {
+    const raw = String(s || '').replace(/[^0-9]/g, '');
+    if (raw.length < 8) return NaN;
+    const y = Number(raw.slice(0, 4)), m = Number(raw.slice(4, 6)), d = Number(raw.slice(6, 8));
+    if (!finite(y) || !finite(m) || !finite(d)) return NaN;
+    return Date.UTC(y, m - 1, d);
+  }
+  function backtestFeeCfg(feeRate, feeModel) {
+    const fm = feeModel && typeof feeModel === 'object' ? feeModel : {};
+    const mode = fm.mode === 'fund' ? 'fund' : 'simple';
+    function rate(v, def) { const n = Number(v); return (finite(n) && n >= 0 && n <= 0.5) ? n : def; }
+    const simpleRate = rate(fm.feeRate != null ? fm.feeRate : feeRate, 0.0025);
+    const out = {
+      mode: mode,
+      feeRate: simpleRate,
+      buyFeeRate: rate(fm.buyFeeRate, 0.0015),
+      redeemLt7: rate(fm.redeemLt7, 0.015),
+      redeemLt30: rate(fm.redeemLt30, 0.01),
+      redeemLt180: rate(fm.redeemLt180, 0.005),
+      redeemGe180: rate(fm.redeemGe180, 0)
+    };
+    return out;
+  }
+  function backtestRedeemRate(days, cfg) {
+    if (!finite(days) || days < 0) days = 0;
+    if (days < 7) return cfg.redeemLt7;
+    if (days < 30) return cfg.redeemLt30;
+    if (days < 180) return cfg.redeemLt180;
+    return cfg.redeemGe180;
+  }
+  function backtest(bars, strategy, feeRate, splitRatio, feeModel) {
     const res = { ok: false, error: '', strategy: strategy || '趋势波段' };
     const clean = (bars || []).filter(function (b) { return b && finite(b.close) && finite(b.high) && finite(b.low) && String(b.date || '').length >= 8; });
     if (clean.length < 40) { res.error = 'K线不足 40 根，无法回测'; return res; }
     const n = clean.length;
-    if (!feeRate || feeRate <= 0) feeRate = 0.0025;
+    const cfg = backtestFeeCfg(feeRate, feeModel);
+    let ratio = Number(splitRatio);
+    if (!finite(ratio) || ratio <= 0 || ratio >= 1) ratio = 0.7;
+    ratio = Math.max(0.5, Math.min(0.85, ratio));
     const c = clean.map(function (b) { return b.close; });
     const ma10 = Q.smaSeries(c, 10), ma20 = Q.smaSeries(c, 20);
     const macd = Q.macdSeries(c), hist = macd.hist;
-    let cash = 1.0, shares = 0, entry = 0, holding = false;
+    let cash = 1.0, shares = 0, entry = 0, entryCost = 0, entryDay = NaN, holding = false;
     const eq = [], bh = [];
     let trades = 0, wins = 0, closed = 0;
+    let totalFee = 0, buyFeeTotal = 0, sellFeeTotal = 0;
     const startClose = c[0];
     for (let i = 0; i < n; i++) {
       if (i >= 21) {
@@ -58,11 +92,36 @@
           prevBuy = finite(ma20[p]) && finite(hist[p]) && c[p] > ma20[p] && hist[p] > 0 && !(finite(ma20[p - 1]) && finite(hist[p - 1]) && c[p - 1] > ma20[p - 1] && hist[p - 1] > 0);
           prevSell = finite(ma20[p]) && (c[p] < ma20[p] || (finite(hist[p]) && hist[p] < 0));
         }
-        if (!holding && prevBuy) { shares = cash * (1 - feeRate) / c[i]; cash = 0; entry = c[i]; holding = true; trades++; }
-        else if (holding && prevSell && i > 0) {
-          const proceeds = shares * c[i] * (1 - feeRate);
-          if (c[i] > entry) wins++;
+        if (!holding && prevBuy) {
+          const before = cash;
+          let net = before, fee = 0;
+          if (cfg.mode === 'fund') {
+            // 外扣法：净申购金额 = 申购金额 / (1 + 申购费率)
+            net = before / (1 + cfg.buyFeeRate);
+            fee = before - net;
+          } else {
+            fee = before * cfg.feeRate;
+            net = before - fee;
+          }
+          shares = net / c[i];
+          cash = 0; entry = c[i]; entryCost = before;
+          entryDay = backtestBarDateMs(clean[i].date);
+          buyFeeTotal += fee; totalFee += fee;
+          holding = true; trades++;
+        } else if (holding && prevSell && i > 0) {
+          const gross = shares * c[i];
+          let fee = 0;
+          if (cfg.mode === 'fund') {
+            const day = backtestBarDateMs(clean[i].date);
+            const held = (finite(entryDay) && finite(day)) ? Math.max(0, Math.floor((day - entryDay) / 86400000)) : NaN;
+            fee = gross * backtestRedeemRate(held, cfg);
+          } else {
+            fee = gross * cfg.feeRate;
+          }
+          const proceeds = gross - fee;
+          if (proceeds > entryCost) wins++;
           closed++; cash = proceeds; shares = 0; holding = false; trades++;
+          sellFeeTotal += fee; totalFee += fee;
         }
       }
       eq.push(holding ? shares * c[i] : cash);
@@ -79,8 +138,8 @@
     const sd = std(rets);
     res.sharpe = (!finite(sd) || sd < 1e-9) ? NaN : (res.annReturn - 1.5) / (sd * Math.sqrt(252) * 100);
     res.winRate = closed > 0 ? wins / closed * 100 : NaN;
-    // 固定切分：前 70% 样本内、后 30% 样本外；不做任何参数寻优
-    let split = Math.floor(n * 0.7);
+    // 样本切分默认 70/30，可在回测设置中自定义；不做任何参数寻优
+    let split = Math.floor(n * ratio);
     if (split < 25) split = 25;
     if (split > n - 8) split = n - 8;
     if (split > 0 && split < n) {
@@ -93,6 +152,17 @@
       res.oosMaxDrawdown = maxDD(eq, split - 1, n - 1);
     }
     res.equity = eq; res.bench = bh; res.ok = true;
+    res.feeMode = cfg.mode;
+    res.feeRate = cfg.feeRate;
+    res.buyFeeRate = cfg.buyFeeRate;
+    res.redeemLt7 = cfg.redeemLt7;
+    res.redeemLt30 = cfg.redeemLt30;
+    res.redeemLt180 = cfg.redeemLt180;
+    res.redeemGe180 = cfg.redeemGe180;
+    res.totalFeePct = totalFee * 100;
+    res.buyFeeTotalPct = buyFeeTotal * 100;
+    res.sellFeeTotalPct = sellFeeTotal * 100;
+    res.splitPct = Math.round(ratio * 100);
     res.range = clean[0].date + ' ~ ' + clean[n - 1].date;
     return res;
   }
@@ -124,18 +194,34 @@
     if (market === 'bj') return { key: 'bj' + code, label: it.typeLabel || '北交所', secid: '0.' + code, sina: 'bj' + code, sym: 'bj' + code, code: code, name: it.name || code };
     if (market === 'jj') {
       const px = Q.resolveProxy(it);
-      if (!px) return null;
+      if (!px) return { key: 'jj_' + code, label: it.typeLabel || '场外基金', code: code, name: it.name || code, unsupported: '场外基金缺少 ETF/指数代理：请在持仓中配置跟踪 ETF 或代理 K 线后再扫描' };
       return { key: 'proxy_' + px.code, label: '基金代理 · ' + it.name, secid: px.secid, sina: px.sina, sym: px.sym, code: px.code, name: (px.label || (it.name + ' 代理')), proxyFor: it.code };
     }
     if (market === 'us') return { key: 'us' + code, label: '美股', code: code, name: it.name || code, unsupported: '美股个股 K 线暂未接入手机端，可在行情页查看实时报价' };
     return null;
   }
 
-  function buildSignalTargets(config, watchlist) {
+  // 研究池（自定义标的列表）：每项 {code,name,market,kind,typeLabel,可选 etfCode/proxyCode/proxyLabel/etfName/indexName}
+  function buildSignalTargets(config, pool) {
     const out = [], seen = {};
     function add(t) { if (t && !seen[t.key]) { seen[t.key] = true; out.push(t); } }
-    ((config && config.holdings) || []).forEach(function (h) { add(targetFromItem(Object.assign({}, h, { market: 'jj', typeLabel: '持仓' }), out.length)); });
-    (watchlist || []).forEach(function (w) { add(targetFromItem(w, out.length)); });
+    const holdings = (config && config.holdings) || [];
+    (pool || []).forEach(function (w) {
+      if (!w || !w.code) return;
+      let it = Object.assign({}, w);
+      if (String(it.market || '').toLowerCase() === 'jj') {
+        const h = holdings.filter(function (x) { return x && String(x.code) === String(it.code); })[0];
+        if (h) {
+          it = Object.assign({}, h, it);
+          ['etfCode', 'proxyCode', 'proxyLabel', 'etfName', 'indexName', 'group', 'name'].forEach(function (k) {
+            if (!it[k] && h[k]) it[k] = h[k];
+          });
+        }
+        it.market = 'jj';
+        it.typeLabel = it.typeLabel || '场外基金';
+      }
+      add(targetFromItem(it, out.length));
+    });
     return out;
   }
 

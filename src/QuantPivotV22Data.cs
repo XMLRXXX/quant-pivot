@@ -59,6 +59,13 @@ namespace QuantPivot
         {
             market = ""; code = ""; label = "";
             if (f == null) return false;
+            string pc = (f.proxyCode ?? "").Trim();
+            if (pc.Length == 6)
+            {
+                code = pc; market = MarketForCode(code);
+                label = (string.IsNullOrEmpty(f.proxyLabel) ? (code + " 代理K线") : f.proxyLabel);
+                return true;
+            }
             if (!string.IsNullOrEmpty(f.etfCode))
             {
                 code = f.etfCode.Trim();
@@ -66,14 +73,11 @@ namespace QuantPivot
                 label = code + " " + (string.IsNullOrEmpty(f.etfName) ? "对应ETF" : f.etfName);
                 return true;
             }
-            if (f.code == "016452")
+            string hintCode, hintLabel;
+            string text = (f.name ?? "") + " " + (f.indexName ?? "") + " " + (f.etfName ?? "") + " " + (f.group ?? "");
+            if (HoldingRules.TryProxyHint(text, out hintCode, out hintLabel))
             {
-                market = "sh"; code = "513100"; label = "513100 纳指ETF（代理）";
-                return true;
-            }
-            if (f.code == "011630")
-            {
-                market = "sz"; code = "159876"; label = "159876 有色ETF（代理）";
+                code = hintCode; market = MarketForCode(code); label = hintLabel;
                 return true;
             }
             return false;
@@ -645,6 +649,13 @@ namespace QuantPivot
         public List<double> equity = new List<double>();
     }
 
+    class BacktestFeeModel
+    {
+        public string mode = "simple"; // simple=双边固定费率；fund=场外基金申购费+按持有天分档赎回费
+        public double feeRate = 0.0025, buyFeeRate = 0.0015;
+        public double redeemLt7 = 0.015, redeemLt30 = 0.01, redeemLt180 = 0.005, redeemGe180 = 0;
+    }
+
     class BacktestResult
     {
         public bool ok;
@@ -660,6 +671,10 @@ namespace QuantPivot
         public double isReturn = double.NaN, oosReturn = double.NaN, isBenchReturn = double.NaN, oosBenchReturn = double.NaN, isMaxDrawdown = double.NaN, oosMaxDrawdown = double.NaN;
         public List<double> equity = new List<double>();
         public List<double> bench = new List<double>();
+        // 费用模型与累计费用（占初始本金 1.0 的百分比）
+        public string feeMode = "simple";
+        public double feeRate = 0.0025, buyFeeRate = 0.0015, redeemLt7 = 0.015, redeemLt30 = 0.01, redeemLt180 = 0.005, redeemGe180 = 0;
+        public double totalFeePct, buyFeePct, sellFeePct;
     }
 
     class ScanSignal
@@ -1028,7 +1043,36 @@ namespace QuantPivot
             return r;
         }
 
+        static double NormalizeFeeRate(double v, double fallback)
+        {
+            if (double.IsNaN(v) || double.IsInfinity(v) || v < 0) return fallback;
+            return v > 0.5 ? 0.5 : v;
+        }
+
+        static DateTime ParseBacktestDate(string s)
+        {
+            DateTime d;
+            string t = (s ?? "").Trim();
+            if (DateTime.TryParseExact(t, new string[] { "yyyy-MM-dd", "yyyyMMdd", "yyyy/MM/dd", "yyyy-M-d" }, CultureInfo.InvariantCulture, DateTimeStyles.None, out d)) return d;
+            if (DateTime.TryParse(t, CultureInfo.InvariantCulture, DateTimeStyles.None, out d)) return d;
+            return DateTime.MinValue;
+        }
+
+        static double BacktestRedeemRate(int days, BacktestFeeModel cfg)
+        {
+            if (days < 0) days = 0;
+            if (days < 7) return cfg.redeemLt7;
+            if (days < 30) return cfg.redeemLt30;
+            if (days < 180) return cfg.redeemLt180;
+            return cfg.redeemGe180;
+        }
+
         public static BacktestResult Backtest(List<Bar> bars, string strategy, double feeRate)
+        {
+            return Backtest(bars, strategy, feeRate, null);
+        }
+
+        public static BacktestResult Backtest(List<Bar> bars, string strategy, double feeRate, BacktestFeeModel feeModel)
         {
             BacktestResult res = new BacktestResult();
             res.strategy = strategy ?? "趋势波段";
@@ -1038,14 +1082,26 @@ namespace QuantPivot
             double[] ma10 = SMA(c, 10), ma20 = SMA(c, 20);
             double[] dif, dea, hist; MACD(bars, out dif, out dea, out hist);
             double[] rsi = RSI(bars, 14);
-            if (feeRate <= 0) feeRate = 0.0025;
-            double cash = 1.0, shares = 0, entry = 0;
+            if (double.IsNaN(feeRate) || feeRate < 0) feeRate = 0.0025;
+            if (feeRate > 0.05) feeRate = 0.05;
+            BacktestFeeModel cfg = feeModel ?? new BacktestFeeModel();
+            cfg.mode = cfg.mode == "fund" ? "fund" : "simple";
+            cfg.feeRate = feeRate;
+            cfg.buyFeeRate = NormalizeFeeRate(cfg.buyFeeRate, 0.0015);
+            cfg.redeemLt7 = NormalizeFeeRate(cfg.redeemLt7, 0.015);
+            cfg.redeemLt30 = NormalizeFeeRate(cfg.redeemLt30, 0.01);
+            cfg.redeemLt180 = NormalizeFeeRate(cfg.redeemLt180, 0.005);
+            cfg.redeemGe180 = NormalizeFeeRate(cfg.redeemGe180, 0);
+            double cash = 1.0, shares = 0, entry = 0, entryCost = 0;
             bool holding = false;
+            DateTime entryDate = DateTime.MinValue; bool entryDateOk = false; int entryIndex = -1;
+            double totalFee = 0, buyFeeTotal = 0, sellFeeTotal = 0;
             List<double> eq = new List<double>(); List<double> bh = new List<double>();
             int wins = 0, closed = 0;
             double startClose = c[0];
             for (int i = 0; i < n; i++)
             {
+                DateTime barDate = ParseBacktestDate(bars[i].date); bool barDateOk = barDate != DateTime.MinValue;
                 // T+1：今日使用昨日收盘信号，在今日收盘执行（避免未来函数）
                 if (i >= 21)
                 {
@@ -1068,12 +1124,38 @@ namespace QuantPivot
                         prevBuy = c[p] > ma20[p] && hist[p] > 0 && !(c[p - 1] > ma20[p - 1] && hist[p - 1] > 0);
                         prevSell = c[p] < ma20[p] || hist[p] < 0;
                     }
-                    if (!holding && prevBuy) { shares = cash * (1 - feeRate) / c[i]; cash = 0; entry = c[i]; holding = true; res.trades++; }
+                    if (!holding && prevBuy)
+                    {
+                        double before = cash, net, buyFee;
+                        if (cfg.mode == "fund")
+                        {
+                            // 外扣法：净申购金额 = 申购金额 / (1 + 申购费率)
+                            net = before / (1 + cfg.buyFeeRate);
+                            buyFee = before - net;
+                        }
+                        else
+                        {
+                            buyFee = before * cfg.feeRate;
+                            net = before - buyFee;
+                        }
+                        shares = net / c[i]; cash = 0; entry = c[i]; entryCost = before; holding = true;
+                        entryDate = barDate; entryDateOk = barDateOk; entryIndex = i;
+                        buyFeeTotal += buyFee; totalFee += buyFee; res.trades++;
+                    }
                     else if (holding && prevSell && i > 0)
                     {
-                        double proceeds = shares * c[i] * (1 - feeRate);
-                        if (c[i] > entry) wins++;
+                        double gross = shares * c[i];
+                        double sellFee;
+                        if (cfg.mode == "fund")
+                        {
+                            int held = (entryDateOk && barDateOk) ? (int)Math.Floor((barDate - entryDate).TotalDays) : (entryIndex >= 0 ? i - entryIndex : 0);
+                            sellFee = gross * BacktestRedeemRate(held, cfg);
+                        }
+                        else sellFee = gross * cfg.feeRate;
+                        double proceeds = gross - sellFee;
+                        if (proceeds > entryCost) wins++;
                         closed++; cash = proceeds; shares = 0; holding = false; res.trades++;
+                        sellFeeTotal += sellFee; totalFee += sellFee;
                     }
                 }
                 double val = holding ? shares * c[i] : cash;
@@ -1103,6 +1185,9 @@ namespace QuantPivot
                 res.oosMaxDrawdown = MaxDrawdown(eq, split - 1, n - 1);
             }
             res.equity = eq; res.bench = bh; res.ok = true;
+            res.feeMode = cfg.mode; res.feeRate = cfg.feeRate; res.buyFeeRate = cfg.buyFeeRate;
+            res.redeemLt7 = cfg.redeemLt7; res.redeemLt30 = cfg.redeemLt30; res.redeemLt180 = cfg.redeemLt180; res.redeemGe180 = cfg.redeemGe180;
+            res.totalFeePct = totalFee * 100; res.buyFeePct = buyFeeTotal * 100; res.sellFeePct = sellFeeTotal * 100;
             return res;
         }
 

@@ -29,13 +29,17 @@ namespace QuantPivot
         public double cash { get; set; }
         // 最低保留现金：不参与目标权益和买入预算；默认 0 保持旧口径
         public double minCashReserve { get; set; }
+        // 单日建仓上限：占当日可用买入预算（现金与目标权益缺口取小）的百分比；默认 33≈分 3 批，避免上来全仓
+        public double dailyBuyPct { get; set; }
+        public const double DefaultDailyBuyPct = 33.0;
         // 风控历史只记录“当时持仓+当时现金”，避免同步/清理演示数据被误算成盈亏
         public List<AssetPoint> assetHistory { get; set; }
         // 分批止盈已执行档位：bit1=+1R 已卖，bit2=+2R 已卖
         public Dictionary<string, int> takeProfitDone { get; set; }
         public double band { get; set; }
         public double minDiff { get; set; }
-        public double minTrade { get; set; }
+        public double minTrade { get; set; }       // 单笔最低买入金额（基金级 minBuyAmount 可覆盖）
+        public double minRedeemAmount { get; set; } // 单笔最低赎回金额/份额门槛（不再与买入共用 100）
         public int maxOrders { get; set; }
         public bool enableShortTerm { get; set; }
         public int feeGuardDays { get; set; }
@@ -57,16 +61,23 @@ namespace QuantPivot
         public double monthlyLossLimitPct { get; set; } // 0.10 = 10%
         public string cashUpdatedAt { get; set; }
         public int cashStaleDays { get; set; }
+        // 跨日分批建仓：本轮起始交易日（持久化在 plan.json），按剩余缺口÷剩余交易日摊分批预算
+        public string batchStartDate { get; set; }
+        // 独立定投模块（独立于每日再平衡操作单）
+        public List<DcaPlan> dcaPlans { get; set; }
+        public List<DcaRun> dcaRuns { get; set; }
 
         public PlanConfig()
         {
             cash = 0;
             minCashReserve = 0;
+            dailyBuyPct = DefaultDailyBuyPct;
             assetHistory = new List<AssetPoint>();
             takeProfitDone = new Dictionary<string, int>();
             band = 3.0;
             minDiff = 200;
             minTrade = 100;
+            minRedeemAmount = 1;
             maxOrders = 4;
             enableShortTerm = true;
             feeGuardDays = 0; // v3.4: 默认不冻结卖单，只提示赎回费；需要硬保护可自行设为 7 等天数
@@ -87,6 +98,9 @@ namespace QuantPivot
             monthlyLossLimitPct = 0.10;
             cashUpdatedAt = "";
             cashStaleDays = 15;
+            batchStartDate = "";
+            dcaPlans = new List<DcaPlan>();
+            dcaRuns = new List<DcaRun>();
         }
     }
 
@@ -164,6 +178,11 @@ namespace QuantPivot
         public string configError = "";
         public double targetWeightSum;
         public double minCashReserve;
+        public int batchDays = 3, batchDay = 1, batchRemainDays = 3;
+        public string batchStartDate = "";
+        public double dailyBudgetBase;
+        public double batchRemainingGap;
+        public double rawBuyBudget;
 
         public PlanResult()
         {
@@ -174,25 +193,6 @@ namespace QuantPivot
 
     static class PlanStore
     {
-        static readonly Dictionary<string, double> DefaultWeights = BuildDefaultWeights();
-
-        static Dictionary<string, double> BuildDefaultWeights()
-        {
-            Dictionary<string, double> d = new Dictionary<string, double>();
-            d["016452"] = 25.0;
-            d["025832"] = 12.5;
-            d["025833"] = 12.5;
-            d["017141"] = 8.0;
-            d["016708"] = 5.0;
-            d["011630"] = 4.0;
-            d["019875"] = 3.0;
-            d["021075"] = 10.0;
-            d["012551"] = 8.0;
-            d["020274"] = 7.0;
-            d["025500"] = 5.0;
-            return d;
-        }
-
         public static string ConfigPath
         {
             get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "plan.json"); }
@@ -220,9 +220,7 @@ namespace QuantPivot
 
         public static double DefaultWeight(string code, bool hasDefault)
         {
-            double w;
-            if (hasDefault && DefaultWeights.TryGetValue(code, out w)) return w;
-            return 0;
+            return 0; // 面向大众：不预置任何基金代码的默认目标权重
         }
 
         public static void NormalizeConfig(PlanConfig cfg)
@@ -230,6 +228,12 @@ namespace QuantPivot
             if (cfg == null) return;
             if (cfg.targets == null) cfg.targets = new List<PlanTarget>();
             if (cfg.minCashReserve < 0) cfg.minCashReserve = 0;
+            if (cfg.dailyBuyPct <= 0 || cfg.dailyBuyPct > 100) cfg.dailyBuyPct = PlanConfig.DefaultDailyBuyPct;
+            if (cfg.batchStartDate == null) cfg.batchStartDate = "";
+            DateTime bsd;
+            if (!string.IsNullOrEmpty(cfg.batchStartDate) && !DateTime.TryParseExact(cfg.batchStartDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out bsd)) cfg.batchStartDate = "";
+            if (cfg.dcaPlans == null) cfg.dcaPlans = new List<DcaPlan>();
+            if (cfg.dcaRuns == null) cfg.dcaRuns = new List<DcaRun>();
             if (cfg.assetHistory == null) cfg.assetHistory = new List<AssetPoint>();
             if (cfg.takeProfitDone == null) cfg.takeProfitDone = new Dictionary<string, int>();
             // 只保留合法日期且每天一个点，按日期排序；最多保留 500 个交易日
@@ -247,6 +251,7 @@ namespace QuantPivot
             cfg.assetHistory.Sort(delegate(AssetPoint a, AssetPoint b) { return string.CompareOrdinal(a.date, b.date); });
             if (cfg.assetHistory.Count > 500) cfg.assetHistory.RemoveRange(0, cfg.assetHistory.Count - 500);
             if (cfg.minTrade <= 0) cfg.minTrade = 100;
+            if (cfg.minRedeemAmount <= 0) cfg.minRedeemAmount = 1;
             if (cfg.maxOrders <= 0) cfg.maxOrders = 4;
             if (cfg.feeGuardDays < 0) cfg.feeGuardDays = 0;
             if (cfg.attackRatio <= 0) cfg.attackRatio = 1.0;
@@ -287,7 +292,6 @@ namespace QuantPivot
             if (cfg == null) { cfg = new PlanConfig(); changed = true; }
             NormalizeConfig(cfg);
 
-            bool hasKnownDefault = false;
             if (data != null && data.funds != null)
             {
                 foreach (PortfolioFund f in data.funds)
@@ -299,14 +303,9 @@ namespace QuantPivot
                     {
                         PlanTarget nt = new PlanTarget();
                         nt.code = f.code;
-                        nt.weight = 0;
+                        nt.weight = 0; // 新持仓不预置任何权重，由用户自行配置
                         nt.strategyType = AutoStrategy(f, nt.code);
                         nt.benchmark = DefaultBenchmark(f);
-                        if (!loaded)
-                        {
-                            double w;
-                            if (DefaultWeights.TryGetValue(f.code, out w)) { nt.weight = w; hasKnownDefault = true; }
-                        }
                         cfg.targets.Add(nt);
                         changed = true;
                     }
@@ -408,8 +407,8 @@ namespace QuantPivot
         {
             if (f == null) return "trend";
             string n = (f.name ?? "") + " " + (f.indexName ?? "") + " " + (f.group ?? "");
-            if (code == "016452" || n.IndexOf("纳斯达克") >= 0 || n.IndexOf("纳指") >= 0 || n.IndexOf("标普") >= 0 || n.IndexOf("沪深300") >= 0 || n.IndexOf("中证") >= 0 || n.IndexOf("红利") >= 0) return "core";
-            if (code == "025500" || (string.IsNullOrEmpty(f.etfCode) && (n.IndexOf("混合") >= 0 || n.IndexOf("主动") >= 0 || n.IndexOf("精选") >= 0 || n.IndexOf("成长") >= 0))) return "value";
+            if (n.IndexOf("纳斯达克") >= 0 || n.IndexOf("纳指") >= 0 || n.IndexOf("标普") >= 0 || n.IndexOf("沪深300") >= 0 || n.IndexOf("中证") >= 0 || n.IndexOf("红利") >= 0) return "core";
+            if (string.IsNullOrEmpty(f.etfCode) && (n.IndexOf("混合") >= 0 || n.IndexOf("主动") >= 0 || n.IndexOf("精选") >= 0 || n.IndexOf("成长") >= 0)) return "value";
             return "trend";
         }
 
@@ -636,6 +635,8 @@ namespace QuantPivot
             foreach (TradeRecord t in data.trades)
             {
                 if (t == null || t.code != code || t.type != "sell") continue;
+                string stt = string.IsNullOrEmpty(t.status) ? "confirmed" : t.status.Trim().ToLowerInvariant();
+                if (stt != "confirmed") continue;
                 DateTime d;
                 if (!DateTime.TryParseExact(t.date ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d)) continue;
                 if (d.Date > now.Date) continue;
@@ -655,11 +656,13 @@ namespace QuantPivot
                 foreach (TradeRecord t in data.trades)
                 {
                     if (t == null || t.code != code || t.type != "buy") continue;
+                    string stt = string.IsNullOrEmpty(t.status) ? "confirmed" : t.status.Trim().ToLowerInvariant();
+                    if (stt != "confirmed") continue;
                     DateTime d;
                     if (DateTime.TryParseExact(t.date ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d) && d.Date <= now.Date) { if (!found || d < earliest) earliest = d; found = true; }
                 }
             if (!found) return 0;
-            return Math.Max(0, (now.Date - earliest).TotalDays * 5.0 / 7.0);
+            return QpTradeCalendar.TradingDaysBetween(earliest.Date, now.Date);
         }
 
         static double GainPct(double cur, double profit)
@@ -741,6 +744,7 @@ namespace QuantPivot
         {
             PlanResult r = new PlanResult();
             if (cfg == null) cfg = new PlanConfig();
+            string batchStartBefore = cfg.batchStartDate ?? "";
             PlanStore.NormalizeConfig(cfg);
             r.date = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             r.generatedAt = now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
@@ -770,6 +774,20 @@ namespace QuantPivot
             if (r.targetRatio <= 0 || r.targetRatio > 1.2) r.targetRatio = 0.85;
 
             decimal cash = GetCash(cfg);
+            decimal pendingBuy = 0m;
+            if (data != null && data.trades != null)
+                foreach (TradeRecord pt in data.trades)
+                {
+                    if (pt == null || pt.amount <= 0) continue;
+                    string pst = string.IsNullOrEmpty(pt.status) ? "confirmed" : pt.status.Trim().ToLowerInvariant();
+                    if (pst == "pending" && string.Equals(pt.type, "buy", StringComparison.OrdinalIgnoreCase)) pendingBuy += (decimal)pt.amount;
+                }
+            if (pendingBuy > 0m)
+            {
+                decimal reserved = Math.Min(cash, pendingBuy);
+                cash -= reserved;
+                r.notices.Add("待确认买入占用现金 ¥" + pendingBuy.ToString("N2", CultureInfo.InvariantCulture) + "，操作单可用现金已按 ¥" + cash.ToString("N2", CultureInfo.InvariantCulture) + " 计算");
+            }
             r.cash = (double)cash;
             double totalAssets = st.TotalAmount + (double)cash;
             r.totalAssets = totalAssets;
@@ -788,8 +806,16 @@ namespace QuantPivot
             r.highWater = ctx == null ? double.NaN : ctx.highWater;
             r.submittedAt = PlanStore.SubmittedAt(r.date);
             r.buyBudget = QpRiskGate.BuildBuyBudget((double)cash, st.TotalAmount, targetEquity, cfg, drawdownPct, dailyPnlPct, weeklyPnlPct, monthlyPnlPct, now);
-            r.pendingProceedsNote = "卖出回款未到账前不计入可用现金：普通基金按 T+2 估算（T+1–T+3），QDII 按 T+8 估算（T+7–T+10）";
-            r.bandReason = "档位=" + r.band + " · 目标权益比例 " + (r.targetRatio * 100).ToString("F0", CultureInfo.InvariantCulture) + "%（进攻100% / 中性85% / 防守70%）" + (reserve > 0.005 ? " · 最低保留现金 ¥" + reserve.ToString("N2", CultureInfo.InvariantCulture) : "") + " · 数据审计 " + audit.level + "（" + FirstReason(audit) + "）";
+            QpBatchInfo batch = QpBatchPlan.Resolve(cfg, now);
+            r.batchDays = batch.days; r.batchDay = batch.day; r.batchRemainDays = batch.remainDays; r.batchStartDate = batch.startDate;
+            double rawBuyGap = Math.Min((double)cash, Math.Max(0, targetEquity - st.TotalAmount));
+            r.rawBuyBudget = Math.Round(Math.Min((double)cash, Math.Max(0, targetEquity - st.TotalAmount)), 2); r.batchRemainingGap = r.rawBuyBudget;
+            r.dailyBudgetBase = Math.Round(rawBuyGap / Math.Max(1, batch.remainDays), 2);
+            if (r.batchStartDate != batchStartBefore) PlanStore.SaveConfig(cfg);
+            if (rawBuyGap > 0.01 && batch.days > 1)
+                r.notices.Add("跨日分批建仓：第 " + batch.day + "/" + batch.days + " 个交易日（起始 " + batch.startDate + "），剩余缺口 " + M(Money2(rawBuyGap)) + " ÷ 剩余 " + batch.remainDays + " 天 = 今日基准上限 " + M(Money2(r.dailyBudgetBase)) + "，当日生效预算 " + M(Money2(r.buyBudget)) + "，不把现金一次性打满");
+            r.pendingProceedsNote = "卖出回款未到账前不计入可用现金：普通基金 T+1 确认、到账最迟 T+7 个工作日（股混常见 T+4–T+5）；QDII T+2 确认、到账常见 T+10 内；以销售机构为准";
+            r.bandReason = "档位=" + r.band + " · 目标权益比例 " + (r.targetRatio * 100).ToString("F0", CultureInfo.InvariantCulture) + "%（进攻100% / 中性85% / 防守70%）" + (reserve > 0.005 ? " · 最低保留现金 ¥" + reserve.ToString("N2", CultureInfo.InvariantCulture) : "") + " · 分批建仓 第" + batch.day + "/" + batch.days + "日 · 数据审计 " + audit.level + "（" + FirstReason(audit) + "）";
             string budgetBlockReason = "";
             bool budgetReduced = false;
             string cbNow = QpCircuitBreaker.ActiveText(now);
@@ -806,12 +832,9 @@ namespace QuantPivot
                 budgetBlockReason = "本月亏损 " + monthlyPnlPct.ToString("F2", CultureInfo.InvariantCulture) + "% 触及 -" + (cfg.monthlyLossLimitPct * 100).ToString("F0", CultureInfo.InvariantCulture) + "% 限额，暂停新增买入";
             if (!double.IsNaN(weeklyPnlPct) && weeklyPnlPct <= -cfg.weeklyLossLimitPct * 100.0) budgetReduced = true;
 
-            // 1) Decision window / QDII weekly window.
+            // 1) Decision window：所有场外基金（含 QDII）每个开放日 15:00 前可申赎，不再设“仅周五”窗口。
             r.actionable = QpTradeCalendar.IsActionableWindow(now, ctx);
             r.windowStatus = QpTradeCalendar.WindowStatus(now, ctx);
-            bool isFriday = now.DayOfWeek == DayOfWeek.Friday;
-            bool inQdiiWindow = qdiiWindowOverride || (isFriday && now.TimeOfDay >= new TimeSpan(14, 30, 0) && now.TimeOfDay <= new TimeSpan(15, 0, 0));
-            if (inQdiiWindow) r.windowStatus += " · QDII 周度窗口开启（T+2 确认）";
 
             Dictionary<string, double> groupExposure = new Dictionary<string, double>();
             foreach (PortfolioFund f in st.ActiveFunds)
@@ -844,11 +867,8 @@ namespace QuantPivot
                 double gain = GainPct(cur, profit);
                 double hDays = HoldingTradingDays(data, f.code, now);
                 bool qdii = QpFeeGuard.IsQdii(f);
-                if (qdii && !inQdiiWindow)
-                {
-                    r.notices.Add(f.code + " " + f.name + "：QDII 仅在周五 14:30–15:00 窗口处理，今日只列周度观察（T+2 确认，持有天数保守后移）");
-                    continue;
-                }
+                if (qdii) r.notices.Add(f.code + " " + f.name + "：QDII 按开放日 15:00 前提交（T+2 确认，具体以基金公告为准）");
+                if (f.exchangeTraded) continue; // 场内 ETF/股票不套用场外申赎规则
 
                 List<Bar> bars = null;
                 KlineSeries ks = null;
@@ -867,7 +887,7 @@ namespace QuantPivot
                     else if (sd.action == "sell" && sd.sellRatio > 0)
                     {
                         decimal stAmt = Money2(cur * sd.sellRatio);
-                        if (stAmt >= Money2(cfg.minTrade))
+                        if (stAmt > 0.005m)
                         {
                             PlanOrder o = new PlanOrder();
                             o.code = f.code; o.name = f.name; o.side = "sell"; o.type = "short";
@@ -887,7 +907,7 @@ namespace QuantPivot
                 if (diff < 0 && Math.Abs(diff) >= cfg.minDiff && Math.Abs(wDiff) >= cfg.band)
                 {
                     decimal amt = Money2(Math.Min(-diff, cur));
-                    if (amt >= Money2(cfg.minTrade))
+                    if (amt > 0.005m)
                     {
                         PlanOrder existing;
                         if (sells.TryGetValue(f.code, out existing))
@@ -926,17 +946,33 @@ namespace QuantPivot
             {
                 PortfolioFund f = PortfolioStore.FindFund(data, o.code);
                 if (f == null) continue;
+                if (f.exchangeTraded)
+                {
+                    r.notices.Add(o.code + " " + o.name + "：场内 ETF/股票不适用场外申赎规则，已跳过卖单（请在券商端交易）");
+                    continue;
+                }
                 bool qdii = QpFeeGuard.IsQdii(f);
                 if (o.amount > Money2(o.currentAmount)) o.amount = Money2(o.currentAmount);
-                if (o.amount < Money2(cfg.minTrade)) continue;
-                QpFeeCheck fc = QpFeeGuard.Evaluate(data, st, f, o.amount, now, cfg.feeGuardDays, qdii);
+                decimal minSell = (decimal)Math.Max(0, f.minRedeemAmount > 0 ? f.minRedeemAmount : cfg.minRedeemAmount);
+                bool fullRedeem = o.amount >= Money2(o.currentAmount) - 0.005m;
+                if (!fullRedeem && o.amount < minSell) continue;
+                QpFeeCheck fc = QpFeeGuard.Evaluate(data, st, f, o.amount, now, Math.Max(cfg.feeGuardDays, f.lockDays), qdii);
                 o.holdingDays = fc.heldDays;
-                if (fc.totalHeld < Money2(cfg.minTrade)) continue;
+                if (fc.totalHeld <= 0.005m) continue;
+                if (f.redeemPaused)
+                {
+                    o.status = "locked";
+                    o.lockReason = "基金已设置暂停赎回（以基金公告为准），不列入可执行卖单";
+                    o.feeNote = o.lockReason;
+                    sellConflict.Add(o.code);
+                    allSells.Add(o);
+                    continue;
+                }
                 if (fc.locked)
                 {
-                    if (fc.eligible >= Money2(cfg.minTrade))
+                    if (fc.eligible >= minSell || (fc.eligible >= fc.totalHeld - 0.005m && fc.eligible > 0m))
                     {
-                        r.notices.Add(o.code + " " + o.name + "：仅 " + M(fc.eligible) + " 持有满 " + cfg.feeGuardDays + " 天，卖出金额已按可卖份额下调");
+                        r.notices.Add(o.code + " " + o.name + "：仅 " + M(fc.eligible) + " 持有满 " + Math.Max(cfg.feeGuardDays, f.lockDays) + " 天，卖出金额已按可卖份额下调");
                         o.amount = fc.eligible;
                         o.feeRate = fc.feeRate;
                         o.feeAmount = Money2((double)o.amount * fc.feeRate);
@@ -946,10 +982,10 @@ namespace QuantPivot
                     else
                     {
                         o.status = "locked";
-                        o.feeRate = 0.015;
-                        o.feeAmount = Money2((double)o.amount * 0.015);
+                        o.feeRate = fc.feeRate;
+                        o.feeAmount = fc.feeAmount;
                         o.lockReason = fc.lockReason;
-                        o.feeNote = "未满 " + cfg.feeGuardDays + " 天：预计赎回费约 " + M(o.feeAmount) + "（1.50%，A/C/未识别份额均适用，以支付宝为准）；已冻结，不自动列入执行";
+                        o.feeNote = fc.feeNote + "；已冻结，不自动列入执行";
                     }
                 }
                 else
@@ -973,6 +1009,7 @@ namespace QuantPivot
             buyWants.Sort(delegate(KeyValuePair<PortfolioFund, double> x, KeyValuePair<PortfolioFund, double> y) { return y.Value.CompareTo(x.Value); });
             decimal cashLeft = (decimal)Math.Min((double)cash, Math.Max(0, r.buyBudget));
             decimal buyBudgetLeft = cashLeft;
+            decimal blockedShowLeft = buyBudgetLeft;
             double equityGapLeft = Math.Max(0, targetEquity - st.TotalAmount);
             double riskUsed = 0;
             foreach (KeyValuePair<PortfolioFund, double> kv in buyWants)
@@ -990,6 +1027,19 @@ namespace QuantPivot
                 string group = string.IsNullOrEmpty(f.group) ? "其他" : f.group;
                 bool qdii = QpFeeGuard.IsQdii(f);
                 double buyFee = QpFeeGuard.BuyFeeRate(f);
+                double minBuy = f.minBuyAmount > 0 ? f.minBuyAmount : cfg.minTrade;
+                if (f.purchasePaused)
+                {
+                    PlanOrder po = new PlanOrder();
+                    po.code = f.code; po.name = f.name; po.side = "buy"; po.type = "rebalance";
+                    po.amount = 0; po.currentAmount = cur; po.targetAmount = targetAmt;
+                    po.currentWeight = curW; po.targetWeight = targetW; po.configuredWeight = w;
+                    po.strategyType = role; po.status = "blocked"; po.gate = "PAUSED";
+                    po.blockReason = "基金已设置暂停申购/限大额（以基金公告为准），不生成买单";
+                    po.reason = po.blockReason; po.detail = po.blockReason;
+                    blocked.Add(po);
+                    continue;
+                }
                 const double redemptionFee = 0.015; // conservative early-redemption fee in R sizing
 
                 KlineSeries ks = null; List<Bar> bars = null;
@@ -1012,8 +1062,13 @@ namespace QuantPivot
                 bc.entryOk = entryOk; bc.entryReason = entryReason; bc.stopDistPct = stopDist; bc.rr = rr;
                 bc.rrRequired = (role == "trend" || role == "reversal");
                 bc.confidence = conf; bc.buyFeeRate = buyFee; bc.redemptionFeeRate = redemptionFee; bc.gapBuffer = QpRiskGate.GapBuffer;
-                bc.minTrade = cfg.minTrade; bc.cfg = cfg;
+                bc.minTrade = minBuy; bc.cfg = cfg;
                 QpBuyEvaluation ev = QpRiskGate.EvaluateBuy(bc);
+                if (ev.pass && f.maxDailyBuy > 0 && ev.amount > f.maxDailyBuy)
+                {
+                    ev.amount = f.maxDailyBuy;
+                    if (ev.amount < minBuy) { ev.pass = false; ev.gate = "LIMIT"; ev.message = "单日限购 ¥" + f.maxDailyBuy.ToString("F2", CultureInfo.InvariantCulture) + " 低于最低申购 ¥" + minBuy.ToString("F2", CultureInfo.InvariantCulture) + "，不生成买单"; }
+                }
 
                 if (ev.pass)
                 {
@@ -1027,11 +1082,13 @@ namespace QuantPivot
                     o.profitTargetRule = QpStopMatrix.ProfitRule(role);
                     o.reason = "风险预算内再平衡买入：" + QpStopMatrix.RoleLabel(role) + "策略；" + entryDetail + "；R:R " + (double.IsNaN(rr) ? "豁免（" + QpStopMatrix.RoleLabel(role) + "仓再平衡）" : rr.ToString("F2", CultureInfo.InvariantCulture));
                     o.detail = "当前 " + curW.ToString("F1", CultureInfo.InvariantCulture) + "% → 实际目标 " + targetW.ToString("F1", CultureInfo.InvariantCulture) + "%（配置 " + w.ToString("F1", CultureInfo.InvariantCulture) + "% × " + r.targetRatio.ToString("F2", CultureInfo.InvariantCulture) + "）；目标 " + M(Money2(targetAmt)) + "，本次买入 " + M(o.amount) + "（风险倒推上限，非一次性补齐）；剩余买入预算 " + M(cashLeft - o.amount) + "；单笔风险 " + ev.riskPct.ToString("F2", CultureInfo.InvariantCulture) + "%（R=止损+申赎费+跳空）";
-                    o.feeNote = "预估申购费 " + (buyFee * 100).ToString("F2", CultureInfo.InvariantCulture) + "%（约 " + M(Money2(ev.amount * buyFee)) + "）；C类销售服务费已在净值扣除；15:00 前提交，按当日净值确认";
+                    o.feeNote = "预估申购费 " + (buyFee * 100).ToString("F2", CultureInfo.InvariantCulture) + "%（外扣法约 " + M(Money2(QpFeeGuard.BuyFeeAmount(f, ev.amount))) + (f.feeAuto ? "，按基金类型默认费率补全" : (QpFeeGuard.FeeConfigured(f) ? "，按基金档案费率" : "，费率未配置按默认估算")) + "）；C类销售服务费在净值内扣除；15:00 前提交，T+" + QpFeeGuard.ConfirmDays(f) + " 确认（份额与费用以确认结果为准）";
+                    if (f.maxDailyBuy > 0 && ev.amount >= f.maxDailyBuy - 0.005) o.feeNote += "；已按单日限购 ¥" + f.maxDailyBuy.ToString("F2", CultureInfo.InvariantCulture) + " 截断";
                     o.status = "ok";
                     buys.Add(o);
                     cashLeft -= o.amount;
                     buyBudgetLeft -= o.amount;
+                    blockedShowLeft = Math.Max(0, buyBudgetLeft);
                     equityGapLeft -= ev.amount;
                     if (equityGapLeft < 0) equityGapLeft = 0;
                     riskUsed += ev.riskAmount;
@@ -1041,14 +1098,16 @@ namespace QuantPivot
                 {
                     PlanOrder bo = new PlanOrder();
                     bo.code = f.code; bo.name = f.name; bo.side = "buy"; bo.type = "rebalance";
-                    bo.amount = Money2(Math.Min(diff, Math.Max(0, (double)buyBudgetLeft)));
+                    // 未通过区也按当日预算裁剪，避免多笔拦截差额相加超过现金/预算，误导成“要把现金打满”
+                    bo.amount = Money2(Math.Min(diff, Math.Max(0, (double)blockedShowLeft)));
                     if (bo.amount <= 0) bo.amount = 0;
+                    blockedShowLeft -= bo.amount;
                     bo.stopKind = ""; bo.takeProfitTier = 0;
                     bo.currentAmount = cur; bo.targetAmount = targetAmt;
                     bo.currentWeight = curW; bo.targetWeight = targetW; bo.configuredWeight = w;
                     bo.strategyType = role; bo.confidence = conf; bo.status = "blocked";
                     bo.gate = ev.gate; bo.blockReason = ev.message; bo.reason = ev.message;
-                    bo.detail = "低配差额 " + M(Money2(diff)) + "；目标 " + M(Money2(targetAmt)) + "；当前 " + M(Money2(cur)) + "；未通过 " + ev.gate + " Gate" + (string.IsNullOrEmpty(entryDetail) ? "" : "；" + entryDetail);
+                    bo.detail = "低配差额 " + M(Money2(diff)) + "；目标 " + M(Money2(targetAmt)) + "；当前 " + M(Money2(cur)) + "；按当日买入预算展示上限 " + M(bo.amount) + "；未通过 " + ev.gate + " Gate" + (string.IsNullOrEmpty(entryDetail) ? "" : "；" + entryDetail);
                     bo.invalidationRule = QpStopMatrix.InvalidationRule(role);
                     bo.profitTargetRule = QpStopMatrix.ProfitRule(role);
                     blocked.Add(bo);
@@ -1176,6 +1235,18 @@ namespace QuantPivot
             if (r.band == "防守" && cfg.defenseNoBuy) r.notices.Insert(0, "防守档禁止主动买入（含低配补齐）；当日买入预算仅作上限展示");
             if (blocked.Count > 0) r.notices.Add("未通过 Gate 的买单 " + blocked.Count + " 笔已列入「未通过区」，不会执行；主要限制：" + blocked[0].gate + " — " + blocked[0].blockReason);
             if (r.lockedCount > 0) r.notices.Add("有 " + r.lockedCount + " 笔卖单因持有未满 " + cfg.feeGuardDays + " 天被冻结（你已开启持有期硬保护；设为 0 可关闭，仅提示赎回费）");
+            if (st != null && st.ActiveFunds != null)
+            {
+                foreach (PortfolioFund gf in st.ActiveFunds)
+                {
+                    if (gf == null || string.IsNullOrEmpty(gf.giantRedemptionDate)) continue;
+                    DateTime gd;
+                    if (!DateTime.TryParseExact(gf.giantRedemptionDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out gd)) continue;
+                    double gDays = (now.Date - gd.Date).TotalDays;
+                    if (gDays >= 0 && gDays <= 30)
+                        r.notices.Add(gf.code + " " + gf.name + "：" + gf.giantRedemptionDate + " 公告发生巨额赎回，赎回可能延期或按比例确认，卖单请以确认结果为准");
+                }
+            }
             if (ctx != null && ctx.historyWarnings != null)
                 foreach (string w in ctx.historyWarnings) if (!string.IsNullOrEmpty(w) && !r.notices.Contains(w)) r.notices.Add(w);
             if (!double.IsNaN(drawdownPct) && drawdownPct >= 5.0)
@@ -1200,6 +1271,7 @@ namespace QuantPivot
             if (g == "DATA") return 0;
             if (g == "DEFENSE") return 1;
             if (g == "CONFLICT") return 2;
+            if (g == "PAUSED") return 2;
             if (g == "FEE") return 3;
             if (g == "BUDGET") return 4;
             if (g == "ENTRY") return 5;
@@ -1264,6 +1336,7 @@ namespace QuantPivot
         {
             DateTime now = DateTime.Now;
             string today = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string batchStartBefore = cfg == null ? "" : (cfg.batchStartDate ?? "");
             if (PlanStore.HasSubmitted(today))
             {
                 PlanResult locked = PlanStore.LoadResult(today);
@@ -1363,7 +1436,7 @@ namespace QuantPivot
             sb.AppendLine("窗口：" + r.windowStatus + (r.actionable ? "（可执行）" : "（不标注可执行）"));
             sb.AppendLine("可执行 " + r.executableCount + " 笔 · 预排 " + r.prescheduleCount + " 笔（买 ¥" + r.buyTotal.ToString("N2", CultureInfo.InvariantCulture) + " / 卖 ¥" + r.sellTotal.ToString("N2", CultureInfo.InvariantCulture) + "） · 冻结 " + r.lockedCount + " 笔 · 待复核 " + r.reviewCount + " 笔 · 未通过买单 " + (r.blockedOrders == null ? 0 : r.blockedOrders.Count) + " 笔 · 单笔风险累计 " + r.riskUsedPct.ToString("F2", CultureInfo.InvariantCulture) + "%");
             if (!string.IsNullOrEmpty(r.noTradeReason)) sb.AppendLine("当前结论：" + r.noTradeReason);
-            sb.AppendLine("说明：场外基金 15:00 截止；14:30–14:45 决策，14:45–14:50 重算，14:50–15:00 最后确认；15:00 后为下一交易日预排。目标权益=(总资产−最低保留现金)×档位比例；买入预算=min(可用已结算现金, max(0, 目标权益−当前持仓))，再按回撤/亏损限额折减（≥5% 或周亏损限额减半，≥10% 或日/月亏损限额归零，≥15% 熔断）；卖出回款未到账前不计入现金。");
+            sb.AppendLine("说明：15:00 截止；14:30–15:00 为决策窗口；卖出回款到账前不计入现金；买入预算跨日分批：第 " + r.batchDay + "/" + r.batchDays + " 个交易日，按剩余缺口÷剩余交易日摊分。");
             sb.AppendLine();
             if (r.orders.Count == 0) sb.AppendLine("（无订单）");
             foreach (PlanOrder o in r.orders)
@@ -1387,7 +1460,7 @@ namespace QuantPivot
                 sb.AppendLine();
                 sb.AppendLine("未通过 Gate 的买单（未通过区，不执行）：");
                 foreach (PlanOrder o in r.blockedOrders)
-                    sb.AppendLine(" × " + o.code + " " + o.name + " 低配差额 ¥" + Math.Max(0, o.targetAmount - o.currentAmount).ToString("N2", CultureInfo.InvariantCulture) + "（未生成可执行买单） [" + o.gate + "] " + o.blockReason);
+                    sb.AppendLine(" × " + o.code + " " + o.name + " 低配差额 ¥" + Math.Max(0, o.targetAmount - o.currentAmount).ToString("N2", CultureInfo.InvariantCulture) + "；当日预算内上限 ¥" + o.amount.ToString("N2", CultureInfo.InvariantCulture) + "（未生成可执行买单） [" + o.gate + "] " + o.blockReason);
             }
             if (r.notices.Count > 0)
             {
@@ -1396,7 +1469,7 @@ namespace QuantPivot
                 foreach (string n in r.notices) sb.AppendLine(" · " + n);
             }
             sb.AppendLine();
-            sb.AppendLine("免责声明：以上由规则引擎按您设定的目标模板、类型化止损与风险预算生成，不构成投资建议；交易请在支付宝由本人确认，不自动下单。");
+            sb.AppendLine("免责声明：仅本机复算，不自动下单；交易请在销售平台手动确认。");
             return sb.ToString();
         }
     }

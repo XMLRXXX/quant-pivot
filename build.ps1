@@ -26,6 +26,7 @@ $sources = @(
     (Join-Path $root 'src\QuantPivotV3Recovery.cs'),
     (Join-Path $root 'src\QuantPivotV3RecoveryUi.cs'),
     (Join-Path $root 'src\QuantPivotV4Sync.cs'),
+    (Join-Path $root 'src\QuantPivotV4Features.cs'),
     (Join-Path $root 'src\QuantPivotV36Insights.cs'),
     (Join-Path $root 'src\QuantPivotV37Data.cs')
 )

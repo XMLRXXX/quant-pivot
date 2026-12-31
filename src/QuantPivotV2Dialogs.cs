@@ -271,49 +271,69 @@ namespace QuantPivot
         readonly TradeRecord editing;
         readonly QpCombo typeCombo;
         readonly QpDateBox datePicker;
+        readonly QpDateBox confirmPicker;
+        readonly QpCombo statusCombo;
+        readonly Label statusLabel;
+        readonly QpCombo toCombo;
+        readonly QpNumBox toAmountNum;
+        readonly Label toLabel;
+        readonly Label toAmountLabel;
+        readonly List<PortfolioFund> toTargets = new List<PortfolioFund>();
         readonly QpNumBox amountNum;
         readonly QpNumBox profitNum;
+        readonly QpNumBox feeNum;
         readonly QpText noteBox;
         readonly Label amountLabel;
         readonly Label profitLabel;
+        readonly Label feeLabel;
+        readonly Label confirmLabel;
         readonly Label hintLabel;
         readonly Label noteLabel;
         readonly Label errLabel;
         readonly Button saveBtn;
         readonly Button cancelBtn;
         readonly double currentAmount;
+        readonly double pendingOut;
+        readonly double availableAmount;
         readonly bool editMode;
 
-        static readonly string[] Types = { "buy", "sell", "dividend", "calibrate" };
-        static readonly string[] TypeNames = { "买入 / 加仓", "卖出 / 减仓", "分红再投", "校准持仓" };
+        static readonly string[] Types = { "buy", "sell", "dividend", "cashDividend", "calibrate", "convert" };
+        static readonly string[] TypeNames = { "买入 / 加仓", "卖出 / 减仓", "红利再投", "现金分红", "校准持仓", "基金转换" };
 
         static string TradeTitle(string type)
         {
             if (type == "sell") return "卖出 / 减仓";
-            if (type == "dividend") return "分红再投";
+            if (type == "dividend") return "红利再投";
+            if (type == "cashDividend") return "现金分红";
             if (type == "calibrate") return "校准持仓";
+            if (type == "convert") return "基金转换";
             return "加仓";
         }
 
         public FundTradeDialog(AppConfig cfg, PortfolioData data, string code, string fundName, string presetType, double presetAmount, TradeRecord editing)
-            : base(editing != null ? "编辑交易" : TradeTitle(presetType), 520, 428, cfg)
+            : base(editing != null ? "编辑交易" : TradeTitle(presetType), 520, 646, cfg)
         {
             this.data = data; this.code = code; this.editing = editing; editMode = editing != null;
             PortfolioState st = PortfolioStore.BuildState(data);
             FundPosition pos = PortfolioStore.GetPosition(st, code);
             currentAmount = pos == null ? 0 : pos.amount;
+            pendingOut = PortfolioStore.PendingOutReserved(data, code, editing == null ? null : editing.id);
+            availableAmount = Math.Max(0, currentAmount - pendingOut);
             double currentProfit = pos == null ? 0 : pos.holdingProfit;
-            SetSubtitle(fundName + " · " + code + " · 当前持仓 " + currentAmount.ToString("N2") + " 元");
+            SetSubtitle(fundName + " · " + code + " · 当前持仓 " + currentAmount.ToString("N2") + " 元" + (pendingOut > 0.005 ? "（待确认卖出 " + pendingOut.ToString("N2") + "）" : ""));
 
             Lbl("交易类型", 24, 18, 156, 34);
             int typeIndex = 0;
             string initType = editing != null ? editing.type : presetType;
             for (int i = 0; i < Types.Length; i++) if (Types[i] == initType) typeIndex = i;
             typeCombo = Combo(190, 18, 228, TypeNames, typeIndex);
+            if (editMode) typeCombo.Enabled = false;
             typeCombo.SelectedIndexChanged += delegate { ApplyTypeUi(false); };
 
-            Lbl("日期", 24, 58, 156, 34);
-            datePicker = DatePicker(190, 58, 180, editing != null ? editing.date : DateTime.Today.ToString("yyyy-MM-dd"));
+            Lbl("申请日期", 24, 58, 156, 34);
+            DateTime initDate;
+            if (!DateTime.TryParse(editing != null ? editing.date : DateTime.Today.ToString("yyyy-MM-dd"), out initDate)) initDate = DateTime.Today;
+            datePicker = DatePicker(190, 58, 180, initDate.ToString("yyyy-MM-dd"));
 
             amountLabel = Lbl("金额（元）", 24, 98, 156, 34);
             double initAmount = editing != null ? editing.amount : presetAmount;
@@ -324,15 +344,46 @@ namespace QuantPivot
             double initProfit = editing != null ? editing.profit : currentProfit;
             profitNum = Num(190, 138, 228, -100000000m, 1000000000m, (decimal)initProfit, 2);
 
-            noteLabel = Lbl("备注", 24, 138, 156, 34);
-            noteBox = Tb(190, 138, 266, editing != null ? editing.note : "", false);
+            feeLabel = Lbl("交易费用（元，可选）", 24, 138, 156, 34);
+            double initFee = editing != null ? editing.fee : 0;
+            if (initFee < 0) initFee = 0;
+            feeNum = Num(190, 138, 228, 0m, 1000000000m, (decimal)initFee, 2);
 
-            hintLabel = LblMuted("", 24, 178, 432, 24);
-            errLabel = Lbl("", 24, 206, 432, 26);
+            confirmLabel = Lbl("确认日期", 24, 178, 156, 34);
+            string initConfirm = editing != null && !string.IsNullOrEmpty(editing.confirmDate) ? editing.confirmDate : "";
+            if (string.IsNullOrEmpty(initConfirm))
+            {
+                PortfolioFund pf = PortfolioStore.FindFund(data, code);
+                initConfirm = QpFeeGuard.EstimateConfirmDate(pf, initDate).ToString("yyyy-MM-dd");
+            }
+            confirmPicker = DatePicker(190, 178, 180, initConfirm);
+
+            noteLabel = Lbl("备注", 24, 218, 156, 34);
+            noteBox = Tb(190, 218, 266, editing != null ? editing.note : "", false);
+
+            statusLabel = Lbl("入账状态", 24, 258, 156, 34);
+            int statusIndex = 0;
+            if (editing != null && string.Equals(editing.status, "pending", StringComparison.OrdinalIgnoreCase)) statusIndex = 1;
+            else if (editing != null && string.Equals(editing.status, "failed", StringComparison.OrdinalIgnoreCase)) statusIndex = 2;
+            statusCombo = Combo(190, 258, 228, new string[] { "已确认（计入持仓）", "待确认（暂不计入）", "失败（未成交）" }, statusIndex);
+
+            toLabel = Lbl("转入基金", 24, 298, 156, 34);
+            foreach (PortfolioFund f in data.funds)
+                if (f != null && !string.IsNullOrEmpty(f.code) && f.code != code && !f.archived) toTargets.Add(f);
+            List<string> toNames = new List<string>();
+            if (toTargets.Count == 0) toNames.Add("（暂无其他可转入持仓）");
+            else foreach (PortfolioFund f in toTargets) toNames.Add(f.name + " " + f.code);
+            toCombo = Combo(190, 298, 260, toNames.ToArray(), 0);
+
+            toAmountLabel = Lbl("转入金额（元）", 24, 338, 156, 34);
+            toAmountNum = Num(190, 338, 228, 0m, 1000000000m, 0m, 2);
+
+            hintLabel = LblMuted("", 24, 382, 472, 38);
+            errLabel = Lbl("", 24, 424, 472, 26);
             errLabel.ForeColor = P.rise; errLabel.Font = BaseFont;
 
-            saveBtn = Btn("保存", 380, 376, 110, 36, true);
-            cancelBtn = Btn("取消", 274, 376, 96, 36, false);
+            saveBtn = Btn("保存", 380, 582, 110, 36, true);
+            cancelBtn = Btn("取消", 274, 582, 96, 36, false);
             saveBtn.Click += delegate { OnSave(errLabel); };
             cancelBtn.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             AcceptButton = saveBtn; CancelButton = cancelBtn;
@@ -351,31 +402,31 @@ namespace QuantPivot
         {
             string t = SelectedType();
             bool cal = t == "calibrate";
+            bool conv = t == "convert" && !editMode;
             if (!editMode) Text = TradeTitle(t);
-            amountLabel.Text = cal ? "校准后持仓金额（元）" : "金额（元）";
+            amountLabel.Text = cal ? "校准后持仓金额（元）" : (t == "cashDividend" ? "现金分红金额（元）" : (t == "dividend" ? "再投金额（元）" : (conv ? "转出金额（元）" : "金额（元）")));
+            toLabel.Visible = conv; toCombo.Visible = conv;
+            toAmountLabel.Visible = conv; toAmountNum.Visible = conv;
+            if (conv && initial && !editMode && toAmountNum.Value <= 0m) toAmountNum.Value = amountNum.Value;
             profitLabel.Visible = cal;
             profitNum.Visible = cal;
             profitLabel.Enabled = cal;
             profitNum.Enabled = cal;
-            profitLabel.ForeColor = P.ink;
+            feeLabel.Visible = !cal && !conv;
+            feeNum.Visible = !cal && !conv;
+            feeLabel.Enabled = !cal && !conv;
+            feeNum.Enabled = !cal && !conv;
+            confirmLabel.Enabled = !cal;
+            confirmPicker.Enabled = !cal;
             if (cal && initial && !editMode)
             {
                 amountNum.Value = (decimal)Math.Max(0, Math.Min(1000000000, currentAmount));
                 profitNum.Value = (decimal)Math.Max(-100000000, Math.Min(1000000000, BuildStateProfit()));
             }
-            if (!cal) profitLabel.Text = "校准后持有收益（元）";
-            else profitLabel.Text = "校准后持有收益（元）";
-
-            // 非「校准」时收起持有收益输入，弹窗相应变紧凑
-            int noteY = cal ? 178 : 138;
-            noteLabel.Location = Pt(24, noteY); noteBox.Location = Pt(190, noteY);
-            int hintY = noteY + 40;
-            hintLabel.Location = Pt(24, hintY);
-            hintLabel.Text = "当前持仓 " + currentAmount.ToString("N2") + " 元";
-            errLabel.Location = Pt(24, hintY + 28);
-            ResizeDialog(520, cal ? 468 : 428);
-            PlaceFooterRight(saveBtn, 20);
-            PlaceFooterRight(cancelBtn, 140);
+            string availTxt = pendingOut > 0.005 ? "；当前持仓 " + currentAmount.ToString("N2") + " 元，待确认卖出占用 " + pendingOut.ToString("N2") + " 元，可用 " + availableAmount.ToString("N2") + " 元" : "";
+            hintLabel.Text = conv
+                ? "生成卖出 + 买入两笔联动流水，状态相同，费用按差额记录。" + availTxt
+                : "当前持仓 " + currentAmount.ToString("N2") + " 元" + availTxt + "；确认日用于计算持有天数；未确认流水不改变持仓。";
         }
 
         double BuildStateProfit()
@@ -391,14 +442,48 @@ namespace QuantPivot
             double amt = (double)amountNum.Value;
             double profit = (double)profitNum.Value;
             string date = datePicker.Value.ToString("yyyy-MM-dd");
+            string confirmDate = confirmPicker.Value.ToString("yyyy-MM-dd");
             string note = noteBox.Text.Trim();
+            DateTime dApply, dConfirm;
+            if (t != "calibrate" && DateTime.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out dApply)
+                && DateTime.TryParseExact(confirmDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out dConfirm)
+                && dConfirm.Date < dApply.Date)
+            {
+                err.Text = "确认日期不能早于申请日期。"; return;
+            }
             if (t != "calibrate" && amt <= 0)
             {
                 err.Text = "金额需大于 0。"; return;
             }
-            if (t == "sell" && !editMode && amt > currentAmount + 0.005)
+            double fee = (t == "calibrate" || t == "convert") ? 0 : (double)feeNum.Value;
+            if (t != "calibrate" && t != "convert" && (fee < 0 || fee > amt + 0.005))
             {
-                err.Text = "卖出金额不能超过当前持仓 " + currentAmount.ToString("N2") + " 元。"; return;
+                err.Text = "交易费用不能小于 0，也不能大于交易金额。"; return;
+            }
+            if ((t == "sell" || t == "cashDividend") && !editMode && amt > availableAmount + 0.005)
+            {
+                err.Text = (t == "sell" ? "卖出金额" : "现金分红金额") + "不能超过可用持仓 " + availableAmount.ToString("N2") + " 元（当前持仓 " + currentAmount.ToString("N2") + (pendingOut > 0.005 ? "，待确认卖出占用 " + pendingOut.ToString("N2") : "") + "）。"; return;
+            }
+            if (t == "convert" && !editMode)
+            {
+                if (toTargets.Count == 0) { err.Text = "账本中没有其他可转入的持仓基金。"; return; }
+                int ti = toCombo.SelectedIndex;
+                if (ti < 0 || ti >= toTargets.Count) { err.Text = "请选择转入基金。"; return; }
+                double toAmt = (double)toAmountNum.Value;
+                if (amt > availableAmount + 0.005) { err.Text = "转出金额不能超过可用持仓 " + availableAmount.ToString("N2") + " 元（当前持仓 " + currentAmount.ToString("N2") + (pendingOut > 0.005 ? "，待确认卖出占用 " + pendingOut.ToString("N2") : "") + "）。"; return; }
+                if (toAmt <= 0) { err.Text = "转入金额需大于 0（按销售平台确认的转入金额填写）。"; return; }
+                PortfolioFund toFund = toTargets[ti];
+                PortfolioFund fromFund = PortfolioStore.FindFund(data, code);
+                string status = statusCombo.SelectedIndex == 1 ? "pending" : (statusCombo.SelectedIndex == 2 ? "failed" : "confirmed");
+                string baseNote = string.IsNullOrEmpty(note) ? "" : "；" + note;
+                TradeRecord outRec = PortfolioStore.AddTrade(data, code, "sell", amt, 0, date, "转换转出→" + toFund.name + " " + toFund.code + baseNote);
+                outRec.confirmDate = confirmDate; outRec.status = status; outRec.fee = Math.Max(0, amt - toAmt);
+                TradeRecord inRec = PortfolioStore.AddTrade(data, toFund.code, "buy", toAmt, 0, date, "转换转入←" + (fromFund == null ? code : fromFund.name + " " + code) + baseNote);
+                inRec.confirmDate = confirmDate; inRec.status = status; inRec.fee = 0;
+                Result = outRec;
+                DialogResult = DialogResult.OK;
+                Close();
+                return;
             }
             TradeRecord rec = editing;
             if (rec == null)
@@ -410,6 +495,9 @@ namespace QuantPivot
                 rec.type = t; rec.amount = amt; rec.profit = t == "calibrate" ? profit : 0;
                 rec.date = date; rec.note = note;
             }
+            rec.confirmDate = confirmDate;
+            rec.status = statusCombo.SelectedIndex == 1 ? "pending" : (statusCombo.SelectedIndex == 2 ? "failed" : "confirmed");
+            rec.fee = t == "calibrate" ? 0 : fee;
             Result = rec;
             DialogResult = DialogResult.OK;
             Close();
@@ -424,15 +512,26 @@ namespace QuantPivot
         readonly string code;
         readonly Action afterChange;
         readonly QpDataTable list;
+        class HistoryRow
+        {
+            public bool opening;
+            public string date;
+            public long createdAt;
+            public TradeRecord trade;
+            public OpeningPosition op;
+        }
         readonly Label emptyLabel;
         readonly Button editBtn;
         readonly Button delBtn;
+        readonly Button confirmBtn;
+        readonly Button cancelBtn;
+        readonly Button failBtn;
 
         public TradeHistoryDialog(AppConfig cfg, PortfolioData data, string code, string fundName, Action afterChange)
             : base("交易记录", 820, 544, cfg)
         {
             this.data = data; this.code = code; this.afterChange = afterChange;
-            SetSubtitle(fundName + " · " + code + " · 买入/卖出/分红/校准流水");
+            SetSubtitle(fundName + " · " + code + " · 期初建仓 / 买入 / 卖出 / 分红 / 校准流水");
 
             QpCardPanel frame = Frame(16, 16, 748, 300);
             list = new QpDataTable(P, K);
@@ -440,40 +539,67 @@ namespace QuantPivot
             list.SetRowHeight(S(34));
             list.RowDoubleClick += delegate { EditSelected(); };
             list.SelectedIndexChanged += delegate { UpdateButtons(); };
-            list.Columns.Add(new QpTableColumn("日期", S(112), HorizontalAlignment.Left));
-            list.Columns.Add(new QpTableColumn("类型", S(96), HorizontalAlignment.Left));
-            list.Columns.Add(new QpTableColumn("金额（元）", S(116), HorizontalAlignment.Right));
-            list.Columns.Add(new QpTableColumn("持有收益（元）", S(150), HorizontalAlignment.Right));
-            list.Columns.Add(new QpTableColumn("备注", S(270), HorizontalAlignment.Left));
+            list.Columns.Add(new QpTableColumn("日期", S(88), HorizontalAlignment.Left));
+            list.Columns.Add(new QpTableColumn("类型", S(76), HorizontalAlignment.Left));
+            list.Columns.Add(new QpTableColumn("金额（元）", S(94), HorizontalAlignment.Right));
+            list.Columns.Add(new QpTableColumn("费用（元）", S(72), HorizontalAlignment.Right));
+            list.Columns.Add(new QpTableColumn("持有收益（元）", S(100), HorizontalAlignment.Right));
+            list.Columns.Add(new QpTableColumn("状态", S(70), HorizontalAlignment.Left));
+            list.Columns.Add(new QpTableColumn("备注", S(240), HorizontalAlignment.Left));
             frame.Controls.Add(list);
 
             emptyLabel = LblMuted("暂无交易记录", 20, 326, 400, 24);
 
-            editBtn = Btn("编辑选中", 0, 0, 104, 36, false);
-            delBtn = DangerBtn("删除选中", 0, 0, 104, 36);
+            editBtn = Btn("编辑", 0, 0, 88, 36, false);
+            delBtn = DangerBtn("删除", 0, 0, 88, 36);
+            confirmBtn = Btn("确认入账", 0, 0, 96, 36, true);
+            cancelBtn = Btn("撤单", 0, 0, 84, 36, false);
+            failBtn = Btn("标记失败", 0, 0, 88, 36, false);
             Button close = Btn("关闭", 0, 0, 96, 36, true);
             editBtn.Click += delegate { EditSelected(); };
             delBtn.Click += delegate { DeleteSelected(); };
+            confirmBtn.Click += delegate { ConfirmSelected(); };
+            cancelBtn.Click += delegate { CancelSelected(); };
+            failBtn.Click += delegate { FailSelected(); };
             close.Click += delegate { DialogResult = DialogResult.OK; Close(); };
             CancelButton = close;
-            PlaceFooterLeft(editBtn, 24);
-            PlaceFooterLeft(delBtn, 138);
+            PlaceFooterLeft(editBtn, 20);
+            PlaceFooterLeft(delBtn, 114);
+            PlaceFooterLeft(confirmBtn, 208);
+            PlaceFooterLeft(cancelBtn, 310);
+            PlaceFooterLeft(failBtn, 402);
             PlaceFooterRight(close, 20);
             RefreshList();
         }
 
         void UpdateButtons()
         {
-            bool has = list.SelectedIndex >= 0;
+            TradeRecord t = SelectedTrade();
+            bool has = t != null;
+            string st = t == null ? "" : (t.status ?? "confirmed").Trim().ToLowerInvariant();
             editBtn.Enabled = has;
             delBtn.Enabled = has;
+            confirmBtn.Text = st == "failed" ? "重新提交" : "确认入账";
+            confirmBtn.Enabled = has && (st == "pending" || st == "failed");
+            cancelBtn.Enabled = has && st == "pending";
+            failBtn.Enabled = has && st == "pending";
+        }
+
+        static string StatusName(string status)
+        {
+            string st = (status ?? "confirmed").ToLowerInvariant();
+            if (st == "pending") return "待确认";
+            if (st == "cancelled") return "已撤单";
+            if (st == "failed") return "失败";
+            return "已确认";
         }
 
         static string TypeName(string type)
         {
             if (type == "buy") return "买入/加仓";
             if (type == "sell") return "卖出/减仓";
-            if (type == "dividend") return "分红再投";
+            if (type == "dividend") return "红利再投";
+            if (type == "cashDividend" || type == "cashdividend") return "现金分红";
             if (type == "calibrate") return "校准持仓";
             return type ?? "";
         }
@@ -482,23 +608,51 @@ namespace QuantPivot
         {
             list.Rows.Clear();
             list.SelectedIndex = -1;
-            List<TradeRecord> rows = new List<TradeRecord>();
-            foreach (TradeRecord t in data.trades)
-                if (t != null && t.code == code) rows.Add(t);
-            rows.Sort(delegate(TradeRecord a, TradeRecord b)
+            List<HistoryRow> rows = new List<HistoryRow>();
+            if (data.openings != null)
+            {
+                foreach (OpeningPosition o in data.openings)
+                {
+                    if (o == null || o.code != code || o.amount <= 0.005) continue;
+                    rows.Add(new HistoryRow { opening = true, date = o.date ?? "", createdAt = 0, op = o });
+                }
+            }
+            if (data.trades != null)
+            {
+                foreach (TradeRecord t in data.trades)
+                    if (t != null && t.code == code) rows.Add(new HistoryRow { opening = false, date = t.date ?? "", createdAt = t.createdAt, trade = t });
+            }
+            rows.Sort(delegate(HistoryRow a, HistoryRow b)
             {
                 int c = string.CompareOrdinal(b.date ?? "", a.date ?? "");
                 if (c != 0) return c;
                 return b.createdAt.CompareTo(a.createdAt);
             });
-            foreach (TradeRecord t in rows)
+            int oi = 0;
+            foreach (HistoryRow hr in rows)
             {
                 QpTableRow row = new QpTableRow();
-                row.Cells = new string[] {
-                    t.date ?? "", TypeName(t.type), t.amount.ToString("N2"),
-                    t.type == "calibrate" ? t.profit.ToString("N2") : "—", t.note ?? ""
-                };
-                row.Tag = t.id;
+                if (hr.opening)
+                {
+                    OpeningPosition o = hr.op;
+                    bool snap = o.snapshot || (!string.IsNullOrEmpty(o.note) && o.note.IndexOf("期初快照", StringComparison.Ordinal) >= 0);
+                    row.Cells = new string[] {
+                        o.date ?? "", snap ? "期初建仓" : "建仓买入", o.amount.ToString("N2"), "—",
+                        o.holdingProfit.ToString("N2"), snap ? "期初快照" : "已确认", o.note ?? ""
+                    };
+                    row.Tag = "opening:" + oi;
+                    oi++;
+                }
+                else
+                {
+                    TradeRecord t = hr.trade;
+                    row.Cells = new string[] {
+                        t.date ?? "", TypeName(t.type), t.amount.ToString("N2"),
+                        t.fee > 0.005 ? t.fee.ToString("N2") : "—",
+                        t.type == "calibrate" ? t.profit.ToString("N2") : "—", StatusName(t.status), t.note ?? ""
+                    };
+                    row.Tag = t.id;
+                }
                 list.Rows.Add(row);
             }
             list.UpdateScrollSize();
@@ -512,6 +666,7 @@ namespace QuantPivot
             int idx = list.SelectedIndex;
             if (idx < 0 || idx >= list.Rows.Count) return null;
             string id = Convert.ToString(list.Rows[idx].Tag);
+            if (id != null && id.StartsWith("opening:", StringComparison.Ordinal)) return null;
             return PortfolioStore.FindTrade(data, id);
         }
 
@@ -526,6 +681,67 @@ namespace QuantPivot
                 if (afterChange != null) afterChange();
                 RefreshList();
             }
+        }
+
+        void ConfirmSelected()
+        {
+            TradeRecord t = SelectedTrade();
+            if (t == null) return;
+            string st = (t.status ?? "confirmed").Trim().ToLowerInvariant();
+            if (st == "failed")
+            {
+                // 失败订单重新提交到待确认，再由用户核对是否入账或撤单
+                t.status = "pending";
+                if (afterChange != null) afterChange();
+                RefreshList();
+                return;
+            }
+            if (st != "pending") return;
+            PortfolioFund f = PortfolioStore.FindFund(data, code);
+            if (t.type == "sell" || t.type == "cashDividend")
+            {
+                PortfolioState cur = PortfolioStore.BuildState(data);
+                FundPosition pos = PortfolioStore.GetPosition(cur, code);
+                double held = pos == null ? 0 : pos.amount;
+                if (t.amount > held + 0.005)
+                {
+                    MessageBox.Show(this, "该笔待确认金额 " + t.amount.ToString("N2") + " 元超过当前可用持仓 " + held.ToString("N2") + " 元，请先核对其他流水或编辑金额。", "无法确认入账", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+            }
+            if (string.IsNullOrEmpty(t.confirmDate) && f != null)
+            {
+                DateTime d;
+                if (DateTime.TryParseExact(t.date ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d))
+                    t.confirmDate = QpFeeGuard.EstimateConfirmDate(f, d).ToString("yyyy-MM-dd");
+            }
+            t.status = "confirmed";
+            if (afterChange != null) afterChange();
+            RefreshList();
+        }
+
+        void FailSelected()
+        {
+            TradeRecord t = SelectedTrade();
+            if (t == null) return;
+            string st = (t.status ?? "confirmed").Trim().ToLowerInvariant();
+            if (st != "pending") return;
+            if (!ConfirmDialog.Ask(this, ConfigStore.Load(), "标记交易失败", "标记为失败？\n失败流水不计入持仓，记录保留。", "标记失败", false)) return;
+            t.status = "failed";
+            if (afterChange != null) afterChange();
+            RefreshList();
+        }
+
+        void CancelSelected()
+        {
+            TradeRecord t = SelectedTrade();
+            if (t == null) return;
+            string st = (t.status ?? "confirmed").ToLowerInvariant();
+            if (st != "pending") return;
+            if (!ConfirmDialog.Ask(this, ConfigStore.Load(), "撤销待确认交易", "撤销这笔待确认交易？\n撤单后不计入持仓，记录保留。", "撤单", false)) return;
+            t.status = "cancelled";
+            if (afterChange != null) afterChange();
+            RefreshList();
         }
 
         void DeleteSelected()
@@ -570,7 +786,7 @@ namespace QuantPivot
             list.Columns.Add(new QpTableColumn("动作", S(142), HorizontalAlignment.Left));
             frame.Controls.Add(list);
 
-            emptyLabel = LblMuted("暂无修订记录：在「操作」页生成操作单后会自动写入账本。", 32, 112, 780, 26);
+            emptyLabel = LblMuted("暂无修订记录；生成操作单后自动写入。", 32, 112, 780, 26);
             emptyLabel.Visible = records.Count == 0;
 
             QpCardPanel detailFrame = Frame(16, 242, 828, 224);
@@ -907,27 +1123,72 @@ namespace QuantPivot
         readonly PortfolioFund fund;
         readonly Action afterChange;
         readonly QpText groupBox, etfBox, etfNameBox, lookBox, indexBox;
+        readonly QpText buyFeeBox, red7Box, red30Box, red180Box, redGe180Box;
+        readonly QpNumBox minBuyNum, maxDailyNum, minRedeemNum, lockNum, confirmNum;
+        readonly QpCombo typeCombo, classCombo;
+        readonly QpCheck qdiiCheck, purchasePausedCheck, redeemPausedCheck, exchangeTradedCheck;
         readonly Label errLabel;
 
+        static readonly string[] TypeKeys = { "other", "equity", "index", "hybrid", "bond", "money", "qdii", "fof", "etf", "stock" };
+        static readonly string[] TypeLabels = { "未指定 / 其他", "股票型", "指数型", "混合型", "债券型", "货币型", "QDII", "FOF", "场内 ETF", "股票" };
+        static readonly string[] ClassKeys = { "", "A", "C", "E", "I" };
+        static readonly string[] ClassLabels = { "未指定", "A 类", "C 类", "E 类", "I 类" };
+
         public FundEditDialog(AppConfig cfg, PortfolioData data, PortfolioFund fund, double positionAmount, Action afterChange)
-            : base("编辑持仓基金", 680, 428, cfg)
+            : base("编辑持仓基金", 720, 760, cfg)
         {
             this.data = data; this.fund = fund; this.afterChange = afterChange;
             SetSubtitle(fund.name + " · " + fund.code + " · 当前持仓 " + positionAmount.ToString("N2") + " 元" + (fund.archived ? " · 已归档" : ""));
 
-            Lbl("分组", 24, 22, 112, 34);
-            groupBox = Tb(140, 22, 240, fund.group, false);
-            Lbl("ETF 代码", 24, 72, 112, 34);
-            etfBox = Tb(140, 72, 188, fund.etfCode, false);
-            Lbl("ETF 名称", 352, 72, 88, 34);
-            etfNameBox = Tb(448, 72, 168, fund.etfName, false);
-            Lbl("穿透代码（F10）", 24, 122, 112, 34);
-            lookBox = Tb(140, 122, 188, fund.lookthroughCode, false);
-            Lbl("指数名称", 352, 122, 88, 34);
-            indexBox = Tb(448, 122, 168, fund.indexName, false);
-            LblMuted("ETF 代码留空时：按穿透代码抓取前十大重仓估算。\r\n填写 ETF 代码后：直接按场内价格估算。", 24, 172, 592, 44);
+            Lbl("分组", 24, 18, 112, 34);
+            groupBox = Tb(140, 18, 240, fund.group, false);
+            Lbl("ETF 代码", 24, 62, 112, 34);
+            etfBox = Tb(140, 62, 188, fund.etfCode, false);
+            Lbl("ETF 名称", 352, 62, 88, 34);
+            etfNameBox = Tb(448, 62, 168, fund.etfName, false);
+            Lbl("穿透代码（F10）", 24, 106, 112, 34);
+            lookBox = Tb(140, 106, 188, fund.lookthroughCode, false);
+            Lbl("指数名称", 352, 106, 88, 34);
+            indexBox = Tb(448, 106, 168, fund.indexName, false);
+            LblMuted("ETF 代码留空按穿透代码估算；填写后按场内价格估算。", 24, 150, 640, 24);
 
-            errLabel = Lbl("", 24, 220, 592, 26);
+            Section("交易规则与费率（留空按默认估算）", 24, 186, 640);
+            Lbl("基金类型", 24, 222, 90, 34);
+            typeCombo = Combo(116, 222, 160, TypeLabels, TypeIndex(fund.fundType));
+            Lbl("份额类别", 300, 222, 90, 34);
+            classCombo = Combo(392, 222, 110, ClassLabels, ClassIndex(fund.shareClass));
+            qdiiCheck = Check("QDII（T+2 确认）", 530, 222, 160, fund.qdii || string.Equals(fund.fundType, "qdii", StringComparison.OrdinalIgnoreCase));
+
+            // 费率行：申购 + 四档赎回
+            Lbl("申购费率%", 24, 264, 72, 34);
+            buyFeeBox = Tb(96, 264, 62, RateText(fund.buyFeeRate), false);
+            Lbl("＜7天%", 172, 264, 62, 34);
+            red7Box = Tb(234, 264, 62, RateText(fund.redeemLt7), false);
+            Lbl("7–30天%", 310, 264, 72, 34);
+            red30Box = Tb(382, 264, 62, RateText(fund.redeemLt30), false);
+            Lbl("30–180天%", 458, 264, 82, 34);
+            red180Box = Tb(540, 264, 62, RateText(fund.redeemLt180), false);
+
+            Lbl("≥180天%", 24, 304, 72, 34);
+            redGe180Box = Tb(96, 304, 62, RateText(fund.redeemGe180), false);
+            Lbl("最低申购", 172, 304, 72, 34);
+            minBuyNum = Num(244, 304, 62, 0m, 1000000000m, (decimal)Math.Max(0, fund.minBuyAmount), 2);
+            Lbl("单日限购", 310, 304, 72, 34);
+            maxDailyNum = Num(382, 304, 62, 0m, 1000000000m, (decimal)Math.Max(0, fund.maxDailyBuy), 2);
+            Lbl("最低赎回", 458, 304, 72, 34);
+            minRedeemNum = Num(530, 304, 72, 0m, 1000000000m, (decimal)Math.Max(0, fund.minRedeemAmount), 2);
+
+            Lbl("锁定天数", 24, 344, 72, 34);
+            lockNum = Num(96, 344, 62, 0m, 36500m, (decimal)Math.Max(0, fund.lockDays), 0);
+            Lbl("确认T+N", 172, 344, 72, 34);
+            confirmNum = Num(244, 344, 62, 0m, 10m, (decimal)Math.Max(0, fund.confirmDays), 0);
+
+            purchasePausedCheck = Check("暂停申购 / 限大额", 24, 388, 170, fund.purchasePaused);
+            redeemPausedCheck = Check("暂停赎回", 200, 388, 120, fund.redeemPaused);
+            exchangeTradedCheck = Check("场内 ETF / 股票（不套用场外申赎）", 330, 388, 270, fund.exchangeTraded);
+            LblMuted("费率 0=免费，留空=默认；限购 0=不限；锁定>0 未满期不卖；T+N 0=自动。", 24, 428, 660, 44);
+
+            errLabel = Lbl("", 24, 478, 660, 26);
             errLabel.ForeColor = P.rise;
 
             Button save = Btn("保存", 0, 0, 110, 36, true);
@@ -945,13 +1206,65 @@ namespace QuantPivot
             PlaceFooterRight(close, 140);
         }
 
+        static int TypeIndex(string t)
+        {
+            for (int i = 0; i < TypeKeys.Length; i++) if (string.Equals(TypeKeys[i], (t ?? "").Trim(), StringComparison.OrdinalIgnoreCase)) return i;
+            return 0;
+        }
+        static int ClassIndex(string s)
+        {
+            string v = (s ?? "").Trim().ToUpperInvariant();
+            for (int i = 0; i < ClassKeys.Length; i++) if (ClassKeys[i] == v) return i;
+            return 0;
+        }
+        static string RateText(double r)
+        {
+            if (r < 0) return "";
+            return (r * 100.0).ToString("0.####", CultureInfo.InvariantCulture);
+        }
+        bool ParseRate(QpText box, string label, out double rate)
+        {
+            rate = -1;
+            string raw = (box.Text ?? "").Trim().Replace("%", "").Replace("，", "").Replace(",", "");
+            if (raw.Length == 0) return true;
+            double v;
+            if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out v) || v < 0 || v > 100)
+            {
+                errLabel.Text = label + " 需为 0–100 的数字，或留空表示未配置。"; return false;
+            }
+            rate = v / 100.0;
+            return true;
+        }
+
         void OnSave()
         {
+            double rBuy, r7, r30, r180, rG;
+            if (!ParseRate(buyFeeBox, "申购费率", out rBuy)) return;
+            if (!ParseRate(red7Box, "赎回 <7 天费率", out r7)) return;
+            if (!ParseRate(red30Box, "赎回 7–30 天费率", out r30)) return;
+            if (!ParseRate(red180Box, "赎回 30–180 天费率", out r180)) return;
+            if (!ParseRate(redGe180Box, "赎回 ≥180 天费率", out rG)) return;
             fund.group = string.IsNullOrEmpty(groupBox.Text.Trim()) ? "其他" : groupBox.Text.Trim();
             fund.etfCode = etfBox.Text.Trim();
             fund.etfName = etfNameBox.Text.Trim();
             fund.lookthroughCode = lookBox.Text.Trim();
             fund.indexName = indexBox.Text.Trim();
+            int ti = typeCombo.SelectedIndex; if (ti < 0 || ti >= TypeKeys.Length) ti = 0;
+            int ci = classCombo.SelectedIndex; if (ci < 0 || ci >= ClassKeys.Length) ci = 0;
+            fund.fundType = TypeKeys[ti];
+            fund.shareClass = ClassKeys[ci];
+            fund.qdii = qdiiCheck.Checked || fund.fundType == "qdii";
+            fund.buyFeeRate = rBuy; fund.redeemLt7 = r7; fund.redeemLt30 = r30; fund.redeemLt180 = r180; fund.redeemGe180 = rG;
+            fund.minBuyAmount = (double)minBuyNum.Value;
+            fund.maxDailyBuy = (double)maxDailyNum.Value;
+            fund.minRedeemAmount = (double)minRedeemNum.Value;
+            fund.lockDays = (int)lockNum.Value;
+            fund.confirmDays = (int)confirmNum.Value;
+            fund.purchasePaused = purchasePausedCheck.Checked;
+            fund.redeemPaused = redeemPausedCheck.Checked;
+            fund.exchangeTraded = exchangeTradedCheck.Checked;
+            fund.feeAuto = false; fund.feeSourceNote = "";
+            fund.annLimit = false; fund.annApproxLimit = false;
             PortfolioStore.Save(data);
             if (afterChange != null) afterChange();
             DialogResult = DialogResult.OK;
@@ -1003,7 +1316,7 @@ namespace QuantPivot
             : base("数据源与刷新设置", 600, 482, cfg)
         {
             this.cfg = cfg; this.afterSave = afterSave;
-            SetSubtitle("消息面偏置、量能目标与刷新频率（仅影响本机展示与提醒）");
+            SetSubtitle("消息面、量能与刷新频率");
 
             Lbl("消息面偏置", 24, 18, 140, 34);
             QpNumBox bias = Num(170, 18, 120, -15m, 15m, (decimal)cfg.newsBias, 0);
@@ -1051,7 +1364,7 @@ namespace QuantPivot
             : base("提醒规则", 560, 488, cfg)
         {
             this.cfg = cfg; this.afterSave = afterSave;
-            SetSubtitle("价格与量能异动时通过托盘气泡和提示音提醒（不自动交易）");
+            SetSubtitle("托盘气泡与提示音提醒");
 
             QpCheck cut = Check("跌破减仓线（上证 < 昨低）", 24, 18, 480, cfg.alertCut);
             QpCheck add = Check("满足加仓条件（上证 > 20日线且量能达标）", 24, 56, 480, cfg.alertAdd);
@@ -1082,6 +1395,75 @@ namespace QuantPivot
         }
     }
 
+    // ======================= exchange fee calculator =======================
+
+    class ExchangeFeeDialog : DialogBase
+    {
+        public ExchangeFeeDialog(AppConfig cfg)
+            : base("场内交易费用估算", 720, 520, cfg)
+        {
+            SetSubtitle("股票 / 场内 ETF · 佣金（最低 5 元）· 过户费 · 印花税（仅股票卖出）");
+
+            Lbl("证券类型", 20, 18, 100, 34);
+            QpCombo kind = Combo(124, 18, 170, new string[] { "股票（A股）", "场内 ETF" }, 0);
+            Lbl("交易方向", 20, 60, 100, 34);
+            QpCombo side = Combo(124, 60, 170, new string[] { "买入", "卖出" }, 0);
+
+            Lbl("成交金额（元）", 20, 102, 110, 34);
+            QpNumBox amount = Num(134, 102, 160, 0m, 100000000m, 10000m, 2);
+            Lbl("佣金率（%）", 20, 144, 110, 34);
+            QpNumBox commission = Num(134, 144, 160, 0m, 1m, 0.025m, 3);
+            Lbl("最低佣金（元）", 20, 186, 110, 34);
+            QpNumBox minComm = Num(134, 186, 160, 0m, 1000m, 5m, 2);
+            Lbl("过户费率（%）", 20, 228, 110, 34);
+            QpNumBox transfer = Num(134, 228, 160, 0m, 0.1m, 0.001m, 4);
+            Lbl("印花税率（%）", 20, 270, 110, 34);
+            QpNumBox stamp = Num(134, 270, 160, 0m, 1m, 0.05m, 3);
+            LblMuted("ETF 免过户费与印花税；最低佣金是否减免以券商为准", 20, 310, 300, 22);
+
+            Label result = new Label();
+            result.AutoSize = false;
+            result.Location = Pt(320, 16);
+            result.Size = Sz(320, 310);
+            result.BackColor = P.card;
+            result.ForeColor = P.ink;
+            result.Font = BaseFont;
+            result.TextAlign = ContentAlignment.TopLeft;
+            result.Padding = new Padding(S(10), S(8), S(10), S(8));
+            result.BorderStyle = BorderStyle.FixedSingle;
+            body.Controls.Add(result);
+
+            Action update = delegate
+            {
+                bool etf = kind.SelectedIndex == 1;
+                bool sell = side.SelectedIndex == 1;
+                QpExchangeFeeResult q = QpExchangeFee.Quote((double)amount.Value, sell, etf,
+                    (double)commission.Value, (double)minComm.Value, (double)stamp.Value, (double)transfer.Value);
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("估算结果");
+                sb.AppendLine();
+                sb.AppendLine("总费用：¥" + q.total.ToString("N2", CultureInfo.InvariantCulture) + "（" + q.ratePct.ToString("F2", CultureInfo.InvariantCulture) + "%）");
+                sb.AppendLine((sell ? "卖出实得：" : "买入需支付：") + "¥" + q.net.ToString("N2", CultureInfo.InvariantCulture));
+                sb.AppendLine();
+                sb.AppendLine("佣金：¥" + q.commission.ToString("N2", CultureInfo.InvariantCulture));
+                sb.AppendLine("过户费：¥" + q.transfer.ToString("N2", CultureInfo.InvariantCulture));
+                sb.AppendLine("印花税：¥" + q.stamp.ToString("N2", CultureInfo.InvariantCulture));
+                sb.AppendLine();
+                sb.AppendLine("口径：佣金取较高者；过户费仅股票双向；印花税仅股票卖出；ETF 免两项。以券商回单为准。");
+                result.Text = sb.ToString();
+            };
+
+            Button calc = Btn("计算", 0, 0, 110, 36, true);
+            Button close = Btn("关闭", 0, 0, 96, 36, false);
+            calc.Click += delegate { update(); };
+            close.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+            AcceptButton = calc; CancelButton = close;
+            PlaceFooterRight(calc, 20);
+            PlaceFooterRight(close, 140);
+            update();
+        }
+    }
+
     // ======================= THS key management =======================
 
     class ThsKeyDialog : DialogBase
@@ -1096,10 +1478,10 @@ namespace QuantPivot
             : base("同花顺 API Key", 600, 420, cfg)
         {
             this.cfg = cfg; this.afterChange = afterChange;
-            SetSubtitle("本机加密保存，仅用于行情、公告等接口调用");
+            SetSubtitle("本机加密保存");
             source = Lbl("", 24, 22, 512, 24);
             source.ForeColor = P.ink2;
-            LblMuted("Key 使用 Windows 当前用户加密保存，仅存本机。\r\n粘贴新 Key 后点「保存并测试」；留空则测试现有 Key。", 24, 52, 512, 44);
+            LblMuted("Key 加密保存在本机；粘贴新 Key 后点「保存并测试」。", 24, 52, 512, 44);
 
             Lbl("API Key", 24, 110, 80, 34);
             keyBox = Tb(116, 110, 420, "", false);

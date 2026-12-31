@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
@@ -48,12 +48,13 @@ namespace QuantPivot
             PlanConfig pcfg = PlanStore.LoadConfig(pdata);
             List<WatchItem> wl = WatchStore.Load();
             Dictionary<string, object> state = new Dictionary<string, object>();
-            state["appVersion"] = "desktop-3.7.0";
+            state["appVersion"] = "desktop-3.7.1";
             state["exportedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             state["config"] = ParseDict(Api.Serialize(cfg));
             state["portfolio"] = ParseDict(Api.Serialize(pdata));
             state["plan"] = ParseDict(Api.Serialize(pcfg));
             state["watchlist"] = ParseList(Api.Serialize(wl ?? new List<WatchItem>()));
+            SanitizeLegacyDemoSeed(state);
             return state;
         }
 
@@ -107,6 +108,7 @@ namespace QuantPivot
         public static string ApplyDesktopMerged(Dictionary<string, object> merged)
         {
             if (merged == null) throw new Exception("没有合并结果");
+            SanitizeLegacyDemoSeed(merged);
             Dictionary<string, object> portfolioDict = GetDict(merged, "portfolio");
             Dictionary<string, object> planDict = GetDict(merged, "plan");
             if (portfolioDict == null || planDict == null) throw new Exception("合并结果缺少 portfolio 或 plan");
@@ -131,7 +133,7 @@ namespace QuantPivot
             PortfolioState st = PortfolioStore.BuildState(pdata);
             PortfolioStore.SyncConfig(pdata, cfg, st);
             ConfigStore.Save(cfg);
-            return "持仓 " + st.ActiveFunds.Count + " 只 · 流水 " + pdata.trades.Count + " 笔";
+            return "持仓 " + st.ActiveFunds.Count + " 只 · 流水 " + ((pdata.trades == null ? 0 : pdata.trades.Count) + (pdata.openings == null ? 0 : pdata.openings.Count)) + " 条（含期初建仓）";
         }
 
         // ---------- 直接覆盖（不做合并；来源端完整替换目标端） ----------
@@ -144,6 +146,7 @@ namespace QuantPivot
             r.hasBase = false;
             r.merged = source;
             r.added = 0; r.changed = 0; r.removed = 0;
+            SanitizeLegacyDemoSeed(r.merged);
             return r;
         }
 
@@ -174,13 +177,23 @@ namespace QuantPivot
 
             List<object> mWl = MergeWatchList(dWl, pWl, bWl, preferDesktop, r);
 
-            r.merged["appVersion"] = "desktop-3.7.0";
+            r.merged["appVersion"] = "desktop-3.7.1";
             r.merged["exportedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             r.merged["config"] = GetDict(desktop, "config") ?? new Dictionary<string, object>();
             r.merged["portfolio"] = mPf;
             r.merged["plan"] = mPlan;
             r.merged["watchlist"] = mWl;
+            SanitizeLegacyDemoSeed(r.merged);
             return r;
+        }
+
+        public static int FlowCount(Dictionary<string, object> state)
+        {
+            Dictionary<string, object> pf = GetDict(state, "portfolio");
+            if (pf == null) return 0;
+            IList tr = GetList(pf, "trades");
+            IList op = GetList(pf, "openings");
+            return (tr == null ? 0 : tr.Count) + (op == null ? 0 : op.Count);
         }
 
         public static Dictionary<string, object> ComparableCore(Dictionary<string, object> state)
@@ -362,8 +375,8 @@ namespace QuantPivot
         {
             if (kind == "fund")
             {
-                strFields = new string[] { "code", "name", "group", "etfCode", "lookthroughCode", "etfName", "indexName", "addedDate", "valuationType", "valuationBoard", "valuationName", "proxyCode", "proxyLabel" };
-                numFields = new string[0];
+                strFields = new string[] { "code", "name", "group", "etfCode", "lookthroughCode", "etfName", "indexName", "addedDate", "valuationType", "valuationBoard", "valuationName", "proxyCode", "proxyLabel", "fundType", "shareClass" };
+                numFields = new string[] { "buyFeeRate", "redeemLt7", "redeemLt30", "redeemLt180", "redeemGe180", "minBuyAmount", "maxDailyBuy", "minRedeemAmount", "lockDays", "confirmDays", "salesServiceRate" };
             }
             else if (kind == "opening")
             {
@@ -382,14 +395,14 @@ namespace QuantPivot
             }
             else
             {
-                strFields = new string[] { "id", "date", "code", "type", "note" };
-                numFields = new string[] { "amount", "profit", "createdAt", "yesterdayPnl" };
+                strFields = new string[] { "id", "date", "code", "type", "confirmDate", "status", "note" };
+                numFields = new string[] { "amount", "profit", "createdAt", "yesterdayPnl", "fee" };
             }
         }
 
         static string[] GetBoolFields(string kind)
         {
-            if (kind == "fund") return new string[] { "archived" };
+            if (kind == "fund") return new string[] { "archived", "qdii", "purchasePaused", "redeemPaused", "exchangeTraded" };
             if (kind == "opening") return new string[] { "snapshot" };
             return new string[0];
         }
@@ -605,6 +618,155 @@ namespace QuantPivot
             return o;
         }
 
+        // v3.7.1 防御性清理：手机端同步包若混入公开演示种子（110020/161725/000478，5000/3000/2000），
+        // 仅在同时存在真实持仓时剔除演示记录，避免桌面端写回旧演示持仓；纯演示账本不动。
+        static bool IsLegacyDemoCode(object code)
+        {
+            string c = code == null ? "" : Convert.ToString(code, CultureInfo.InvariantCulture);
+            return c == "110020" || c == "161725" || c == "000478";
+        }
+
+        static double SeedDemoAmount(string code)
+        {
+            if (code == "110020") return 5000;
+            if (code == "161725") return 3000;
+            if (code == "000478") return 2000;
+            return 0;
+        }
+
+        static double SeedDemoWeight(string code)
+        {
+            if (code == "110020") return 40;
+            if (code == "161725") return 35;
+            if (code == "000478") return 25;
+            return 0;
+        }
+
+        static double NumValue(object v)
+        {
+            if (v == null) return 0;
+            double d;
+            if (double.TryParse(Convert.ToString(v, CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return d;
+            return 0;
+        }
+
+        static string RecordCode(object rec)
+        {
+            Dictionary<string, object> d = rec as Dictionary<string, object>;
+            if (d == null || !d.ContainsKey("code") || d["code"] == null) return "";
+            return Convert.ToString(d["code"], CultureInfo.InvariantCulture);
+        }
+
+        static bool RecordHasDemoNote(object rec)
+        {
+            Dictionary<string, object> d = rec as Dictionary<string, object>;
+            if (d == null || !d.ContainsKey("note") || d["note"] == null) return false;
+            string note = Convert.ToString(d["note"], CultureInfo.InvariantCulture) ?? "";
+            return note.IndexOf("公开演示数据", StringComparison.Ordinal) >= 0;
+        }
+
+        static IList FilterOutLegacyDemo(IList list)
+        {
+            if (list == null) return null;
+            List<object> kept = new List<object>();
+            for (int i = 0; i < list.Count; i++)
+            {
+                object rec = list[i];
+                if (IsLegacyDemoCode(RecordCode(rec))) continue;
+                kept.Add(rec);
+            }
+            return kept;
+        }
+
+        public static void SanitizeLegacyDemoSeed(Dictionary<string, object> state)
+        {
+            if (state == null) return;
+            Dictionary<string, object> cfg = GetDict(state, "config");
+            Dictionary<string, object> pf = GetDict(state, "portfolio");
+            Dictionary<string, object> plan = GetDict(state, "plan");
+            if (cfg == null || pf == null || plan == null) return;
+            IList funds = GetList(pf, "funds");
+            IList openings = GetList(pf, "openings");
+            IList trades = GetList(pf, "trades");
+            IList targets = GetList(plan, "targets");
+            IList holdings = GetList(cfg, "holdings");
+
+            int realCount = 0;
+            HashSet<string> present = new HashSet<string>();
+            AddLegacyDemoInfo(funds, ref realCount, present);
+            AddLegacyDemoInfo(openings, ref realCount, present);
+            AddLegacyDemoInfo(holdings, ref realCount, present);
+            AddLegacyDemoInfo(targets, ref realCount, present);
+            if (realCount <= 0) return; // 纯演示账本保留
+
+            bool hasDemoNote = false;
+            if (openings != null) for (int i = 0; i < openings.Count; i++) if (RecordHasDemoNote(openings[i])) hasDemoNote = true;
+            if (holdings != null) for (int i = 0; i < holdings.Count; i++) if (RecordHasDemoNote(holdings[i])) hasDemoNote = true;
+
+            string[] demoCodes = new string[] { "110020", "161725", "000478" };
+            bool allThree = true;
+            for (int i = 0; i < demoCodes.Length; i++) if (!present.Contains(demoCodes[i])) allThree = false;
+            bool seedSignature = false;
+            if (allThree)
+            {
+                bool amountsOk = true, weightsOk = true;
+                for (int i = 0; i < demoCodes.Length; i++)
+                {
+                    string c = demoCodes[i];
+                    double amt = 0; bool noteOk = false;
+                    if (openings != null)
+                    {
+                        for (int j = 0; j < openings.Count; j++)
+                        {
+                            if (RecordCode(openings[j]) != c) continue;
+                            Dictionary<string, object> od = openings[j] as Dictionary<string, object>;
+                            if (od != null && od.ContainsKey("amount")) amt += NumValue(od["amount"]);
+                            if (RecordHasDemoNote(openings[j])) noteOk = true;
+                        }
+                    }
+                    if (holdings != null)
+                    {
+                        for (int j = 0; j < holdings.Count; j++)
+                        {
+                            if (RecordCode(holdings[j]) == c && RecordHasDemoNote(holdings[j])) noteOk = true;
+                        }
+                    }
+                    if (!noteOk && Math.Abs(amt - SeedDemoAmount(c)) > 0.01) amountsOk = false;
+                    bool hasTarget = false, weightOk = false;
+                    if (targets != null)
+                    {
+                        for (int j = 0; j < targets.Count; j++)
+                        {
+                            if (RecordCode(targets[j]) != c) continue;
+                            hasTarget = true;
+                            Dictionary<string, object> td = targets[j] as Dictionary<string, object>;
+                            if (td != null && td.ContainsKey("weight") && Math.Abs(NumValue(td["weight"]) - SeedDemoWeight(c)) <= 0.05) weightOk = true;
+                        }
+                    }
+                    if (hasTarget && !weightOk) weightsOk = false;
+                }
+                seedSignature = amountsOk && weightsOk;
+            }
+            if (!hasDemoNote && !seedSignature) return;
+
+            if (funds != null) pf["funds"] = FilterOutLegacyDemo(funds);
+            if (openings != null) pf["openings"] = FilterOutLegacyDemo(openings);
+            if (trades != null) pf["trades"] = FilterOutLegacyDemo(trades);
+            if (targets != null) plan["targets"] = FilterOutLegacyDemo(targets);
+            if (holdings != null) cfg["holdings"] = FilterOutLegacyDemo(holdings);
+        }
+
+        static void AddLegacyDemoInfo(IList list, ref int realCount, HashSet<string> present)
+        {
+            if (list == null) return;
+            for (int i = 0; i < list.Count; i++)
+            {
+                string c = RecordCode(list[i]);
+                if (string.IsNullOrEmpty(c)) continue;
+                if (IsLegacyDemoCode(c)) present.Add(c); else realCount++;
+            }
+        }
+
         // ---------- parse helpers ----------
         public static Dictionary<string, object> ParseDict(string json)
         {
@@ -766,7 +928,7 @@ namespace QuantPivot
 
         public PhoneSyncForm(AppConfig cfg) : base("手机同步", 780, 716, cfg)
         {
-            SetSubtitle("同一 Wi-Fi 局域网直连 · 先看差异再同步 · 仅交换账本、目标、规则与自选");
+            SetSubtitle("同一 Wi-Fi 局域网直连 · 仅同步账本、目标、规则与自选");
 
             Lbl("手机端地址", 24, 20, 88, 36);
             addrBox = new QpText(P, K, "", false, false);
@@ -844,10 +1006,10 @@ namespace QuantPivot
             previewBox.Box.BackColor = P.field;
             previewBox.Box.ForeColor = P.ink;
             previewBox.Box.ScrollBars = ScrollBars.Vertical;
-            previewBox.Text = "尚未连接。\r\n\r\n操作步骤：\r\n1. 手机与电脑连接同一 Wi-Fi。\r\n2. 手机打开 QuantPivot → 设置 → 与桌面同步 → 开启，记录 6 位配对码。\r\n3. 点上方「自动发现」，或手动输入手机屏幕上的 http://IP:端口，再输入配对码。\r\n4. 选同步方式：默认「合并同步」，或选「直接覆盖：桌面 → 手机 / 手机 → 桌面」。\r\n5. 点「连接并预览差异」查看结果，确认无误后点「确认同步」。\r\n\r\n同步范围：持仓账本（基金/期初快照/交易流水）、目标权重、操作单规则、自选。\r\n不包含：API Key、行情缓存、K线缓存、外观偏好。";
+            previewBox.Text = "尚未连接。\r\n\r\n1. 手机与电脑连接同一 Wi-Fi。\r\n2. 手机：设置 → 与桌面同步 → 开启，记下 6 位配对码。\r\n3. 点「自动发现」或填手机地址，输入配对码。\r\n4. 选同步方式（默认合并；也可直接覆盖），连接并预览差异后确认同步。\r\n\r\n仅同步：持仓账本、目标权重、操作单规则、自选。不含 API Key 与缓存。";
             body.Controls.Add(previewBox);
 
-            Label modeTitle = Lbl("同步方式（直接覆盖 = 不做合并，用来源端完整替换目标端）", 24, 414, 520, 22);
+            Label modeTitle = Lbl("同步方式（直接覆盖 = 用来源端替换目标端）", 24, 414, 520, 22);
             modeTitle.Font = SectionFont;
 
             modeMerge = new QpRadioPill("合并同步（推荐）", P, true);
@@ -868,7 +1030,7 @@ namespace QuantPivot
             modeOverwriteToDesk.CheckedChanged += delegate { modeMerge.Checked = false; modeOverwriteToPhone.Checked = false; UpdatePreview(); };
             body.Controls.Add(modeOverwriteToDesk);
 
-            Label cfTitle = Lbl("冲突项处理（仅合并模式生效；两边都改了同一项时）", 24, 480, 430, 22);
+            Label cfTitle = Lbl("冲突项处理（仅合并模式生效）", 24, 480, 430, 22);
             cfTitle.Font = SectionFont;
 
             Label cfNote = new Label();
@@ -908,7 +1070,7 @@ namespace QuantPivot
             noteLabel.ForeColor = P.muted;
             noteLabel.Font = UiTheme.Px(11f, FontStyle.Regular, K);
             noteLabel.TextAlign = ContentAlignment.MiddleLeft;
-            noteLabel.Text = "应用前自动备份桌面；手机保留可撤销回滚点；仅局域网传输。";
+            noteLabel.Text = "应用前自动备份；仅局域网传输。";
             Controls.Add(noteLabel);
 
             closeBtn = Btn("关闭", 0, 0, 88, 36, false);
@@ -1058,7 +1220,7 @@ namespace QuantPivot
                     if (err.Length > 0)
                     {
                         statusLabel.Text = "连接失败";
-                        previewBox.Text = "连接手机失败：\r\n" + err + "\r\n\r\n请检查：\r\n• 手机同步服务是否仍开启（2 分钟有效，超时需重新开启生成新配对码）；\r\n• 配对码是否 6 位且正确；\r\n• 两台设备是否在同一 Wi-Fi（关闭 AP 隔离/访客网络）；\r\n• Windows 防火墙是否允许本程序访问专用网络。\r\n\r\n也可以关闭本窗口后在手机重新开启同步再试。";
+                        previewBox.Text = "连接手机失败：\r\n" + err + "\r\n\r\n请检查：\r\n• 手机同步是否仍开启（2 分钟有效）；\r\n• 配对码是否 6 位且正确；\r\n• 两台设备是否在同一 Wi-Fi；\r\n• Windows 防火墙是否允许专用网络。";
                         currentMerge = null;
                         return;
                     }
@@ -1115,10 +1277,10 @@ namespace QuantPivot
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("同步方式：直接覆盖（单向，不做合并）");
             sb.AppendLine();
-            sb.AppendLine("来源端：" + (toPhone ? "桌面" : "手机") + "  " + CountList(source, "portfolio", "funds") + " 只基金 · " + CountList(source, "portfolio", "trades") + " 笔流水 · 目标 " + CountList(source, "plan", "targets") + " 条 · 自选 " + CountWatch(source) + " 个");
-            sb.AppendLine("目标端：" + (toPhone ? "手机" : "桌面") + "  " + CountList(target, "portfolio", "funds") + " 只基金 · " + CountList(target, "portfolio", "trades") + " 笔流水 · 目标 " + CountList(target, "plan", "targets") + " 条 · 自选 " + CountWatch(target) + " 个");
+            sb.AppendLine("来源端：" + (toPhone ? "桌面" : "手机") + "  " + CountList(source, "portfolio", "funds") + " 只基金 · " + FlowCount(source) + " 条流水（含期初建仓） · 目标 " + CountList(source, "plan", "targets") + " 条 · 自选 " + CountWatch(source) + " 个");
+            sb.AppendLine("目标端：" + (toPhone ? "手机" : "桌面") + "  " + CountList(target, "portfolio", "funds") + " 只基金 · " + FlowCount(target) + " 条流水（含期初建仓） · 目标 " + CountList(target, "plan", "targets") + " 条 · 自选 " + CountWatch(target) + " 个");
             sb.AppendLine();
-            sb.AppendLine("覆盖后两侧统一为来源端（" + (toPhone ? "桌面" : "手机") + "）完整数据：" + CountList(source, "portfolio", "funds") + " 只基金 · " + CountList(source, "portfolio", "trades") + " 笔流水 · 目标 " + CountList(source, "plan", "targets") + " 条 · 自选 " + CountWatch(source) + " 个");
+            sb.AppendLine("覆盖后两侧统一为来源端（" + (toPhone ? "桌面" : "手机") + "）完整数据：" + CountList(source, "portfolio", "funds") + " 只基金 · " + FlowCount(source) + " 条流水（含期初建仓） · 目标 " + CountList(source, "plan", "targets") + " 条 · 自选 " + CountWatch(source) + " 个");
             sb.AppendLine("⚠ 直接覆盖会丢弃目标端当前独有记录（含流水、目标权重、规则、止盈记档与风控历史），不进行逐项合并。");
             sb.AppendLine();
             sb.AppendLine("确认后的执行顺序：");
@@ -1127,6 +1289,12 @@ namespace QuantPivot
             sb.AppendLine("③ 桌面写回为同一份来源数据，并记录同步基线。");
             sb.AppendLine("④ 若需撤销，可用桌面自动备份或手机设置里的「撤销最近一次修改」。");
             return sb.ToString();
+        }
+
+        // 流水口径：手机端流水页把期初快照/建仓记录与逐笔交易合并展示，桌面同步预览必须同口径计数
+        public static int FlowCount(Dictionary<string, object> state)
+        {
+            return CountList(state, "portfolio", "trades") + CountList(state, "portfolio", "openings");
         }
 
         static int CountList(Dictionary<string, object> state, string section, string key)
@@ -1158,11 +1326,11 @@ namespace QuantPivot
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("合并方式：" + currentModeNote);
             sb.AppendLine();
-            sb.AppendLine("桌面端当前：" + CountList(localState, "portfolio", "funds") + " 只基金 · " + CountList(localState, "portfolio", "trades") + " 笔流水 · 目标 " + CountList(localState, "plan", "targets") + " 条 · 自选 " + CountWatch(localState) + " 个");
-            sb.AppendLine("手机端当前：" + CountList(phoneData, "portfolio", "funds") + " 只基金 · " + CountList(phoneData, "portfolio", "trades") + " 笔流水 · 目标 " + CountList(phoneData, "plan", "targets") + " 条 · 自选 " + CountWatch(phoneData) + " 个");
+            sb.AppendLine("桌面端当前：" + CountList(localState, "portfolio", "funds") + " 只基金 · " + FlowCount(localState) + " 条流水（含期初建仓） · 目标 " + CountList(localState, "plan", "targets") + " 条 · 自选 " + CountWatch(localState) + " 个");
+            sb.AppendLine("手机端当前：" + CountList(phoneData, "portfolio", "funds") + " 只基金 · " + FlowCount(phoneData) + " 条流水（含期初建仓） · 目标 " + CountList(phoneData, "plan", "targets") + " 条 · 自选 " + CountWatch(phoneData) + " 个");
             sb.AppendLine();
             sb.AppendLine("合并完成后两侧统一为：");
-            sb.AppendLine("  " + CountList(res.merged, "portfolio", "funds") + " 只基金 · " + CountList(res.merged, "portfolio", "trades") + " 笔流水 · 目标 " + CountList(res.merged, "plan", "targets") + " 条 · 自选 " + CountWatch(res.merged) + " 个");
+            sb.AppendLine("  " + CountList(res.merged, "portfolio", "funds") + " 只基金 · " + FlowCount(res.merged) + " 条流水（含期初建仓） · 目标 " + CountList(res.merged, "plan", "targets") + " 条 · 自选 " + CountWatch(res.merged) + " 个");
             sb.AppendLine("新增 " + res.added + " 项 · 修改 " + res.changed + " 项 · 删除 " + res.removed + " 项 · 冲突 " + res.conflicts.Count + " 项（当前采用：" + (preferDesktop ? "以桌面为准" : "以手机为准") + "）");
             sb.AppendLine();
             if (res.conflicts.Count == 0)
@@ -1250,7 +1418,7 @@ namespace QuantPivot
                         return;
                     }
                     statusLabel.Text = overwrite ? "覆盖同步完成" : "同步完成";
-                    MessageBox.Show(this, (overwrite ? "直接覆盖完成：" : "同步完成：") + "\r\n\r\n手机与桌面已统一为同一份账本（" + localInfo + "）。\r\n桌面同步前备份：" + backupInfo + "\r\n\r\n主界面刷新生效；如需回退，可在手机设置里撤销最近一次修改，或用桌面 data\\backups 里的自动备份。", "手机同步", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(this, (overwrite ? "直接覆盖完成：" : "同步完成：") + "\r\n\r\n手机与桌面已统一（" + localInfo + "）。\r\n桌面备份：" + backupInfo + "\r\n可在手机设置里撤销最近一次修改，或用 data\\backups 回滚。", "手机同步", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     DialogResult = DialogResult.OK;
                     Close();
                 });

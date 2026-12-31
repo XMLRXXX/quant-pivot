@@ -197,13 +197,15 @@ namespace QuantPivot
             });
         }
 
-        static BacktestResult V22BacktestNow(string strategy, bool force)
+        static BacktestResult V22BacktestNow(string strategy, string feeMode, bool force)
         {
             try
             {
                 KlineSeries hs = KlineService.LoadOrFetch("sh", "000300", "index", "day", 240, force);
                 if (hs == null || !hs.ok) { BacktestResult bad = new BacktestResult(); bad.ok = false; bad.error = "沪深300 K线获取失败"; return bad; }
-                BacktestResult r = Quant.Backtest(hs.bars, strategy, 0.0025);
+                BacktestFeeModel fm = new BacktestFeeModel();
+                fm.mode = feeMode == "fund" ? "fund" : "simple";
+                BacktestResult r = Quant.Backtest(hs.bars, strategy, 0.0025, fm);
                 r.name = "沪深300（sh000300）";
                 return r;
             }
@@ -215,8 +217,14 @@ namespace QuantPivot
 
         void V22EnsureBacktestSync()
         {
-            try { backtestResult = V22BacktestNow(backtestStrategy, false); } catch (Exception ex) { backtestResult = new BacktestResult(); backtestResult.ok = false; backtestResult.error = ex.Message; }
+            try { backtestResult = V22BacktestNow(backtestStrategy, backtestFeeMode, false); } catch (Exception ex) { backtestResult = new BacktestResult(); backtestResult.ok = false; backtestResult.error = ex.Message; }
             backtestLoading = false;
+        }
+
+        string V22BacktestFeeBrief()
+        {
+            if (backtestFeeMode == "fund") return "基金申赎：申购 0.15%，赎回 <7天 1.5% / 7–30天 1.0% / 30–180天 0.5% / ≥180天 0";
+            return "双边各 0.25%";
         }
 
         void StartBacktest(bool force)
@@ -224,10 +232,11 @@ namespace QuantPivot
             if (backtestLoading) return;
             int seq = ++backtestSeq; backtestLoading = true; backtestResult = null;
             string strat = backtestStrategy;
+            string fmode = backtestFeeMode;
             Invalidate();
             ThreadPool.QueueUserWorkItem(delegate
             {
-                BacktestResult r = V22BacktestNow(strat, force);
+                BacktestResult r = V22BacktestNow(strat, fmode, force);
                 V22Post(delegate
                 {
                     if (seq != backtestSeq || closing) return;
@@ -243,9 +252,7 @@ namespace QuantPivot
             if (now.DayOfWeek == DayOfWeek.Saturday || now.DayOfWeek == DayOfWeek.Sunday) return "休市 · 仅供下一交易日预排";
             TimeSpan t = now.TimeOfDay;
             if (t < new TimeSpan(14, 30, 0)) return "14:30 前 · 预演（未到决策窗口）";
-            if (t <= new TimeSpan(14, 45, 0)) return "14:30–14:45 · 决策单";
-            if (t <= new TimeSpan(14, 50, 0)) return "14:45–14:50 · 重算窗口";
-            if (t <= new TimeSpan(15, 0, 0)) return "14:50–15:00 · 最后确认";
+            if (t < new TimeSpan(15, 0, 0)) return "14:30–15:00 · 决策窗口（15:00 前可提交）";
             return "15:00 后 · 今日订单失效，仅供下一交易日预排";
         }
 
@@ -270,7 +277,9 @@ namespace QuantPivot
             DrawBtn(g, p, "重新计算", btnX - 82, cy + 10, 82, 28, "accent", "plan_recalc", ""); btnX -= 88;
             DrawBtn(g, p, "规则设置", btnX - 72, cy + 10, 72, 28, "soft", "plan_rules", ""); btnX -= 78;
             DrawBtn(g, p, "复制操作单", btnX - 82, cy + 10, 82, 28, "ghost", "plan_copy", ""); btnX -= 88;
-            DrawBtn(g, p, "查看资讯", btnX - 72, cy + 10, 72, 28, "ghost", "quote_goto_news", "");
+            DrawBtn(g, p, "查看资讯", btnX - 72, cy + 10, 72, 28, "ghost", "quote_goto_news", ""); btnX -= 78;
+            DrawBtn(g, p, "定投计划", btnX - 72, cy + 10, 72, 28, "ghost", "plan_dca", ""); btnX -= 78;
+            DrawBtn(g, p, "刷新公告", btnX - 72, cy + 10, 72, 28, "ghost", "plan_ann", "");
 
             string metrics;
             if (planResult != null && planResult.ok)
@@ -289,7 +298,7 @@ namespace QuantPivot
                 breason = planResult.bandReason;
                 if (!string.IsNullOrEmpty(planResult.noTradeReason)) breason += " · 结论：" + planResult.noTradeReason;
             }
-            else breason = "档位依据：等待数据审计（无行情快照时强制防守，不默认中性）";
+            else breason = "等待数据审计";
             DrawKit.Left(g, breason, f11, p.muted, cx + 18, cy + 68, cw - 260, 20, true);
             float dataPillX = bx0 + PillWidth(g, band + "档") + 8;
             if (planResult != null && planResult.ok)
@@ -308,7 +317,7 @@ namespace QuantPivot
             V22DrawSmallTab(g, p, "今日操作单", cx, ty, 94, 30, planTab == "today", "plan_tab", "today");
             V22DrawSmallTab(g, p, "信号中心", cx + 100, ty, 84, 30, planTab == "signals", "plan_tab", "signals");
             V22DrawSmallTab(g, p, "策略回测", cx + 190, ty, 84, 30, planTab == "backtest", "plan_tab", "backtest");
-            DrawKit.Right(g, "不自动下单 · 交易由本人在支付宝确认 · 场外基金 15:00 截止", f11, p.muted, cx + cw - 380, ty, 380, 30, true);
+            DrawKit.Right(g, "不自动下单 · 15:00 截止", f11, p.muted, cx + cw - 220, ty, 220, 30, true);
             float by = ty + 42f;
 
             if (planTab == "signals") return V22DrawSignals(g, p, cx, by, cw);
@@ -343,7 +352,7 @@ namespace QuantPivot
             else if (planResult == null && PlanStore.HasPendingClear())
             {
                 DrawKit.Center(g, "历史操作单已清空", f14b, p.ink2, cx, by + 140, leftW, 28, false);
-                DrawKit.Center(g, "清空后不会自动重算；点击右上角「重新计算」生成今日操作单（橙色主按钮）", f11, p.muted, cx + 16, by + 174, leftW - 32, 22, true);
+                DrawKit.Center(g, "点击右上角「重新计算」生成操作单", f11, p.muted, cx + 16, by + 174, leftW - 32, 22, true);
                 if (planResult != null && planResult.notices != null && planResult.notices.Count > 0)
                     DrawKit.Center(g, planResult.notices[0], f11, p.muted, cx + 20, by + 204, leftW - 40, 22, true);
             }
@@ -468,7 +477,7 @@ namespace QuantPivot
                         DrawKit.Left(g, bo.code + "  " + bo.name, f12b, p.ink, x0 + 34, rowY + 2, rw - 34 - brRight, 18, true);
                         string br = (!string.IsNullOrEmpty(bo.gate) ? "[" + bo.gate + "] " : "") + (!string.IsNullOrEmpty(bo.blockReason) ? bo.blockReason : bo.reason);
                         DrawKit.Left(g, br, f10, p.ink2, x0 + 34, rowY + 19, rw - 34 - brRight, 16, true);
-                        DrawKit.Right(g, "低配 ¥" + Math.Max(0, bo.targetAmount - bo.currentAmount).ToString("N2", CultureInfo.InvariantCulture), f11b, p.muted, x0 + rw - 146, rowY + 8, 134, 22, true);
+                        DrawKit.Right(g, bo.amount > 0 ? "预算内 ¥" + bo.amount.ToString("N2", CultureInfo.InvariantCulture) : "预算已满", f11b, p.muted, x0 + rw - 146, rowY + 8, 134, 22, true);
                     }
                 }
             }
@@ -497,12 +506,12 @@ namespace QuantPivot
                 "≥ " + planConfig.band.ToString("F1", CultureInfo.InvariantCulture) + " 个百分点",
                 "≥ ¥" + planConfig.minDiff.ToString("F0", CultureInfo.InvariantCulture) + " / ≥ ¥" + planConfig.minTrade.ToString("F0", CultureInfo.InvariantCulture),
                 planConfig.maxOrders + " 笔（仅压缩买单，不丢卖单）",
-                "¥" + (planResult != null && planResult.ok ? planResult.buyBudget.ToString("N2", CultureInfo.InvariantCulture) + "（现金与权益缺口取小，经回撤/亏损限额折减）" : "—"),
+                "¥" + (planResult != null && planResult.ok ? planResult.buyBudget.ToString("N2", CultureInfo.InvariantCulture) + "（第 " + planResult.batchDay + "/" + planResult.batchDays + " 个交易日，剩余缺口÷" + planResult.batchRemainDays + " 天，再经回撤/亏损限额折减）" : "—"),
                 (planConfig.riskPerTradePct * 100).ToString("F2", CultureInfo.InvariantCulture) + "% / " + (planConfig.maxDailyRiskPct * 100).ToString("F0", CultureInfo.InvariantCulture) + "% · 已用 " + (planResult != null && planResult.ok ? planResult.riskUsedPct.ToString("F2", CultureInfo.InvariantCulture) : "0") + "%",
                 planConfig.maxFundPct.ToString("F0", CultureInfo.InvariantCulture) + "% / " + planConfig.maxClusterPct.ToString("F0", CultureInfo.InvariantCulture) + "%",
                 planConfig.feeGuardDays <= 0 ? "已关闭（不冻结，只提示赎回费）" : "< " + planConfig.feeGuardDays + " 天冻结卖出（A/C 均保护，QDII +2 天）",
                 shortTxt,
-                "016452 仅周五 14:30–15:00 处理",
+                "QDII 每开放日 15:00 前可申赎（T+2 确认，到账 T+10 内）",
                 "¥" + planConfig.cash.ToString("N2", CultureInfo.InvariantCulture) + (reserveCash > 0.005 ? " · 最低保留 ¥" + reserveCash.ToString("N0", CultureInfo.InvariantCulture) : " · 最低保留 ¥0") + "（卖出回款到账前不可用）"
             };
             for (int i = 0; i < labs.Length; i++)
@@ -525,9 +534,9 @@ namespace QuantPivot
             bool cfgBad = Math.Abs(PlanStore.TargetWeightSum(planConfig) - 100.0) > 0.05 || (planResult != null && !planResult.ok && !string.IsNullOrEmpty(planResult.configError));
             string subT = cfgBad
                 ? "配置异常：权重合计 " + wsum + "%" + (planResult != null && !string.IsNullOrEmpty(planResult.configError) ? " · " + planResult.configError : "（必须等于 100%）")
-                : "目标=(总资产−保留现金 ¥" + reserveCash.ToString("N0", CultureInfo.InvariantCulture) + ")×" + (ratio * 100).ToString("F0", CultureInfo.InvariantCulture) + "%×权重 · 合计 " + wsum + "%";
+                : "目标=(总资产−保留现金 ¥" + reserveCash.ToString("N0", CultureInfo.InvariantCulture) + ")×" + (ratio * 100).ToString("F0", CultureInfo.InvariantCulture) + "%×权重 · 合计 " + wsum + "% · 分批建仓 第 " + (planResult != null && planResult.ok ? planResult.batchDay + "/" + planResult.batchDays + " 日" : "1/3 日");
             DrawKit.Left(g, subT, f10, cfgBad ? p.fall : p.muted, rx + 112, y + 14, rw - 126, 20, true);
-            DrawKit.Left(g, "基金 / 对照状态（不代表必须交易，能否执行以操作单 Gate 为准）", f10, p.muted, rx + 16, y + 38, rw - 200, 16, true);
+            DrawKit.Left(g, "基金 / 对照状态", f10, p.muted, rx + 16, y + 38, rw - 200, 16, true);
             DrawKit.Right(g, "现→目标", f10, p.muted, rx + rw - 196, y + 38, 76, 16, false);
             DrawKit.Right(g, "目标金额", f10, p.muted, rx + rw - 134, y + 38, 68, 16, false);
             DrawKit.Right(g, "差额", f10, p.muted, rx + rw - 62, y + 38, 48, 16, false);
@@ -578,23 +587,23 @@ namespace QuantPivot
             float wh = 152f;
             DrawKit.Card(g, p, rx, y, rw, wh);
             DrawKit.Left(g, "执行时点与纪律", f15b, p.ink, rx + 16, y + 12, 130, 22, false);
-            string[] steps = { "14:30 前：预演，不出决策单", "14:30–14:45：决策单（T 日 15:00 前提交）", "14:45–14:50：重算（纳入午后行情）", "14:50–15:00：最后确认并提交支付宝", "15:00 后：订单失效，仅供下一交易日预排" };
+            string[] steps = { "14:30 前：预演，不出决策单", "14:30–15:00：决策单（15:00 前提交）", "15:00 后：订单失效，仅供下一交易日预排" };
             int curStep = -1;
             DateTime now = DateTime.Now;
-            if (now.DayOfWeek != DayOfWeek.Saturday && now.DayOfWeek != DayOfWeek.Sunday)
+            PlanRiskContext calCtx = new PlanRiskContext();
+            calCtx.tradingDayHint = true;
+            if (QpTradeCalendar.IsTradingDay(now, calCtx))
             {
                 TimeSpan t = now.TimeOfDay;
                 if (t < new TimeSpan(14, 30, 0)) curStep = 0;
-                else if (t <= new TimeSpan(14, 45, 0)) curStep = 1;
-                else if (t <= new TimeSpan(14, 50, 0)) curStep = 2;
-                else if (t <= new TimeSpan(15, 0, 0)) curStep = 3;
-                else curStep = 4;
+                else if (t < new TimeSpan(15, 0, 0)) curStep = 1;
+                else curStep = 2;
             }
             for (int i = 0; i < steps.Length; i++)
             {
                 DrawKit.Left(g, (i == curStep ? "● " : "○ ") + steps[i], i == curStep ? f11b : f11, i == curStep ? p.accent : p.ink2, rx + 16, y + 40 + i * 19f, rw - 32, 18, true);
             }
-            DrawKit.Left(g, "卖出回款到账前不可用于同日买入；QDII T+2 确认；不自动下单。", f10, p.muted, rx + 16, y + wh - 22, rw - 32, 16, true);
+            DrawKit.Left(g, "卖出回款到账前不计入可用现金。", f10, p.muted, rx + 16, y + wh - 22, rw - 32, 16, true);
             y += wh + 12f;
 
             // notices
@@ -618,16 +627,16 @@ namespace QuantPivot
             float h = 78f + Math.Max(1, n) * 56f + 16f;
             DrawKit.Card(g, p, cx, by, cw, h);
             DrawKit.Left(g, "信号中心 · 量化扫描", f15b, p.ink, cx + 16, by + 12, 180, 24, false);
-            DrawKit.Left(g, "范围：持仓代理ETF/指数 · 自选 · 穿透前十大持仓股（最多14个）", f11, p.muted, cx + 190, by + 14, cw - 340, 20, true);
+            DrawKit.Left(g, "持仓代理 · 自选 · 穿透前十大（最多14个）", f11, p.muted, cx + 190, by + 14, cw - 340, 20, true);
             DrawBtn(g, p, "重新扫描", cx + cw - 16 - 78, by + 10, 78, 28, "ghost", "plan_scan", "");
             if (scanLoading)
             {
-                DrawKit.Center(g, "正在拉取日线并扫描 MA/MACD/RSI/KDJ/量比…", f13, p.muted, cx, by + 90, cw, 30, false);
+                DrawKit.Center(g, "正在扫描日线…", f13, p.muted, cx, by + 90, cw, 30, false);
                 return by + h;
             }
             if (n == 0)
             {
-                DrawKit.Center(g, "暂无信号数据：点击「重新扫描」或检查网络/K线接口", f13, p.muted, cx, by + 90, cw, 30, false);
+                DrawKit.Center(g, "暂无信号：点击「重新扫描」", f13, p.muted, cx, by + 90, cw, 30, false);
                 return by + h;
             }
             for (int i = 0; i < n; i++)
@@ -653,7 +662,7 @@ namespace QuantPivot
                 DrawKit.Left(g, s.reason, f11, p.ink2, cx + 248 + apw + 10, ry + 13, cx + cw - 140 - (cx + 248 + apw + 10) - 8, 40, true);
                 if (s.ok) AddHit(cx + 12, ry, cw - 24, 52, "open_security", s.market + "|" + s.code + "|" + s.name + "|" + V22KindFromLabel(s.typeLabel) + "|" + s.typeLabel + "|4");
             }
-            DrawKit.Left(g, "评分 0–100 规则打分；这里只是技术观察，不构成买卖或减仓指令；实际交易以「今日操作单」按持仓角色与 Gate 生成的订单为准。", f10, p.muted, cx + 16, by + h - 24, cw - 32, 16, true);
+            DrawKit.Left(g, "评分 0–100 · 仅技术观察，不构成交易指令。", f10, p.muted, cx + 16, by + h - 24, cw - 32, 16, true);
             return by + h;
         }
 
@@ -667,6 +676,7 @@ namespace QuantPivot
             string[] strats = { "趋势波段", "20日突破", "回踩均线" };
             for (int i = 0; i < strats.Length; i++)
                 V22DrawSmallTab(g, p, strats[i], bx + i * 88, by + 36, 84, 24, backtestStrategy == strats[i], "plan_bt", strats[i]);
+            DrawBtn(g, p, backtestFeeMode == "fund" ? "费用：基金申赎" : "费用：双边固定", cx + cw - 16 - 136, by + 36, 136, 24, "soft", "plan_bt_fee", "");
             DrawBtn(g, p, "重新回测", cx + cw - 16 - 76, by + 18, 76, 28, "ghost", "plan_bt", backtestStrategy);
             float y = by + ch0 + 12f;
             float leftW = 300f;
@@ -697,7 +707,7 @@ namespace QuantPivot
                 rows[7, 0] = "样本内前 70%"; rows[7, 1] = r.hasOos ? PctText(r.isReturn) + " · 回撤 " + PctText(r.isMaxDrawdown) : "—";
                 rows[8, 0] = "样本外后 30%"; rows[8, 1] = r.hasOos ? PctText(r.oosReturn) + " · 回撤 " + PctText(r.oosMaxDrawdown) : "—";
                 rows[9, 0] = "样本外 vs 基准"; rows[9, 1] = r.hasOos ? PctText(r.oosReturn - r.oosBenchReturn) : "—";
-                rows[10, 0] = "样本交易日 / 费用"; rows[10, 1] = r.days + " 天 · 双边各 0.25%";
+                rows[10, 0] = "交易日 / 累计费用"; rows[10, 1] = r.days + " 天 · " + (double.IsNaN(r.totalFeePct) ? "—" : r.totalFeePct.ToString("F2", CultureInfo.InvariantCulture) + "%");
                 for (int i = 0; i < 11; i++)
                 {
                     float ry = y + 42 + i * 28f;
@@ -716,9 +726,8 @@ namespace QuantPivot
             DrawKit.Left(g, "资金曲线（起始=1.0）", f15b, p.ink, rx + 16, y + 12, 190, 22, false);
             RectangleF er = new RectangleF(rx + 16, y + 44, rightW - 32, 246);
             V22DrawEquityChart(g, p, er, backtestResult != null && backtestResult.ok ? backtestResult.equity : null, backtestResult != null && backtestResult.ok ? backtestResult.bench : null);
-            DrawKit.Left(g, "防过拟合：三套预设固定参数不做寻优；前 70% 样本内、后 30% 样本外单独看。T+1 收盘出信号→次日收盘执行，双边各 0.25% 费用估算。", f10, p.muted, rx + 16, y + 300, rightW - 32, 36, true);
-            DrawKit.Left(g, "规则变动后请重新做样本外验证；历史回测不代表未来，不保证实盘收益；场外基金还有 15:00 截止、确认日与赎回费约束。", f11, p.muted, cx + 16, y + cardH + 14, cw - 32, 36, true);
-            return y + cardH + 62f;
+            DrawKit.Left(g, "固定参数不寻优 · T+1 执行 · 样本 70/30 · " + V22BacktestFeeBrief() + " · 历史回测不代表未来。", f10, p.muted, rx + 16, y + 300, rightW - 32, 36, true);
+            return y + cardH + 24f;
         }
 
         // ======================= self test hooks =======================
@@ -744,6 +753,16 @@ namespace QuantPivot
 
                 BacktestResult bt = Quant.Backtest(bars, "趋势波段", 0.0025);
                 check("v22 backtest", bt.ok && bt.equity.Count == bars.Count && !double.IsNaN(bt.maxDrawdown) && bt.trades >= 0, "ret=" + bt.totalReturn.ToString("F2", CultureInfo.InvariantCulture) + " dd=" + bt.maxDrawdown.ToString("F2", CultureInfo.InvariantCulture) + " trades=" + bt.trades);
+                BacktestFeeModel fundFee = new BacktestFeeModel(); fundFee.mode = "fund";
+                BacktestResult btf = Quant.Backtest(bars, "趋势波段", 0.0025, fundFee);
+                check("v22 backtest fund fee", btf.ok && btf.feeMode == "fund" && (btf.trades == 0 || btf.totalFeePct > 0) && Math.Abs(btf.buyFeePct + btf.sellFeePct - btf.totalFeePct) < 1e-6, "fee=" + btf.totalFeePct.ToString("F3", CultureInfo.InvariantCulture) + "% trades=" + btf.trades);
+                BacktestResult btZero = Quant.Backtest(bars, "趋势波段", 0);
+                check("v22 backtest zero fee", btZero.ok && btZero.feeRate == 0 && Math.Abs(btZero.totalFeePct) < 1e-9, "rate=" + btZero.feeRate.ToString(CultureInfo.InvariantCulture));
+                QpExchangeFeeResult xBuy = QpExchangeFee.Quote(10000, false, false, 0.025, 5, 0.05, 0.001);
+                QpExchangeFeeResult xSell = QpExchangeFee.Quote(10000, true, false, 0.025, 5, 0.05, 0.001);
+                QpExchangeFeeResult xEtf = QpExchangeFee.Quote(10000, true, true, 0.025, 5, 0.05, 0.001);
+                check("exchange fee stock/etf", Math.Abs(xBuy.total - 5.10) < 0.001 && Math.Abs(xSell.total - 10.10) < 0.001 && Math.Abs(xEtf.total - 5.0) < 0.001 && xEtf.transfer == 0 && xEtf.stamp == 0,
+                    "stockBuy=" + xBuy.total.ToString("F2", CultureInfo.InvariantCulture) + " stockSell=" + xSell.total.ToString("F2", CultureInfo.InvariantCulture) + " etfSell=" + xEtf.total.ToString("F2", CultureInfo.InvariantCulture));
 
                 // look-through aggregation with synthetic cache
                 Dictionary<string, HoldingsEntry> hc = new Dictionary<string, HoldingsEntry>();
@@ -761,12 +780,15 @@ namespace QuantPivot
                 check("v22 lookthrough overlap", look.Count == 2 && look[0].code == "601899" && look[0].fundCount == 2 && Math.Abs(look[0].exposure - 15.0) < 0.01 && Math.Abs(overlap - 15.0) < 0.01, "exposure=" + (look.Count > 0 ? look[0].exposure.ToString("F2") : "none") + " overlap=" + overlap.ToString("F2"));
 
                 // v3.0 plan engine: empty snapshot -> defense FAIL; synthetic portfolio tests gates / budget / 7-day fee guard
-                AppConfig cfg = ConfigStore.Load();
-                PortfolioData data = PortfolioStore.LoadOrMigrate(cfg);
+                // 自检必须使用内存合成账本，不能读取本机真实持仓/计划配置
+                PortfolioData data = new PortfolioData(); data.openingDate = "2026-01-01";
+                data.funds.Add(new PortfolioFund { code = "100001", name = "测试核心A" });
+                data.openings.Add(new OpeningPosition { code = "100001", amount = 1000, date = "2026-01-01" });
                 PortfolioState st = PortfolioStore.BuildState(data);
-                PlanConfig pc = PlanStore.LoadConfig(data);
-                check("v3 plan defaults", Math.Abs(pc.riskPerTradePct - 0.0075) < 1e-9 && Math.Abs(pc.maxDailyRiskPct - 0.02) < 1e-9 && pc.maxFundPct == 25 && pc.maxClusterPct == 35 && pc.defenseNoBuy && pc.takeProfitEnabled && pc.feeGuardDays == 0,
-                    "risk=" + pc.riskPerTradePct + " fund=" + pc.maxFundPct + " cluster=" + pc.maxClusterPct + " defenseNoBuy=" + pc.defenseNoBuy + " feeGuardDays=" + pc.feeGuardDays);
+                PlanConfig pc = new PlanConfig(); pc.isDefault = false;
+                pc.targets.Add(new PlanTarget { code = "100001", weight = 100, strategyType = "core" });
+                check("v3 plan defaults", Math.Abs(pc.riskPerTradePct - 0.0075) < 1e-9 && Math.Abs(pc.maxDailyRiskPct - 0.02) < 1e-9 && pc.maxFundPct == 25 && pc.maxClusterPct == 35 && pc.defenseNoBuy && pc.takeProfitEnabled && pc.feeGuardDays == 0 && Math.Abs(pc.dailyBuyPct - 33.0) < 1e-9,
+                    "risk=" + pc.riskPerTradePct + " fund=" + pc.maxFundPct + " cluster=" + pc.maxClusterPct + " defenseNoBuy=" + pc.defenseNoBuy + " feeGuardDays=" + pc.feeGuardDays + " dailyBuyPct=" + pc.dailyBuyPct);
                 DateTime asOf = new DateTime(2026, 12, 31, 14, 35, 0);
                 Dictionary<string, KlineSeries> noSeries = new Dictionary<string, KlineSeries>();
                 PlanRiskContext noSnap = new PlanRiskContext(); noSnap.hasSnapshot = false;
@@ -817,7 +839,7 @@ namespace QuantPivot
                     if (o.side == "buy" && o.status == "ok" && o.executable) { buyCnt++; buySum += o.amount; if (o.riskPct > 0.75 + 1e-6 || o.riskAmount > scfg.riskPerTradePct * pr3.totalAssets + 0.02) riskAllOk = false; }
                     if (o.code == "100005" && o.side == "sell" && o.status == "locked") newLocked = true;
                 }
-                check("v3 data PASS + buy budget", pr3.ok && pr3.dataStatus == "PASS" && pr3.actionable && buyCnt > 0 && buySum <= 1750.05m && Math.Abs(pr3.buyBudget - 1750.0) < 0.05,
+                check("v3 data PASS + buy budget", pr3.ok && pr3.dataStatus == "PASS" && pr3.actionable && buyCnt > 0 && buySum <= 583.35m && Math.Abs(pr3.buyBudget - 583.33) < 0.05,
                     "execBuy=" + buyCnt + " sum=" + buySum.ToString("F2", CultureInfo.InvariantCulture) + " budget=" + pr3.buyBudget.ToString("F2", CultureInfo.InvariantCulture) + " data=" + pr3.dataStatus + " action=" + pr3.action);
                 check("v3 per-trade risk <= 0.75%", riskAllOk, "limit=" + (scfg.riskPerTradePct * pr3.totalAssets).ToString("F2", CultureInfo.InvariantCulture));
                 check("v36 buy sum <= buyBudget", buySum <= (decimal)pr3.buyBudget + 0.01m, "buySum=" + buySum.ToString("F2", CultureInfo.InvariantCulture) + " budget=" + pr3.buyBudget.ToString("F2", CultureInfo.InvariantCulture));
@@ -850,10 +872,53 @@ namespace QuantPivot
                     "tp1=" + tp1.action + "/" + tp1.kind + "/" + tp1.tier + " dup=" + tp1Dup.action + " tp2=" + tp2.action + "/" + tp2.tier + " skip=" + tp2Dup.action);
                 // v3.7: 买入预算风控折减（回撤 5% 减半，10% 归零；日亏损限额归零）
                 DateTime asOf2030 = new DateTime(2030, 1, 3, 14, 35, 0);
+                double bbBatch = QpRiskGate.BuildBuyBudget(1000, 0, 1000, new PlanConfig(), double.NaN, double.NaN, double.NaN, double.NaN, asOf2030);
                 double bb5 = QpRiskGate.BuildBuyBudget(1000, 0, 1000, scfg, 5, double.NaN, double.NaN, double.NaN, asOf2030);
                 double bb10 = QpRiskGate.BuildBuyBudget(1000, 0, 1000, scfg, 10, double.NaN, double.NaN, double.NaN, asOf2030);
                 double bbDaily = QpRiskGate.BuildBuyBudget(1000, 0, 1000, scfg, double.NaN, -2.1, double.NaN, double.NaN, asOf2030);
-                check("v37 buy budget risk halving/block", Math.Abs(bb5 - 500.0) < 0.05 && bb10 == 0 && bbDaily == 0, "dd5=" + bb5 + " dd10=" + bb10 + " daily=" + bbDaily);
+                PlanConfig fullCfg = new PlanConfig(); fullCfg.dailyBuyPct = 100;
+                double bbFull = QpRiskGate.BuildBuyBudget(1000, 0, 1000, fullCfg, double.NaN, double.NaN, double.NaN, double.NaN, asOf2030);
+                check("v38 daily batch default 33% (3批)", Math.Abs(bbBatch - 333.33) < 0.05 && Math.Abs(bbFull - 1000.0) < 0.05, "batch=" + bbBatch + " full=" + bbFull);
+                check("v37 buy budget risk halving/block", Math.Abs(bb5 - 166.67) < 0.05 && bb10 == 0 && bbDaily == 0, "dd5=" + bb5 + " dd10=" + bb10 + " daily=" + bbDaily);
+                // v1.4 跨日分批：起始 2026-12-30，次日应为第 2/3 日、剩 2 天，预算按剩余缺口÷2
+                PlanConfig batchCfg = new PlanConfig(); batchCfg.batchStartDate = "2026-12-30";
+                QpBatchInfo batchInfo = QpBatchPlan.Resolve(batchCfg, new DateTime(2026, 12, 31, 10, 0, 0));
+                check("v14 cross-day batch day2", batchInfo.day == 2 && batchInfo.days == 3 && batchInfo.remainDays == 2 && batchInfo.startDate == "2026-12-30", "day=" + batchInfo.day + "/" + batchInfo.days + " remain=" + batchInfo.remainDays);
+                // v1.4 公告解析：限购金额、暂停、恢复、巨额赎回
+                double limAmt = QpFundAnnouncements.ParseLimitAmount("限制申购、定期定额申购及转换转入金额（单位：万元） 100");
+                PortfolioFund annF = new PortfolioFund { code = "000001", name = "测试A", fundType = "equity", shareClass = "A" };
+                QpAnnouncementResult annR = new QpAnnouncementResult(); annR.ok = true; annR.purchase = "limit"; annR.giant = true; annR.giantDate = "2026-12-30"; annR.limitAmount = limAmt; annR.date = "2026-12-18"; annR.title = "限制申购公告";
+                QpFundAnnouncements.Apply(annF, annR, new DateTime(2026, 12, 31));
+                check("v14 announcement limit/giant", Math.Abs(limAmt - 1000000) < 0.01 && annF.maxDailyBuy == 1000000 && !annF.purchasePaused && annF.giantRedemptionDate == "2026-12-30" && annF.annNote.IndexOf("巨额赎回") >= 0,
+                    "amt=" + limAmt + " max=" + annF.maxDailyBuy + " note=" + annF.annNote);
+                check("v14 announcement pause/resume classify", QpFundAnnouncements.ClassifyPurchase("关于暂停申购、赎回、转换及定期定额投资业务的公告") == "pause"
+                    && QpFundAnnouncements.ClassifyRedeem("关于暂停申购、赎回、转换及定期定额投资业务的公告") == "pause"
+                    && QpFundAnnouncements.ClassifyPurchase("关于恢复大额申购及转换转入业务的公告") == "resume",
+                    "classify ok");
+                string tDirect = "华宝基金管理有限公司关于旗下部分基金份额在直销机构暂停申购、转换转入及定期定额投资业务的公告";
+                string tHk = "华夏中证沪深港黄金产业股票交易型开放式指数证券投资基金发起式联接基金在2026年非港股通交易日等日期暂停申购、赎回等业务的公告";
+                check("v14 scoped announcements do not block", QpFundAnnouncements.ClassifyPurchase(tDirect) == "" && QpFundAnnouncements.IsScoped(tDirect)
+                    && QpFundAnnouncements.ClassifyPurchase(tHk) == "" && QpFundAnnouncements.ClassifyRedeem(tHk) == "" && QpFundAnnouncements.IsScoped(tHk),
+                    "direct/hk scoped ignored");
+                PortfolioFund scopeF = new PortfolioFund { code = "000004", name = "旧误判", purchasePaused = true, redeemPaused = true, annNote = "暂停申购 · 暂停赎回" };
+                QpAnnouncementResult scopeR = new QpAnnouncementResult(); scopeR.ok = true; scopeR.scopeLimited = true; scopeR.title = tDirect; scopeR.date = "2026-12-20";
+                QpFundAnnouncements.Apply(scopeF, scopeR, new DateTime(2026, 12, 31));
+                check("v14 scoped apply clears old auto pause", !scopeF.purchasePaused && !scopeF.redeemPaused && scopeF.annNote.IndexOf("常规申赎不受影响") >= 0, "note=" + scopeF.annNote);
+                PortfolioFund oldGiant = new PortfolioFund { code = "000005", name = "旧巨额" };
+                QpAnnouncementResult oldGiantR = new QpAnnouncementResult(); oldGiantR.ok = true; oldGiantR.giant = true; oldGiantR.giantDate = "2026-11-30"; oldGiantR.date = "2026-11-30";
+                QpFundAnnouncements.Apply(oldGiant, oldGiantR, new DateTime(2026, 12, 31));
+                check("v14 giant redemption older than 30d ignored", string.IsNullOrEmpty(oldGiant.giantRedemptionDate) && oldGiant.annNote.IndexOf("巨额赎回") < 0, "note=" + oldGiant.annNote);
+                PortfolioFund unknownLim = new PortfolioFund { code = "000006", name = "未知限额" };
+                QpAnnouncementResult unknownLimR = new QpAnnouncementResult(); unknownLimR.ok = true; unknownLimR.purchase = "limit"; unknownLimR.limitAmount = 0; unknownLimR.limitUnknown = true; unknownLimR.date = "2026-12-20";
+                QpFundAnnouncements.Apply(unknownLim, unknownLimR, new DateTime(2026, 12, 31));
+                check("v14 unknown limit conservative 1000", unknownLim.maxDailyBuy == 1000 && unknownLim.annLimit && unknownLim.annApproxLimit && unknownLim.annNote.IndexOf("保守估算") >= 0, "max=" + unknownLim.maxDailyBuy + " note=" + unknownLim.annNote);
+                // v1.4 存量基金默认费率补全（不覆盖手工费率）
+                PortfolioFund feeF = new PortfolioFund { code = "000002", name = "债券C", fundType = "bond", shareClass = "C" };
+                bool feeFilled = QpFeeGuard.AutoFillFundFees(feeF);
+                PortfolioFund manualF = new PortfolioFund { code = "000003", name = "手工费率", fundType = "equity", shareClass = "A", buyFeeRate = 0.001 };
+                bool manualUntouched = !QpFeeGuard.AutoFillFundFees(manualF) && manualF.buyFeeRate == 0.001;
+                check("v14 fee autofill + manual preserved", feeFilled && feeF.feeAuto && feeF.buyFeeRate == 0 && feeF.redeemLt7 == 0.015 && feeF.redeemLt30 == 0 && manualUntouched,
+                    "filled=" + feeFilled + " buy=" + feeF.buyFeeRate + " r30=" + feeF.redeemLt30);
                 // v3.7 数据层：质量报告生成、兜底/降级扣分，以及 QualityReport 驱动 DataGate 阻断买单/卖单
                 QuoteSnapshot qgood = new QuoteSnapshot();
                 qgood.tradeDate = asOf.ToString("yyyy-MM-dd");
@@ -902,20 +967,20 @@ namespace QuantPivot
                 QpFeeCheck fcDef = QpFeeGuard.Evaluate(sd, sst, sd.funds[4], 500m, asOf, pc.feeGuardDays, false);
                 check("v34 default no freeze only fee hint", pc.feeGuardDays == 0 && !fcDef.locked && fcDef.eligible == 1000m && Math.Abs(fcDef.feeRate - 0.015) < 1e-9 && fcDef.feeNote.IndexOf("1.50%") >= 0 && fcDef.feeNote.IndexOf("不拦卖单") >= 0,
                     "locked=" + fcDef.locked + " eligible=" + fcDef.eligible.ToString("F2", CultureInfo.InvariantCulture) + " rate=" + fcDef.feeRate.ToString("F3", CultureInfo.InvariantCulture) + " note=" + fcDef.feeNote);
-                // v3.3: 期初快照（支付宝建账）date 只是快照基准日，不是买入日，不能按持有 1 天冻结
+                // v3.3: 期初快照（销售平台建账）date 只是快照基准日，不是买入日，不能按持有 1 天冻结
                 PortfolioData snapD = new PortfolioData(); snapD.openingDate = "2026-12-30";
                 snapD.funds.Add(new PortfolioFund { code = "025832", name = "天弘电网A", addedDate = "2026-12-30" });
                 snapD.funds.Add(new PortfolioFund { code = "016452", name = "南方纳指100A", addedDate = "2026-12-30" });
-                snapD.openings.Add(new OpeningPosition { code = "025832", amount = 796.34, date = "2026-12-30", note = "期初快照（支付宝）" });
-                snapD.openings.Add(new OpeningPosition { code = "016452", amount = 1537.77, date = "2026-12-30", note = "期初快照（支付宝）" });
+                snapD.openings.Add(new OpeningPosition { code = "025832", amount = 796.34, date = "2026-12-30", note = "期初快照（销售平台）" });
+                snapD.openings.Add(new OpeningPosition { code = "016452", amount = 1537.77, date = "2026-12-30", note = "期初快照（销售平台）" });
                 PortfolioState snapSt = PortfolioStore.BuildState(snapD);
                 double snapDays = PlanEngine.HoldingTradingDays(snapD, "025832", asOf);
                 check("v37 snapshot opening excluded from holding days", Math.Abs(snapDays) < 1e-9, "days=" + snapDays.ToString("F1", CultureInfo.InvariantCulture));
                 QpFeeCheck fsA = QpFeeGuard.Evaluate(snapD, snapSt, snapD.funds[0], 231.52m, asOf, 7, false);
                 QpFeeCheck fsQ = QpFeeGuard.Evaluate(snapD, snapSt, snapD.funds[1], 300m, asOf, 7, true);
-                check("v33 opening snapshot not frozen (legacy note auto-migrated)", snapD.openings[0].snapshot && snapD.openings[1].snapshot && !fsA.locked && fsA.eligible == 796.34m && Math.Abs(fsA.heldDays - 7.0) < 1e-9 && Math.Abs(fsA.feeRate - 0.01) < 1e-9 && fsA.snapshotHeld && fsA.feeNote.IndexOf("期初快照") >= 0,
+                check("v33 opening snapshot not frozen (legacy note auto-migrated)", snapD.openings[0].snapshot && snapD.openings[1].snapshot && !fsA.locked && fsA.eligible == 796.34m && Math.Abs(fsA.heldDays - 7.0) < 1e-9 && Math.Abs(fsA.feeRate - 0.0075) < 1e-9 && fsA.snapshotHeld && fsA.feeNote.IndexOf("期初快照") >= 0,
                     "locked=" + fsA.locked + " held=" + fsA.heldDays.ToString("F1", CultureInfo.InvariantCulture) + " eligible=" + fsA.eligible.ToString("F2", CultureInfo.InvariantCulture) + " rate=" + fsA.feeRate.ToString("F3", CultureInfo.InvariantCulture));
-                check("v33 QDII opening snapshot not frozen", !fsQ.locked && fsQ.eligible == 1537.77m && Math.Abs(fsQ.heldDays - 7.0) < 1e-9 && Math.Abs(fsQ.feeRate - 0.01) < 1e-9 && fsQ.settlementDays == 8,
+                check("v33 QDII opening snapshot not frozen", !fsQ.locked && fsQ.eligible == 1537.77m && Math.Abs(fsQ.heldDays - 7.0) < 1e-9 && Math.Abs(fsQ.feeRate - 0.005) < 1e-9 && fsQ.settlementDays == 10,
                     "locked=" + fsQ.locked + " held=" + fsQ.heldDays.ToString("F1", CultureInfo.InvariantCulture) + " eligible=" + fsQ.eligible.ToString("F2", CultureInfo.InvariantCulture) + " rate=" + fsQ.feeRate.ToString("F3", CultureInfo.InvariantCulture));
                 // v3.3: 期初快照 + 快照后新买入（未满 7 天）混合：只允许期初部分可卖，新买入仍冻结
                 snapD.trades.Add(new TradeRecord { id = "t1", date = "2026-12-31", code = "025832", type = "buy", amount = 100, createdAt = 1 });
@@ -926,7 +991,7 @@ namespace QuantPivot
                 // v3.3: 显式 snapshot 标记（真实 portfolio.json 写入）同样生效
                 PortfolioData snapD2 = new PortfolioData(); snapD2.openingDate = "2026-12-30";
                 snapD2.funds.Add(new PortfolioFund { code = "025832", name = "天弘电网A" });
-                snapD2.openings.Add(new OpeningPosition { code = "025832", amount = 796.34, date = "2026-12-30", note = "期初快照（支付宝）", snapshot = true });
+                snapD2.openings.Add(new OpeningPosition { code = "025832", amount = 796.34, date = "2026-12-30", note = "期初快照（销售平台）", snapshot = true });
                 PortfolioState snapSt3 = PortfolioStore.BuildState(snapD2);
                 QpFeeCheck fsE = QpFeeGuard.Evaluate(snapD2, snapSt3, snapD2.funds[0], 231.52m, asOf, 7, false);
                 check("v33 explicit snapshot flag not frozen", !fsE.locked && fsE.eligible == 796.34m && fsE.snapshotHeld, "locked=" + fsE.locked + " eligible=" + fsE.eligible.ToString("F2", CultureInfo.InvariantCulture));
@@ -949,6 +1014,7 @@ namespace QuantPivot
                 PortfolioState rst3 = new PortfolioState(); rst3.TotalAmount = 5300; rst3.TotalProfit = -1136.12;
                 RecoveryPlan rpStage3 = RecoveryService.Build(rcfg, rst3, 2000, "中性", "PASS", true, true);
                 check("v3 recovery plan stage up to 25%", rpStage3.stage == 3 && Math.Abs(rpStage3.stagePct - 25.0) < 1e-6 && Math.Abs(rpStage3.sleeveCap - 1825.0) < 0.05, "stage=" + rpStage3.stage + " pct=" + rpStage3.stagePct.ToString("F1", CultureInfo.InvariantCulture) + " cap=" + rpStage3.sleeveCap.ToString("F2", CultureInfo.InvariantCulture));
+                PlanStore.SaveConfig(pc); // 自检在隔离目录准备一份合成配置，避免依赖本机真实 plan.json
                 int clearedN = PlanStore.ClearHistory();
                 check("v3 clear history keeps config", clearedN >= 0 && PlanStore.HasPendingClear() && File.Exists(PlanStore.ConfigPath), "removed=" + clearedN + " pending=" + PlanStore.HasPendingClear());
                 string ztSample = "{\"data\":{\"tc\":1,\"pool\":[{\"c\":\"000001\",\"n\":\"测试股\",\"p\":12340,\"zdp\":10.02,\"lbc\":2,\"fund\":100000000,\"fbt\":92500,\"zbc\":1,\"hybk\":\"银行\"}]}}";

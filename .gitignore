@@ -29,7 +29,3 @@ android/.gradle/
 android/local.properties
 *.keystore
 *.jks
-!android/app/src/main/assets/seed/portfolio.json
-!android/app/src/main/assets/seed/config.json
-!android/app/src/main/assets/seed/plan.json
-!android/app/src/main/assets/seed/watchlist.json

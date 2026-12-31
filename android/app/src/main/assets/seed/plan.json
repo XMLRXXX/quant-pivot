@@ -1,1 +1,0 @@
-{"cash":8000,"band":3,"minDiff":200,"minTrade":100,"maxOrders":4,"enableShortTerm":true,"feeGuardDays":0,"attackRatio":1,"neutralRatio":0.85,"defenseRatio":0.7,"targets":[{"code":"110020","weight":40},{"code":"161725","weight":35},{"code":"000478","weight":25}],"isDefault":false}

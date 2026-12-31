@@ -256,12 +256,12 @@ namespace QuantPivot
                 double turnover = buyAmt + sellAmt;
                 if (turnover > 0.005) b.AppendLine("  预估总成本（赎回费 + 申购费估算）：" + Money(feeSum + buyEst) + "　占本次成交额 " + D((feeSum + buyEst) / turnover * 100.0, 2) + "%");
                 else b.AppendLine("  预估总成本：—（今日无可执行成交额）");
-                b.AppendLine("  口径说明：C 类份额销售服务费已在每日净值中扣除，不在本表重复计入；支付宝实际确认金额与费率以成交回单为准。");
+                b.AppendLine("  口径说明：C 类份额销售服务费已在每日净值中扣除，不在本表重复计入；销售平台实际确认金额与费率以成交回单为准。");
             }
             b.AppendLine();
             b.AppendLine("【二、持有期与赎回费规则】");
             b.AppendLine("  持有期保护：" + (pcfg != null && pcfg.feeGuardDays > 0 ? "开启（" + pcfg.feeGuardDays + " 个自然日内禁止同基金反向买入）" : "关闭（默认，仅逐笔提示预估赎回费）"));
-            b.AppendLine("  赎回费阶梯（按每笔买入份额先进先出估算，最终以支付宝为准）：");
+            b.AppendLine("  赎回费阶梯（按每笔买入份额先进先出估算，最终以销售平台为准）：");
             b.AppendLine("  · 持有 <7 天：1.50%");
             b.AppendLine("  · 7 天 ≤ 持有 <30 天：0.75%（多数混合/股票基金）");
             b.AppendLine("  · 30 天 ≤ 持有 <180 天：0.50%");
@@ -272,24 +272,41 @@ namespace QuantPivot
             if (pf == null || pf.trades == null) b.AppendLine("  暂无流水");
             else
             {
-                double buyTotal = 0, sellTotal = 0, dividend = 0;
-                int buyN = 0, sellN = 0, divN = 0, calN = 0;
+                double buyTotal = 0, sellTotal = 0, dividend = 0, cashDiv = 0;
+                int buyN = 0, sellN = 0, divN = 0, calN = 0, cashDivN = 0, pendingN = 0, voidN = 0;
                 foreach (TradeRecord t in pf.trades)
                 {
                     if (t == null) continue;
+                    string stt = string.IsNullOrEmpty(t.status) ? "confirmed" : t.status.Trim().ToLowerInvariant();
+                    if (stt == "pending") { pendingN++; continue; }
+                    if (stt != "confirmed") { voidN++; continue; }
                     string ty = (t.type ?? "").ToLowerInvariant();
                     if (ty == "buy") { buyTotal += t.amount; buyN++; }
                     else if (ty == "sell") { sellTotal += t.amount; sellN++; }
                     else if (ty == "dividend") { dividend += t.amount; divN++; }
+                    else if (ty == "cashdividend") { cashDiv += t.amount; cashDivN++; }
                     else if (ty == "calibrate") calN++;
                 }
                 b.AppendLine("  买入：" + buyN + " 笔 " + Money(buyTotal) + "　卖出：" + sellN + " 笔 " + Money(sellTotal));
-                b.AppendLine("  分红：" + divN + " 笔 " + Money(dividend) + "　校准：" + calN + " 笔");
-                b.AppendLine("  规模参考（按 0.15% 申购估算，不代表实扣）：" + Money(buyTotal * 0.0015) + "；实际以支付宝回单为准。");
+                b.AppendLine("  红利再投：" + divN + " 笔 " + Money(dividend) + "　现金分红：" + cashDivN + " 笔 " + Money(cashDiv) + "　校准：" + calN + " 笔");
+                if (pendingN > 0 || voidN > 0) b.AppendLine("  未计入的历史记录：待确认 " + pendingN + " 笔　已撤单/失败 " + voidN + " 笔（不计入持仓与费用汇总）");
+                b.AppendLine("  说明：费用按基金档案费率逐笔计算，未配置时按默认档位估算；实际以交易确认单为准。");
                 b.AppendLine("  提示：同一基金持有未满 7 天卖出会触发 1.50% 赎回费，通常显著高于波段收益，操作前先看「持有约 N 天」。");
             }
             b.AppendLine();
-            b.AppendLine("【四、成本纪律提醒】");
+            b.AppendLine("【四、场内 ETF / 股票交易费用速算】");
+            QpExchangeFeeResult sBuy = QpExchangeFee.Quote(10000, false, false, 0.025, 5, 0.05, 0.001);
+            QpExchangeFeeResult sSell = QpExchangeFee.Quote(10000, true, false, 0.025, 5, 0.05, 0.001);
+            QpExchangeFeeResult eBuy = QpExchangeFee.Quote(10000, false, true, 0.025, 5, 0.05, 0.001);
+            QpExchangeFeeResult eSell = QpExchangeFee.Quote(10000, true, true, 0.025, 5, 0.05, 0.001);
+            b.AppendLine("  默认口径：佣金万 2.5（最低 5 元）、过户费 0.001%（股票双向）、印花税 0.05%（仅股票卖出）；场内 ETF 免过户费与印花税。");
+            b.AppendLine("  以成交额 ¥10,000 为例：");
+            b.AppendLine("  · 股票买入：佣金 " + Money(sBuy.commission) + " + 过户费 " + Money(sBuy.transfer) + " = " + Money(sBuy.total) + "（占 " + D(sBuy.ratePct, 2) + "%）");
+            b.AppendLine("  · 股票卖出：佣金 " + Money(sSell.commission) + " + 过户费 " + Money(sSell.transfer) + " + 印花税 " + Money(sSell.stamp) + " = " + Money(sSell.total) + "（占 " + D(sSell.ratePct, 2) + "%）");
+            b.AppendLine("  · 场内 ETF 买入 / 卖出：均仅佣金 " + Money(eBuy.commission) + "（占 " + D(eBuy.ratePct, 2) + "%；最低佣金以券商为准）");
+            b.AppendLine("  小额成交受最低 5 元佣金影响明显：如 ¥1,000 股票买入按默认口径费用约 " + Money(QpExchangeFee.Quote(1000, false, false, 0.025, 5, 0.05, 0.001).total) + "；可在「设置 → 场内交易费用估算」输入任意金额计算。");
+            b.AppendLine();
+            b.AppendLine("【五、成本纪律提醒】");
             b.AppendLine("  · 单笔小额调仓前先算：预估费用 ≥ 目标差额 × 1% 时，宁可放宽带宽减少换手。");
             b.AppendLine("  · 场外基金 15:00 前提交按当日净值，之后顺延下一交易日；QDII 通常 T+2 确认。");
             b.AppendLine("  · 本页为成本估算与流水汇总，不修改订单，也不构成投资建议。");

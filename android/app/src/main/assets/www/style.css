@@ -8,6 +8,8 @@
   --card-outline: rgba(22, 40, 74, .055);
   --card-shadow: 0 10px 30px rgba(26, 45, 80, .07), 0 1px 0 rgba(255, 255, 255, .82) inset;
   --sheet-bg: rgba(250, 252, 255, .975);
+  --sheet-solid: #FAFCFF;
+  --sheet-card: #FFFFFF;
   --nav-bg: rgba(250, 252, 255, .84);
   --topbar-bg: rgba(243, 246, 251, .76);
   --text: #111A2B;
@@ -52,6 +54,8 @@
   --card-outline: rgba(0, 0, 0, .22);
   --card-shadow: 0 12px 34px rgba(0, 0, 0, .32), 0 1px 0 rgba(255, 255, 255, .05) inset;
   --sheet-bg: rgba(13, 20, 34, .975);
+  --sheet-solid: #0D1422;
+  --sheet-card: #121B2D;
   --nav-bg: rgba(11, 17, 29, .88);
   --topbar-bg: rgba(8, 13, 23, .78);
   --text: #F2F5FA;
@@ -817,9 +821,7 @@ details.raw-details[open] summary svg { transform: rotate(180deg); }
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: rgba(6, 11, 21, .44);
-  -webkit-backdrop-filter: blur(3px);
-  backdrop-filter: blur(3px);
+  background: rgba(6, 11, 21, .55);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -832,14 +834,16 @@ details.raw-details[open] summary svg { transform: rotate(180deg); }
   max-height: 87vh;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  background: var(--sheet-bg);
+  overscroll-behavior: contain;
+  background: var(--sheet-solid);
   border: 1px solid var(--card-border);
   border-bottom: none;
   border-radius: 24px 24px 0 0;
   box-shadow: var(--shadow-pop);
-  padding: 8px 16px calc(22px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 16px 0;
   animation: slideUp .22s cubic-bezier(.2, .8, .2, 1);
 }
+.sheet-body > :last-child { margin-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
 .sheet-handle { width: 36px; height: 5px; border-radius: 999px; background: var(--line-strong); margin: 2px auto 10px; }
 .sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .sheet-title { font-size: 19px; font-weight: 750; letter-spacing: -0.015em; line-height: 1.3; }
@@ -996,6 +1000,8 @@ details.raw-details[open] summary svg { transform: rotate(180deg); }
 .trade-top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13.5px; font-weight: 650; }
 .trade-sub { margin-top: 3px; font-size: 11.5px; color: var(--text-3); line-height: 1.45; overflow-wrap: anywhere; }
 .trade-right { flex: none; text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.trade-actions { display: flex; gap: 12px; margin-top: 4px; }
+.trade-actions .link-btn { min-height: 30px; padding: 0; }
 .trade-amt { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 740; }
 .trade-del { width: 36px; height: 36px; min-height: 36px; border-radius: 10px; border: 1px solid var(--line); background: transparent; color: var(--text-3); display: grid; place-items: center; }
 .trade-del svg { width: 15px; height: 15px; }
@@ -1037,7 +1043,13 @@ select.form-input { padding-right: 28px; background-image: linear-gradient(45deg
 .form-section-title { font-size: 13.5px; font-weight: 720; margin-bottom: 10px; }
 .check-row { display: flex; align-items: flex-start; gap: 9px; min-height: 44px; padding: 8px 0; font-size: 13px; line-height: 1.5; color: var(--text); }
 .check-row input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent); flex: none; }
-.sheet-actions.sticky-actions { position: sticky; bottom: -2px; background: var(--sheet-bg); padding: 10px 0 2px; margin-top: 12px; z-index: 2; }
+.sheet-body > .sheet-actions.sticky-actions {
+  position: sticky; bottom: 0; z-index: 3;
+  margin: 12px -16px 0;
+  padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+  background: var(--sheet-solid);
+  box-shadow: 0 -8px 18px rgba(15, 23, 42, .06);
+}
 .form-grid.three .form-label { font-size: 11.5px; }
 .form-grid.three .form-input { padding: 0 8px; font-size: 14px; }
 
@@ -1101,6 +1113,7 @@ select.form-input { padding-right: 28px; background-image: linear-gradient(45deg
 /* v1 修订：操作页资产格与文字链接 */
 .link-btn { border: 0; background: transparent; color: var(--accent); padding: 0 4px; min-height: 36px; font-size: 12.5px; font-weight: 650; }
 .link-btn.danger-text, .danger-text { color: var(--danger); }
+.link-btn.warn-text { color: var(--warn); }
 .link-btn svg { width: 13px; height: 13px; }
 button.asset-cell.asset-btn { display: block; margin: 0; padding: 9px 10px; background: var(--surface-2); border: 1px solid var(--line); text-align: left; border-radius: 12px; min-height: 0; }
 button.asset-cell.asset-btn .k { display: block; }
@@ -1163,3 +1176,32 @@ button.asset-cell.asset-btn .edit-hint { font-size: 11px; }
   .nav-item { font-size: 10px; }
   .research-seg button { font-size: 12px; padding: 0 2px; }
 }
+
+/* v1.2.5 全盘交互修复：标题操作区、回测控制行、横向研究池 chips */
+.card-head-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.bt-head-title { flex: 1 1 auto; min-width: 0; }
+.bt-head-title .card-note { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bt-controls { display: flex; align-items: center; gap: 8px; }
+.bt-controls .bt-strat { flex: 1 1 auto; min-width: 0; margin-top: 0; }
+.bt-controls .bt-run-btn { flex: none; padding: 0 12px; }
+.bt-pool-chips { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.bt-pool-chips .chip-btn { flex: 0 0 auto; }
+
+/* 弹层内禁用 backdrop-filter/半透明合成层，避免 Android WebView 滚动后下半屏不绘制 */
+.sheet .card {
+  background: var(--sheet-card);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.sig-head-title { flex: 1 1 auto; min-width: 0; }
+.sig-head-title .card-note { display: block; line-height: 1.4; }
+
+/* v1.2.6 细节补完：窄屏横向滚动、标题副说明换行、排序行与回测策略不换行 */
+.market-quick-chips { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; gap: 8px; margin-top: 0; padding: 2px 0 1px; }
+.market-quick-chips .chip-btn { flex: 0 0 auto; }
+.card-title-row > div > .card-note { display: block; margin-top: 2px; padding: 0; line-height: 1.45; }
+.bt-controls .bt-strat button { padding: 0 4px; font-size: 12.5px; white-space: nowrap; }
+.hold-sort-row .quick-chips { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-top: 0; min-width: 0; }
+.hold-sort-row .quick-chips .chip-btn { flex: 0 0 auto; padding: 0 11px; font-size: 12px; }
+.hold-sort-row .hold-count { flex: none; white-space: nowrap; }

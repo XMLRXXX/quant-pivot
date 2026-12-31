@@ -41,12 +41,14 @@ namespace QuantPivot
         PlanResult planResult;
         bool planLoading;
         int planSeq;
+        bool annLoading;
         HashSet<string> planChecked = new HashSet<string>();
         string planTab = "today";
         List<ScanSignal> scanList = new List<ScanSignal>();
         bool scanLoading;
         int scanSeq;
         string backtestStrategy = "趋势波段";
+        string backtestFeeMode = "simple"; // simple=双边固定；fund=场外基金申购费+持有期分档赎回费
         BacktestResult backtestResult;
         bool backtestLoading;
         int backtestSeq;
@@ -109,6 +111,67 @@ namespace QuantPivot
             catch { }
             try { recoveryConfig = RecoveryService.LoadOrInit(pstate, planConfig == null ? 0 : planConfig.cash); }
             catch { recoveryConfig = null; }
+            try { StartAnnouncementRefresh(false); } catch { }
+        }
+
+        static bool IsSixDigits(string s)
+        {
+            if (string.IsNullOrEmpty(s) || s.Length != 6) return false;
+            for (int i = 0; i < s.Length; i++) if (s[i] < '0' || s[i] > '9') return false;
+            return true;
+        }
+
+        void StartAnnouncementRefresh(bool force)
+        {
+            if (annLoading) { if (force) ShowToast("正在读取基金公告…"); return; }
+            if (pstate == null || pstate.ActiveFunds == null) return;
+            List<string> codes = new List<string>();
+            DateTime now = DateTime.Now;
+            foreach (PortfolioFund f in pstate.ActiveFunds)
+            {
+                if (f == null || f.exchangeTraded || !IsSixDigits(f.code)) continue;
+                if (!force)
+                {
+                    DateTime t;
+                    if (!string.IsNullOrEmpty(f.annUpdatedAt) && DateTime.TryParse(f.annUpdatedAt, out t) && (now - t).TotalHours < 12) continue;
+                }
+                codes.Add(f.code);
+            }
+            if (codes.Count == 0) { if (force) ShowToast("场外基金公告均已是最新（12 小时内更新）"); return; }
+            annLoading = true;
+            if (force) ShowToast("正在读取基金公告 " + codes.Count + " 只…");
+            Thread th = new Thread(delegate()
+            {
+                Dictionary<string, QpAnnouncementResult> results = new Dictionary<string, QpAnnouncementResult>();
+                int ok = 0, fail = 0;
+                foreach (string code in codes)
+                {
+                    PortfolioFund probe = new PortfolioFund(); probe.code = code;
+                    QpAnnouncementResult r = QpFundAnnouncements.Fetch(probe);
+                    results[code] = r;
+                    if (r != null && r.ok) ok++; else fail++;
+                }
+                V22Post(delegate
+                {
+                    try
+                    {
+                        DateTime now2 = DateTime.Now;
+                        foreach (KeyValuePair<string, QpAnnouncementResult> kv in results)
+                        {
+                            PortfolioFund f = PortfolioStore.FindFund(portfolio, kv.Key);
+                            if (f != null) QpFundAnnouncements.Apply(f, kv.Value, now2);
+                        }
+                        AfterPortfolioChange();
+                        StartPlanBuild(false);
+                        if (force) ShowToast("基金公告已更新 " + ok + " 只" + (fail > 0 ? "，失败 " + fail + " 只" : ""));
+                        Invalidate();
+                    }
+                    catch (Exception ex) { if (force) ShowToast("公告刷新失败：" + ex.Message); }
+                    finally { annLoading = false; }
+                });
+            });
+            th.IsBackground = true;
+            th.Start();
         }
 
         void V22EnsureRecommendAsync(bool force)
@@ -528,7 +591,7 @@ namespace QuantPivot
             if (action == "plan_clear")
             {
                 bool confirmed = ConfirmDialog.Ask(this, config, "清空历史操作订单",
-                    "将清空本软件全部历史操作单、修订账本、勾选/提交状态与审计日志。\n不会修改 plan.json 规则配置、portfolio.json 持仓或行情缓存。\n清空后不会自动重算，需你手动点击「重新计算」。\n\n确认清空？",
+                    "清空全部历史操作单、修订账本与审计日志，不改规则、持仓与缓存。\n清空后需手动点「重新计算」。\n\n确认清空？",
                     "确认清空", true);
                 if (confirmed)
                 {
@@ -563,6 +626,16 @@ namespace QuantPivot
                 return true;
             }
             if (action == "plan_recalc") { StartPlanBuild(true); ShowToast("正在重算今日操作单…"); return true; }
+            if (action == "plan_ann") { StartAnnouncementRefresh(true); return true; }
+            if (action == "plan_dca")
+            {
+                V22EnsureInit();
+                using (DcaDialog dlg = new DcaDialog(config, portfolio, planConfig, delegate { AfterPortfolioChange(); StartPlanBuild(false); }))
+                    dlg.ShowDialog(this);
+                V22EnsureInit();
+                Invalidate();
+                return true;
+            }
             if (action == "plan_rules")
             {
                 V22EnsureInit();
@@ -609,6 +682,12 @@ namespace QuantPivot
                 {
                     backtestStrategy = tag; StartBacktest(true); scrollY = 0; Invalidate();
                 }
+                return true;
+            }
+            if (action == "plan_bt_fee")
+            {
+                backtestFeeMode = backtestFeeMode == "fund" ? "simple" : "fund";
+                StartBacktest(true); scrollY = 0; Invalidate();
                 return true;
             }
             return false;
@@ -728,7 +807,7 @@ namespace QuantPivot
             DrawKit.Left(g, "持有基金", f10, p.muted, x + lw - 72, y + 38, 58, 16, false);
             if (look == null || look.Count == 0)
             {
-                DrawKit.Left(g, "暂无穿透数据：需先缓存基金前十大持仓（data\\holdings_cache.json）", f11, p.muted, x + 18, y + 76, lw - 36, 20, true);
+                DrawKit.Left(g, "暂无穿透数据（需刷新前十大持仓）", f11, p.muted, x + 18, y + 76, lw - 36, 20, true);
             }
             else
             {
@@ -746,7 +825,7 @@ namespace QuantPivot
                     string mk = StockMarketFor(ls.code);
                     if (mk != null) AddHit(x + 10, ry, lw - 20, 27, "open_security", mk + "|" + ls.code + "|" + ls.name + "|stock|A股|2");
                 }
-                DrawKit.Left(g, "点击任意股票可查看K线、估值与量化信号；穿透=基金仓位 × 前十大权重", f10, p.muted, x + 18, y + h - 26, lw - 36, 18, true);
+                DrawKit.Left(g, "点击股票查看K线与信号", f10, p.muted, x + 18, y + h - 26, lw - 36, 18, true);
             }
 
             float rx = x + lw + gap;
@@ -779,7 +858,7 @@ namespace QuantPivot
                 DrawKit.Left(g, cells[i, 0], f11, p.muted, px, py, cw2 - 70, 22, true);
                 DrawKit.Right(g, cells[i, 1], f13b, p.ink, px + cw2 - 80, py, 80, 22, true);
             }
-            DrawKit.Left(g, "注：按持仓权重×场内ETF近120日K线合成估算，非实盘净值；回测/历史波动不代表未来。", f10, p.muted, rx + 18, y + h - 28, rw - 36, 18, true);
+            DrawKit.Left(g, "按持仓权重 × 代理K线近120日估算，非实盘净值。", f10, p.muted, rx + 18, y + h - 28, rw - 36, 18, true);
             return y + h;
         }
 
@@ -969,7 +1048,7 @@ namespace QuantPivot
             if (activeItem == null)
             {
                 DrawKit.Center(g, "搜索或从左侧选择一只标的", f16b, p.ink2, rx, topY + 260, rightW, 30, false);
-                DrawKit.Center(g, "A股 · ETF · 指数 · 场外基金（基金显示代理ETF K线）", f12, p.muted, rx, topY + 300, rightW, 24, true);
+                DrawKit.Center(g, "A股 · ETF · 指数 · 场外基金", f12, p.muted, rx, topY + 300, rightW, 24, true);
                 return cy + Math.Max(leftH, rh) + 74f;
             }
             hx = rx + 20f;
@@ -1215,7 +1294,7 @@ namespace QuantPivot
             }
             else
             {
-                DrawKit.Left(g, klineLoading ? "K线加载中，指标稍后计算…" : "K线不足20根，暂无量化评分；场外基金无场外K线时使用代理ETF", f11, p.muted, hx + 14, qy + 60, innerW - 28, 22, true);
+                DrawKit.Left(g, klineLoading ? "K线加载中，指标稍后计算…" : "K线不足20根，暂无评分", f11, p.muted, hx + 14, qy + 60, innerW - 28, 22, true);
             }
 
             // related holdings / news
@@ -1256,7 +1335,7 @@ namespace QuantPivot
             }
             if (!anyRel)
             {
-                DrawKit.Left(g, "暂无关联持仓/公告/研报；可点击「＋自选」或「操作单」继续", f11, p.muted, hx, ry2, innerW, 20, true);
+                DrawKit.Left(g, "暂无关联持仓或资讯", f11, p.muted, hx, ry2, innerW, 20, true);
                 ry2 += 22;
             }
             // footer buttons
@@ -1265,7 +1344,7 @@ namespace QuantPivot
             DrawBtn(g, p, "操作单", hx + 86, fy, 68, 28, "ghost", "quote_goto_plan", "");
             DrawBtn(g, p, "导出K线CSV", hx + 162, fy, 86, 28, "ghost", "kline_export", "");
             if (klineSeries != null && klineSeries.ok && !string.IsNullOrEmpty(klineSeries.source))
-                DrawKit.Right(g, "K线源 " + klineSeries.source + (klineSeries.fetchedAt > 0 ? " · 缓存/实时自动切换" : ""), f10, p.muted, hx + innerW - 220, fy, 220, 28, true);
+                DrawKit.Right(g, "K线源 " + klineSeries.source, f10, p.muted, hx + innerW - 220, fy, 220, 28, true);
             // macro strip below
             float macroY = topY + Math.Max(rh, leftH) + 14f;
             V22DrawMacroStrip(g, p, cx, macroY, cw);

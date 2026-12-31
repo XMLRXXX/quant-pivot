@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -187,75 +187,100 @@ namespace QuantPivot
                 log.AppendLine((ok ? "PASS " : "FAIL ") + name + (string.IsNullOrEmpty(detail) ? "" : " :: " + detail));
             };
 
-            AppConfig cfg = ConfigStore.Load();
-            check("config holdings 11", cfg.holdings.Count == 11, "count=" + cfg.holdings.Count);
-            PortfolioData data = PortfolioStore.LoadOrMigrate(cfg);
+            // 自检使用内存中的合成测试账本，不读取、不修改本机真实持仓
+            AppConfig cfg = new AppConfig();
+            PortfolioData data = new PortfolioData();
+            data.version = 2; data.openingDate = "2025-01-02";
+            data.funds.Add(new PortfolioFund { code = "900001", name = "测试基金A", group = "宽基", etfCode = "510300", lookthroughCode = "510300", etfName = "沪深300ETF", indexName = "沪深300", addedDate = "2025-01-02" });
+            data.funds.Add(new PortfolioFund { code = "900002", name = "测试基金B", group = "科技", etfCode = "515260", lookthroughCode = "515260", etfName = "电子ETF", indexName = "中证电子", addedDate = "2025-01-02" });
+            data.openings.Add(new OpeningPosition { code = "900001", amount = 1000, holdingProfit = -50, yesterdayPnl = -1, date = "2025-01-02", note = "期初快照（测试）", snapshot = true });
+            data.openings.Add(new OpeningPosition { code = "900002", amount = 2000, holdingProfit = 20, yesterdayPnl = 2, date = "2025-01-02", note = "期初快照（测试）", snapshot = true });
             PortfolioState st = PortfolioStore.BuildState(data);
-            check("portfolio migrated", st.ActiveFunds.Count == 11, "active=" + st.ActiveFunds.Count);
-            check("portfolio total", Math.Abs(st.TotalAmount - 4455.13) < 0.05, "total=" + st.TotalAmount.ToString("F2"));
+            check("portfolio migrated", st.ActiveFunds.Count == 2, "active=" + st.ActiveFunds.Count);
+            check("portfolio total", Math.Abs(st.TotalAmount - 3000) < 0.05, "total=" + st.TotalAmount.ToString("F2"));
 
-            PortfolioStore.AddTrade(data, "016452", "buy", 100, 0, "2026-12-31", "selftest buy");
+            PortfolioStore.AddTrade(data, "900001", "buy", 100, 0, "2025-01-03", "selftest buy");
             st = PortfolioStore.BuildState(data);
-            FundPosition p = PortfolioStore.GetPosition(st, "016452");
-            check("buy adds amount", p != null && Math.Abs(p.amount - 1637.77) < 0.05, "amount=" + (p == null ? -1 : p.amount));
-            check("buy keeps profit", p != null && Math.Abs(p.holdingProfit + 76.43) < 0.05, "profit=" + (p == null ? 0 : p.holdingProfit));
+            FundPosition p = PortfolioStore.GetPosition(st, "900001");
+            check("buy adds amount", p != null && Math.Abs(p.amount - 1100) < 0.05, "amount=" + (p == null ? -1 : p.amount));
+            check("buy keeps profit", p != null && Math.Abs(p.holdingProfit + 50) < 0.05, "profit=" + (p == null ? 0 : p.holdingProfit));
 
-            PortfolioStore.AddTrade(data, "016452", "sell", 200, 0, "2026-12-31", "selftest sell");
+            PortfolioStore.AddTrade(data, "900001", "sell", 200, 0, "2025-01-03", "selftest sell");
             st = PortfolioStore.BuildState(data);
-            p = PortfolioStore.GetPosition(st, "016452");
-            double expectProfit = -76.43 * (1437.77 / 1637.77);
-            check("partial sell amount", p != null && Math.Abs(p.amount - 1437.77) < 0.05, "amount=" + (p == null ? -1 : p.amount));
+            p = PortfolioStore.GetPosition(st, "900001");
+            double expectProfit = -50 * (900.0 / 1100.0);
+            check("partial sell amount", p != null && Math.Abs(p.amount - 900) < 0.05, "amount=" + (p == null ? -1 : p.amount));
             check("partial sell scales profit", p != null && Math.Abs(p.holdingProfit - expectProfit) < 0.05, "profit=" + (p == null ? 0 : p.holdingProfit) + " expect=" + expectProfit.ToString("F2"));
 
-            TradeRecord sellAll = PortfolioStore.AddTrade(data, "016452", "sell", 1437.77, 0, "2026-12-31", "selftest sell all");
+            TradeRecord sellAll = PortfolioStore.AddTrade(data, "900001", "sell", 900, 0, "2025-01-03", "selftest sell all");
             st = PortfolioStore.BuildState(data);
-            p = PortfolioStore.GetPosition(st, "016452");
+            p = PortfolioStore.GetPosition(st, "900001");
             check("full sell zeroes", p != null && p.amount == 0 && Math.Abs(p.holdingProfit) < 0.001, "amount=" + (p == null ? -1 : p.amount));
             bool stillActive = false;
-            foreach (PortfolioFund f in st.ActiveFunds) if (f.code == "016452") stillActive = true;
-            check("full sell hides active", !stillActive && st.ActiveFunds.Count == 10, "active=" + st.ActiveFunds.Count);
+            foreach (PortfolioFund f in st.ActiveFunds) if (f.code == "900001") stillActive = true;
+            check("full sell hides active", !stillActive && st.ActiveFunds.Count == 1, "active=" + st.ActiveFunds.Count);
             PortfolioStore.SyncConfig(data, cfg, st);
-            check("sync excludes cleared", cfg.holdings.Count == 10, "cfg holdings=" + cfg.holdings.Count);
+            check("sync excludes cleared", cfg.holdings.Count == 1, "cfg holdings=" + cfg.holdings.Count);
 
             data.trades.Remove(sellAll);
             st = PortfolioStore.BuildState(data);
-            p = PortfolioStore.GetPosition(st, "016452");
-            check("delete trade restores", p != null && p.amount > 1437 && st.ActiveFunds.Count == 11, "amount=" + (p == null ? -1 : p.amount));
+            p = PortfolioStore.GetPosition(st, "900001");
+            check("delete trade restores", p != null && p.amount > 899 && st.ActiveFunds.Count == 2, "amount=" + (p == null ? -1 : p.amount));
 
-            PortfolioStore.AddTrade(data, "016452", "calibrate", 1500, -50, "2026-12-31", "selftest calibrate");
+            PortfolioStore.AddTrade(data, "900001", "calibrate", 500, -20, "2025-01-03", "selftest calibrate");
             st = PortfolioStore.BuildState(data);
-            p = PortfolioStore.GetPosition(st, "016452");
-            check("calibrate sets values", p != null && Math.Abs(p.amount - 1500) < 0.001 && Math.Abs(p.holdingProfit + 50) < 0.001, "amount=" + (p == null ? -1 : p.amount));
-            PortfolioStore.AddTrade(data, "016452", "dividend", 10, 0, "2026-12-31", "selftest dividend");
+            p = PortfolioStore.GetPosition(st, "900001");
+            check("calibrate sets values", p != null && Math.Abs(p.amount - 500) < 0.001 && Math.Abs(p.holdingProfit + 20) < 0.001, "amount=" + (p == null ? -1 : p.amount));
+            PortfolioStore.AddTrade(data, "900001", "dividend", 10, 0, "2025-01-03", "selftest dividend");
             st = PortfolioStore.BuildState(data);
-            p = PortfolioStore.GetPosition(st, "016452");
-            check("dividend adds amount", p != null && Math.Abs(p.amount - 1510) < 0.001, "amount=" + (p == null ? -1 : p.amount));
+            p = PortfolioStore.GetPosition(st, "900001");
+            check("dividend adds amount", p != null && Math.Abs(p.amount - 510) < 0.001, "amount=" + (p == null ? -1 : p.amount));
 
-            PortfolioFund ff = PortfolioStore.FindFund(data, "016452");
+            PortfolioFund ff = PortfolioStore.FindFund(data, "900001");
             ff.archived = true;
             st = PortfolioStore.BuildState(data);
-            check("archive hides active", st.ActiveFunds.Count == 10 && st.ArchivedFunds.Count == 1, "active=" + st.ActiveFunds.Count);
+            check("archive hides active", st.ActiveFunds.Count == 1 && st.ArchivedFunds.Count == 1, "active=" + st.ActiveFunds.Count);
             ff.archived = false;
 
             PortfolioStore.EnsureFund(data, "999999", "测试基金", "fund");
             PortfolioFund nf = PortfolioStore.FindFund(data, "999999");
             nf.group = "测试";
-            PortfolioStore.AddOpening(data, "999999", 100, 5, 1, "2026-12-31", "selftest new fund");
+            PortfolioStore.AddOpening(data, "999999", 100, 5, 1, "2025-01-03", "selftest new fund");
             st = PortfolioStore.BuildState(data);
             bool hasNew = false;
             foreach (PortfolioFund f in st.ActiveFunds) if (f.code == "999999") hasNew = true;
-            check("add new fund", hasNew && st.ActiveFunds.Count == 12, "active=" + st.ActiveFunds.Count);
+            check("add new fund", hasNew && st.ActiveFunds.Count == 3, "active=" + st.ActiveFunds.Count);
             PortfolioStore.SyncConfig(data, cfg, st);
-            PortfolioStore.Save(data);
-            PortfolioData reload = PortfolioStore.LoadOrMigrate(cfg);
-            check("portfolio saved", PortfolioStore.FindFund(reload, "999999") != null, "");
-            check("config sync 12", cfg.holdings.Count == 12, "count=" + cfg.holdings.Count);
+            check("config sync 3", cfg.holdings.Count == 3, "count=" + cfg.holdings.Count);
+
+            // 跨端合并回归：期初快照 snapshot、待确认卖出、交易费用和失败状态不能在合并中丢失
+            try
+            {
+                string syncD = "{\"portfolio\":{\"funds\":[{\"code\":\"900001\",\"name\":\"测试基金A\"}],\"openings\":[{\"code\":\"900001\",\"date\":\"2025-01-02\",\"note\":\"期初快照（测试）\",\"amount\":1000,\"holdingProfit\":-50,\"yesterdayPnl\":-1,\"snapshot\":true}],\"trades\":[{\"id\":\"t1\",\"date\":\"2025-01-03\",\"code\":\"900001\",\"type\":\"sell\",\"amount\":200,\"profit\":0,\"confirmDate\":\"2025-01-06\",\"status\":\"pending\",\"note\":\"desk\",\"fee\":1.2,\"createdAt\":1735862400000}]},\"plan\":{\"cash\":100,\"targets\":[{\"code\":\"900001\",\"weight\":100}]},\"watchlist\":[]}";
+                string syncP = "{\"portfolio\":{\"funds\":[{\"code\":\"900001\",\"name\":\"测试基金A\"}],\"openings\":[{\"code\":\"900001\",\"date\":\"2025-01-02\",\"note\":\"期初快照（测试）\",\"amount\":1000,\"holdingProfit\":-50,\"yesterdayPnl\":-1,\"snapshot\":true}],\"trades\":[{\"id\":\"t1\",\"date\":\"2025-01-03\",\"code\":\"900001\",\"type\":\"sell\",\"amount\":200,\"profit\":0,\"confirmDate\":\"2025-01-06\",\"status\":\"failed\",\"note\":\"phone\",\"fee\":1.5,\"createdAt\":1735862400000}]},\"plan\":{\"cash\":100,\"targets\":[{\"code\":\"900001\",\"weight\":100}]},\"watchlist\":[]}";
+                Dictionary<string, object> sd = Api.Deserialize<Dictionary<string, object>>(syncD);
+                Dictionary<string, object> sp = Api.Deserialize<Dictionary<string, object>>(syncP);
+                QpSyncMergeResult sm = QpSyncEngine.Merge(sd, sp, null, true);
+                Dictionary<string, object> mp = (Dictionary<string, object>)sm.merged["portfolio"];
+                System.Collections.IList mops = (System.Collections.IList)mp["openings"];
+                System.Collections.IList mtrs = (System.Collections.IList)mp["trades"];
+                Dictionary<string, object> mo = mops.Count > 0 ? (Dictionary<string, object>)mops[0] : null;
+                Dictionary<string, object> mt = mtrs.Count > 0 ? (Dictionary<string, object>)mtrs[0] : null;
+                bool mergeOk = QpSyncEngine.FlowCount(sm.merged) == 2 && mops.Count == 1 && mtrs.Count == 1
+                    && mo != null && mo.ContainsKey("snapshot") && Convert.ToBoolean(mo["snapshot"]) == true
+                    && mt != null && Convert.ToString(mt["status"]) == "pending" && Math.Abs(Convert.ToDouble(mt["fee"]) - 1.2) < 0.001;
+                check("sync merge preserves opening/pending/fee", mergeOk, "flows=" + QpSyncEngine.FlowCount(sm.merged) + " conflicts=" + sm.conflicts.Count);
+            }
+            catch (Exception ex)
+            {
+                check("sync merge preserves opening/pending/fee", false, ex.GetType().Name + ": " + ex.Message);
+            }
 
             List<SearchItem> s1 = MarketQuoteService.Search("贵州茅台");
             bool hasMt = false; foreach (SearchItem it in s1) if (it.code == "600519" && it.kind == "stock") hasMt = true;
             check("search stock", hasMt, "n=" + s1.Count);
-            List<SearchItem> s2 = MarketQuoteService.Search("016452");
-            bool hasFund = false; foreach (SearchItem it in s2) if (it.code == "016452" && it.kind == "fund") hasFund = true;
+            List<SearchItem> s2 = MarketQuoteService.Search("110022");
+            bool hasFund = false; foreach (SearchItem it in s2) if (it.code == "110022" && it.kind == "fund") hasFund = true;
             check("search fund", hasFund, "n=" + s2.Count);
             List<SearchItem> s3 = MarketQuoteService.Search("510300");
             bool hasEtf = false; foreach (SearchItem it in s3) if (it.code == "510300" && it.kind == "etf") hasEtf = true;
@@ -263,17 +288,26 @@ namespace QuantPivot
 
             QuoteDetail q1 = MarketQuoteService.FetchQuote("sh", "600519", "stock");
             check("quote stock", q1.ok && q1.price > 0 && !double.IsNaN(q1.pct), "price=" + q1.price + " pct=" + q1.pct + " err=" + q1.error);
-            QuoteDetail q2 = MarketQuoteService.FetchQuote("jj", "016452", "fund");
+            QuoteDetail q2 = MarketQuoteService.FetchQuote("jj", "110022", "fund");
             check("quote fund", q2.ok && q2.nav > 0, "nav=" + q2.nav + " date=" + q2.navDate + " err=" + q2.error);
             QuoteDetail q3 = MarketQuoteService.FetchQuote("sh", "510300", "etf");
             check("quote etf", q3.ok && q3.price > 0, "price=" + q3.price + " err=" + q3.error);
             QuoteDetail q4 = MarketQuoteService.FetchQuote("sh", "000001", "index");
             check("quote index", q4.ok && q4.price > 1000, "price=" + q4.price + " err=" + q4.error);
 
+            if (HistoryStore.ListDates().Count == 0)
+            {
+                QuoteSnapshot hs = new QuoteSnapshot();
+                hs.tradeDate = "2026-12-30"; hs.time = "15:00:00"; hs.tradingDay = true;
+                hs.shPrice = 3200; hs.shPct = 0.5; hs.hs300Price = 3800; hs.hs300Pct = 0.4;
+                hs.scTotal = 60; hs.band = "中性"; hs.dataComplete = 5; hs.sourceSummary = "selftest";
+                hs.funds.Add(new FundRow { code = "900001", name = "测试基金", pct = 0.2 });
+                Store.SaveSnapshot(hs);
+            }
             List<string> dates = HistoryStore.ListDates();
             check("history dates", dates.Count >= 1, "count=" + dates.Count + (dates.Count > 0 ? " first=" + dates[0] : ""));
             QuoteSnapshot snap = dates.Count > 0 ? HistoryStore.LoadDate(dates[0]) : null;
-            check("snapshot parse", snap != null && snap.funds != null && snap.funds.Count >= 11 && snap.shPrice > 1000, snap == null ? "null" : ("funds=" + snap.funds.Count + " sh=" + snap.shPrice));
+            check("snapshot parse", snap != null && snap.funds != null && snap.funds.Count >= 1 && snap.shPrice > 1000, snap == null ? "null" : ("funds=" + snap.funds.Count + " sh=" + snap.shPrice));
             check("snapshot tradingDay", snap != null && snap.tradingDay, snap == null ? "" : ("tradingDay=" + snap.tradingDay));
             List<HistoryPoint> pts = HistoryStore.LoadPoints();
             check("history points", pts.Count >= 1, "count=" + pts.Count);
@@ -292,11 +326,11 @@ namespace QuantPivot
                 using (ThsKeyDialog d = new ThsKeyDialog(cfg, null)) check("dialog layout thskey", DialogLayoutOk(d, out why), why);
                 using (TushareKeyDialog d = new TushareKeyDialog(cfg, null)) check("dialog layout tusharekey", DialogLayoutOk(d, out why), why);
                 using (FundAddDialog d = new FundAddDialog(cfg, data, null, null)) check("dialog layout fundadd", DialogLayoutOk(d, out why), why);
-                PortfolioFund tf = PortfolioStore.FindFund(data, "017141");
-                using (FundTradeDialog d = new FundTradeDialog(cfg, data, "017141", "华宝有色C", "buy", 0, null)) check("dialog layout fundtrade buy", DialogLayoutOk(d, out why), why);
-                using (FundTradeDialog d = new FundTradeDialog(cfg, data, "017141", "华宝有色C", "calibrate", 1000, null)) check("dialog layout fundtrade cal", DialogLayoutOk(d, out why), why);
+                PortfolioFund tf = PortfolioStore.FindFund(data, "900001");
+                using (FundTradeDialog d = new FundTradeDialog(cfg, data, "900001", "测试基金A", "buy", 0, null)) check("dialog layout fundtrade buy", DialogLayoutOk(d, out why), why);
+                using (FundTradeDialog d = new FundTradeDialog(cfg, data, "900001", "测试基金A", "calibrate", 1000, null)) check("dialog layout fundtrade cal", DialogLayoutOk(d, out why), why);
                 using (FundEditDialog d = new FundEditDialog(cfg, data, tf, 400, null)) check("dialog layout fundedit", DialogLayoutOk(d, out why), why);
-                using (TradeHistoryDialog d = new TradeHistoryDialog(cfg, data, "017141", "华宝有色C", null)) check("dialog layout history", DialogLayoutOk(d, out why), why);
+                using (TradeHistoryDialog d = new TradeHistoryDialog(cfg, data, "900001", "测试基金A", null)) check("dialog layout history", DialogLayoutOk(d, out why), why);
                 using (ArchiveDialog d = new ArchiveDialog(cfg, data, null)) check("dialog layout archive", DialogLayoutOk(d, out why), why);
                 using (ConfirmDialog d = new ConfirmDialog(cfg, "确认操作", "第一行说明。\n第二行说明。\n\n确认继续？", "确认", true)) check("dialog layout confirm", DialogLayoutOk(d, out why), why);
                 using (PlanHistoryDialog d = new PlanHistoryDialog(cfg)) check("dialog layout plan history", DialogLayoutOk(d, out why), why);
@@ -404,15 +438,15 @@ namespace QuantPivot
                 QpLedgerRecord rec1 = new QpLedgerRecord();
                 rec1.date = "2026-12-30"; rec1.revision = 1; rec1.buyBudget = 1000;
                 PlanOrder po = new PlanOrder();
-                po.code = "016452"; po.name = "南方纳指100A"; po.side = "buy"; po.status = "ok"; po.amount = 1000;
+                po.code = "900001"; po.name = "测试基金A"; po.side = "buy"; po.status = "ok"; po.amount = 1000;
                 rec1.orders.Add(po);
                 PlanOrder pb = new PlanOrder();
-                pb.code = "016452"; pb.name = "南方纳指100A"; pb.side = "buy"; pb.status = "blocked"; pb.amount = 500; pb.gate = "DATA"; pb.blockReason = "test";
+                pb.code = "900001"; pb.name = "测试基金A"; pb.side = "buy"; pb.status = "blocked"; pb.amount = 500; pb.gate = "DATA"; pb.blockReason = "test";
                 rec1.blockedOrders.Add(pb);
                 QpLedgerRecord rec2 = new QpLedgerRecord();
                 rec2.date = "2026-12-30"; rec2.revision = 2; rec2.buyBudget = 1200; rec2.notices.Add("test revise");
                 List<QpLedgerRecord> lr = new List<QpLedgerRecord>(); lr.Add(rec1); lr.Add(rec2);
-                Dictionary<string, KlineSeries> smap = new Dictionary<string, KlineSeries>(); smap["016452"] = ks;
+                Dictionary<string, KlineSeries> smap = new Dictionary<string, KlineSeries>(); smap["900001"] = ks;
                 QpForwardStats fst = QpPlanLedger.BuildStats(lr, smap, bench, new DateTime(2027, 3, 1));
                 bool h20ok = false;
                 foreach (QpHorizonStat hx in fst.horizons) if (hx.horizon == 20 && hx.evaluated == 1 && Math.Abs(hx.winRate - 1.0) < 0.0001) h20ok = true;
@@ -420,6 +454,7 @@ namespace QuantPivot
                     && fst.deviations.Count == 1 && fst.blockedShadowCount == 1 && Math.Abs(fst.blockedShadowAvgPct - 19.7) < 0.05,
                     "sig=" + fst.signals + " eval20=" + fst.evaluated20 + " dev=" + fst.deviations.Count + " shadow=" + fst.blockedShadowAvgPct.ToString("F2"));
 
+                if (!File.Exists(PortfolioStore.PortfolioPath)) PortfolioStore.Save(new PortfolioData());
                 int copied = 0;
                 string bdir = QpBackupService.CreateBackup(out copied);
                 check("v31 backup", copied >= 2 && Directory.Exists(bdir) && File.Exists(Path.Combine(bdir, "backup_info.txt")) && File.Exists(Path.Combine(bdir, "portfolio.json")),
@@ -580,17 +615,16 @@ namespace QuantPivot
             AppConfig darkCfg = new AppConfig(); darkCfg.theme = "dark";
             using (AlertDialog d = new AlertDialog(lightCfg, null)) ShotDialog(d, Path.Combine(dir, "alert_light.png"));
             using (AlertDialog d = new AlertDialog(darkCfg, null)) ShotDialog(d, Path.Combine(dir, "alert_dark.png"));
-            using (TradeHistoryDialog d = new TradeHistoryDialog(lightCfg, data, "017141", "华宝有色C", null)) ShotDialog(d, Path.Combine(dir, "history_light.png"));
-            using (TradeHistoryDialog d = new TradeHistoryDialog(darkCfg, data, "017141", "华宝有色C", null)) ShotDialog(d, Path.Combine(dir, "history_dark.png"));
-            using (FundTradeDialog d = new FundTradeDialog(lightCfg, data, "017141", "华宝有色C", "buy", 1000, null)) ShotDialog(d, Path.Combine(dir, "fundtrade_light.png"));
-            using (FundTradeDialog d = new FundTradeDialog(darkCfg, data, "017141", "华宝有色C", "buy", 1000, null)) ShotDialog(d, Path.Combine(dir, "fundtrade_dark.png"));
-            using (FundTradeDialog d = new FundTradeDialog(lightCfg, data, "017141", "华宝有色C", "calibrate", 1000, null)) ShotDialog(d, Path.Combine(dir, "fundtrade_cal_light.png"));
-            using (FundTradeDialog d = new FundTradeDialog(darkCfg, data, "017141", "华宝有色C", "calibrate", 1000, null)) ShotDialog(d, Path.Combine(dir, "fundtrade_cal_dark.png"));
+            using (TradeHistoryDialog d = new TradeHistoryDialog(lightCfg, data, "900001", "测试基金A", null)) ShotDialog(d, Path.Combine(dir, "history_light.png"));
+            using (TradeHistoryDialog d = new TradeHistoryDialog(darkCfg, data, "900001", "测试基金A", null)) ShotDialog(d, Path.Combine(dir, "history_dark.png"));
+            using (FundTradeDialog d = new FundTradeDialog(lightCfg, data, "900001", "测试基金A", "buy", 1000, null)) ShotDialog(d, Path.Combine(dir, "fundtrade_light.png"));
+            using (FundTradeDialog d = new FundTradeDialog(darkCfg, data, "900001", "测试基金A", "buy", 1000, null)) ShotDialog(d, Path.Combine(dir, "fundtrade_dark.png"));
+            using (FundTradeDialog d = new FundTradeDialog(lightCfg, data, "900001", "测试基金A", "calibrate", 1000, null)) ShotDialog(d, Path.Combine(dir, "fundtrade_cal_light.png"));
+            using (FundTradeDialog d = new FundTradeDialog(darkCfg, data, "900001", "测试基金A", "calibrate", 1000, null)) ShotDialog(d, Path.Combine(dir, "fundtrade_cal_dark.png"));
             using (FundAddDialog d = new FundAddDialog(lightCfg, data, null)) ShotDialog(d, Path.Combine(dir, "fundadd_light.png"));
             using (FundAddDialog d = new FundAddDialog(darkCfg, data, null)) ShotDialog(d, Path.Combine(dir, "fundadd_dark.png"));
-            PortfolioFund editFund = PortfolioStore.FindFund(data, "016452");
-            if (editFund == null) editFund = PortfolioStore.FindFund(data, "017141");
-            if (editFund == null && data.funds.Count > 0) editFund = data.funds[0];
+            PortfolioFund editFund = null;
+            if (data.funds.Count > 0) editFund = data.funds[0];
             if (editFund != null)
             {
                 FundPosition editPos = PortfolioStore.GetPosition(st, editFund.code);
@@ -606,8 +640,8 @@ namespace QuantPivot
             using (TushareKeyDialog d = new TushareKeyDialog(darkCfg, null)) ShotDialog(d, Path.Combine(dir, "tusharekey_dark.png"));
             using (ArchiveDialog d = new ArchiveDialog(lightCfg, data, null)) ShotDialog(d, Path.Combine(dir, "archive_light.png"));
             using (ArchiveDialog d = new ArchiveDialog(darkCfg, data, null)) ShotDialog(d, Path.Combine(dir, "archive_dark.png"));
-            using (ConfirmDialog d = new ConfirmDialog(lightCfg, "清空历史操作订单", "将清空本软件全部历史操作单、修订账本、勾选/提交状态与审计日志。\n不会修改 plan.json 规则配置、portfolio.json 持仓或行情缓存。\n清空后不会自动重算，需你手动点击「重新计算」。\n\n确认清空？", "确认清空", true)) ShotDialog(d, Path.Combine(dir, "confirm_light.png"));
-            using (ConfirmDialog d = new ConfirmDialog(darkCfg, "清空历史操作订单", "将清空本软件全部历史操作单、修订账本、勾选/提交状态与审计日志。\n不会修改 plan.json 规则配置、portfolio.json 持仓或行情缓存。\n清空后不会自动重算，需你手动点击「重新计算」。\n\n确认清空？", "确认清空", true)) ShotDialog(d, Path.Combine(dir, "confirm_dark.png"));
+            using (ConfirmDialog d = new ConfirmDialog(lightCfg, "清空历史操作订单", "清空全部历史操作单、修订账本与审计日志，不改规则、持仓与缓存。\n清空后需手动点「重新计算」。\n\n确认清空？", "确认清空", true)) ShotDialog(d, Path.Combine(dir, "confirm_light.png"));
+            using (ConfirmDialog d = new ConfirmDialog(darkCfg, "清空历史操作订单", "清空全部历史操作单、修订账本与审计日志，不改规则、持仓与缓存。\n清空后需手动点「重新计算」。\n\n确认清空？", "确认清空", true)) ShotDialog(d, Path.Combine(dir, "confirm_dark.png"));
             using (PlanHistoryDialog d = new PlanHistoryDialog(lightCfg)) ShotDialog(d, Path.Combine(dir, "planhistory_light.png"));
             using (PlanHistoryDialog d = new PlanHistoryDialog(darkCfg)) ShotDialog(d, Path.Combine(dir, "planhistory_dark.png"));
             using (PhoneSyncForm d = new PhoneSyncForm(lightCfg)) ShotDialog(d, Path.Combine(dir, "phone_sync_light.png"));
@@ -1027,7 +1061,7 @@ namespace QuantPivot
 
         string BasisText(FundRow row, PortfolioFund f)
         {
-            if (f != null && f.code == "016452") return "纳指100 QDII";
+
             if (row != null)
             {
                 if (row.quoteKind == "股票穿透" || row.pierceWeight > 0.01)
@@ -1534,6 +1568,7 @@ namespace QuantPivot
             if (action == "fund_history") { OpenTradeHistory(tag); return; }
             if (action == "trade_buy") { OpenTrade(tag, "buy", 0); return; }
             if (action == "trade_sell") { OpenTrade(tag, "sell", 0); return; }
+            if (action == "trade_convert") { OpenTrade(tag, "convert", 0); return; }
             if (action == "trade_sellall")
             {
                 FundPosition pos = PortfolioStore.GetPosition(pstate, tag);
@@ -1655,6 +1690,15 @@ namespace QuantPivot
                     using (QpInsightForm dlg = new QpInsightForm("成本看板", txt)) dlg.ShowDialog(this);
                 }
                 catch (Exception ex) { ShowToast("打开成本看板失败：" + ex.Message); }
+                return;
+            }
+            if (action == "exch_fee_open")
+            {
+                try
+                {
+                    using (ExchangeFeeDialog dlg = new ExchangeFeeDialog(config)) dlg.ShowDialog(this);
+                }
+                catch (Exception ex) { ShowToast("打开交易费用估算失败：" + ex.Message); }
                 return;
             }
 
@@ -2222,7 +2266,7 @@ namespace QuantPivot
                 }
             }
             DrawKit.Left(g, "枢机", f15b, p.ink, 58, 14, 120, 22, false);
-            DrawKit.Left(g, "QuantPivot v3.7.0", f10, p.muted, 58, 35, 150, 16, false);
+            DrawKit.Left(g, "QuantPivot v3.7.1", f10, p.muted, 58, 35, 150, 16, false);
 
             string[] nav = { "总览", "行情", "持仓", "复盘", "操作", "资讯", "设置" };
             int[] navTargets = { 0, 1, 2, 3, 4, 5, 6 };
@@ -3127,7 +3171,7 @@ namespace QuantPivot
             if (pstate.ActiveFunds.Count == 0)
             {
                 DrawKit.Center(g, "还没有持仓", f15b, p.ink2, x, y + 150, w, 30, false);
-                DrawKit.Center(g, "点击右上角「添加基金」录入支付宝持仓", f12, p.muted, x, y + 184, w, 24, false);
+                DrawKit.Center(g, "点击右上角「添加基金」录入销售平台持仓", f12, p.muted, x, y + 184, w, 24, false);
                 DrawBtn(g, p, "添加基金", x + w / 2f - 50, y + 224, 100, 34, "accent", "fund_add", "");
                 return;
             }
@@ -3250,6 +3294,7 @@ namespace QuantPivot
             DrawBtn(g, p, "加仓", bx, by, 54, 30, "accent", "trade_buy", fund.code); bx += 62;
             DrawBtn(g, p, "减仓", bx, by, 54, 30, "soft", "trade_sell", fund.code); bx += 62;
             DrawBtn(g, p, "卖出", bx, by, 54, 30, "soft", "trade_sellall", fund.code); bx += 62;
+            DrawBtn(g, p, "转换", bx, by, 48, 30, "ghost", "trade_convert", fund.code); bx += 56;
             DrawBtn(g, p, "编辑", bx, by, 48, 30, "ghost", "fund_edit", fund.code); bx += 56;
             DrawBtn(g, p, "交易记录", bx, by, 78, 30, "ghost", "fund_history", fund.code);
             DrawKit.HLine(g, p.line, x + 20, y + 104, x + w - 20);
@@ -3303,9 +3348,10 @@ namespace QuantPivot
             else
             {
                 string emptyTxt;
-                if (fund.code == "016452") emptyTxt = "纳指100 QDII · 按纳指指数代理估算，无个股穿透";
-                else if (string.IsNullOrEmpty(fund.lookthroughCode) && !string.IsNullOrEmpty(fund.etfCode)) emptyTxt = "按场内 ETF 实时涨跌估算，无个股穿透";
-                else emptyTxt = "暂无前十大明细（下一次刷新自动抓取）";
+                if (HoldingRules.IsNdxName((fund.name ?? "") + " " + (fund.indexName ?? "") + " " + (fund.etfName ?? "")) && string.IsNullOrEmpty(fund.etfCode))
+                    emptyTxt = "纳指100 QDII · 指数代理估算";
+                else if (string.IsNullOrEmpty(fund.lookthroughCode) && !string.IsNullOrEmpty(fund.etfCode)) emptyTxt = "按场内 ETF 涨跌估算";
+                else emptyTxt = "暂无前十大明细";
                 DrawKit.Left(g, emptyTxt, f12, p.muted, x + 20, ty + 8, w - 40, 20, true);
                 if (!string.IsNullOrEmpty(fund.etfCode))
                     DrawKit.Left(g, "场内回退 " + fund.etfCode + (string.IsNullOrEmpty(fund.etfName) ? "" : " · " + fund.etfName), f11, p.muted, x + 20, ty + 32, w - 40, 18, true);
@@ -3313,25 +3359,42 @@ namespace QuantPivot
             }
 
             DrawKit.Left(g, "最近交易", f13b, p.ink, x + 20, y + 508, 120, 22, false);
-            List<TradeRecord> trades = new List<TradeRecord>();
-            foreach (TradeRecord t in portfolio.trades) if (t != null && t.code == fund.code) trades.Add(t);
-            trades.Sort(delegate(TradeRecord a, TradeRecord b)
+            List<KeyValuePair<long, string>> recent = new List<KeyValuePair<long, string>>();
+            if (portfolio.openings != null)
             {
-                int c = string.CompareOrdinal(b.date ?? "", a.date ?? "");
-                if (c != 0) return c;
-                return b.createdAt.CompareTo(a.createdAt);
-            });
-            if (trades.Count == 0)
+                foreach (OpeningPosition o in portfolio.openings)
+                {
+                    if (o == null || o.code != fund.code || o.amount <= 0.005) continue;
+                    bool snap = o.snapshot || (!string.IsNullOrEmpty(o.note) && o.note.IndexOf("期初快照", StringComparison.Ordinal) >= 0);
+                    long ticks = 0; DateTime od;
+                    if (DateTime.TryParseExact(o.date ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out od)) ticks = od.Ticks;
+                    string ol = (o.date ?? "—") + "  " + (snap ? "期初建仓" : "建仓买入") + "  ¥" + o.amount.ToString("N2", CultureInfo.InvariantCulture) + (snap ? "  · 基准日（未录实际买入日）" : "") + (string.IsNullOrEmpty(o.note) ? "" : "  · " + o.note);
+                    recent.Add(new KeyValuePair<long, string>(ticks, ol));
+                }
+            }
+            if (portfolio.trades != null)
+            {
+                foreach (TradeRecord t in portfolio.trades)
+                {
+                    if (t == null || t.code != fund.code) continue;
+                    long ticks = 0; DateTime td;
+                    if (DateTime.TryParseExact(t.date ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out td)) ticks = td.Ticks;
+                    string stt = string.IsNullOrEmpty(t.status) ? "confirmed" : t.status.Trim().ToLowerInvariant();
+                    string mark = stt == "pending" ? "  〔待确认〕" : (stt == "cancelled" ? "  〔已撤单〕" : (stt == "failed" ? "  〔失败〕" : ""));
+                    string tl = (t.date ?? "—") + "  " + TradeTypeName(t.type) + "  " + (t.type == "calibrate" ? ("校准 ¥" + t.amount.ToString("N2", CultureInfo.InvariantCulture)) : ((t.type == "sell" ? "-¥" : "¥") + t.amount.ToString("N2", CultureInfo.InvariantCulture))) + (t.fee > 0.005 ? "  费用 ¥" + t.fee.ToString("N2", CultureInfo.InvariantCulture) : "") + mark + (string.IsNullOrEmpty(t.note) ? "" : "  · " + t.note);
+                    recent.Add(new KeyValuePair<long, string>(ticks, tl));
+                }
+            }
+            recent.Sort(delegate(KeyValuePair<long, string> a, KeyValuePair<long, string> b) { return b.Key.CompareTo(a.Key); });
+            if (recent.Count == 0)
             {
                 DrawKit.Left(g, "期初基准 " + (string.IsNullOrEmpty(portfolio.openingDate) ? "—" : portfolio.openingDate) + " · 暂无交易流水", f12, p.muted, x + 20, y + 536, w - 40, 20, true);
             }
             else
             {
-                for (int i = 0; i < trades.Count && i < 3; i++)
+                for (int i = 0; i < recent.Count && i < 3; i++)
                 {
-                    TradeRecord t = trades[i];
-                    string line = t.date + "  " + TradeTypeName(t.type) + "  " + (t.type == "calibrate" ? ("校准 ¥" + t.amount.ToString("N2", CultureInfo.InvariantCulture)) : ("¥" + t.amount.ToString("N2", CultureInfo.InvariantCulture))) + (string.IsNullOrEmpty(t.note) ? "" : "  · " + t.note);
-                    DrawKit.Left(g, line, f12, p.ink2, x + 20, y + 534 + i * 22, w - 40, 20, true);
+                    DrawKit.Left(g, recent[i].Value, f12, p.ink2, x + 20, y + 534 + i * 22, w - 40, 20, true);
                 }
             }
         }
@@ -3340,7 +3403,8 @@ namespace QuantPivot
         {
             if (type == "buy") return "买入/加仓";
             if (type == "sell") return "卖出/减仓";
-            if (type == "dividend") return "分红再投";
+            if (type == "dividend") return "红利再投";
+            if (type == "cashDividend" || type == "cashdividend") return "现金分红";
             if (type == "calibrate") return "校准持仓";
             return type ?? "";
         }
@@ -3521,12 +3585,12 @@ namespace QuantPivot
                     DrawKit.Left(g, "盘中估算", f11, p.muted, hx + 16, sy + 78, 80, 18, false);
                     DrawKit.Left(g, PctText(ep), f14b, UpDownColor(p, ep), hx + 96, sy + 76, 100, 22, false);
                     DrawKit.Left(g, fr == null ? "等待下一次刷新" : BasisText(fr, pf), f11, p.muted, hx + 180, sy + 78, rightW - 250, 20, true);
-                    DrawKit.Left(g, "盘中估算按持仓金额 × 估算涨跌幅计算，非官方净值。", f11, p.muted, hx + 16, sy + 106, rightW - 80, 18, true);
+                    DrawKit.Left(g, "盘中估算，非官方净值。", f11, p.muted, hx + 16, sy + 106, rightW - 80, 18, true);
                 }
                 else
                 {
                     DrawKit.Left(g, "未加入持仓", f13b, p.ink, hx + 16, sy + 12, 200, 22, false);
-                    DrawKit.Left(g, "加入后可查看持仓金额、收益与穿透明细", f12, p.muted, hx + 16, sy + 42, rightW - 80, 20, true);
+                    DrawKit.Left(g, "加入后查看持仓金额与收益", f12, p.muted, hx + 16, sy + 42, rightW - 80, 20, true);
                     DrawBtn(g, p, "加入持仓", hx + 16, sy + 78, 88, 32, "accent", "quote_add_fund", activeItem.code);
                 }
             }
@@ -4080,31 +4144,32 @@ namespace QuantPivot
             DrawKit.Card(g, p, x, y, sw, cardBackupH);
             DrawKit.Left(g, "数据安全", f15b, p.ink, x + 20, y + 14, 130, 24, false);
             ry = y + 46;
-            DrawSettingRow(g, p, x, ry, sw, "本地备份", QpBackupService.LastBackupText() + " · 含持仓/自选/计划/账本", "备份", "set_backup", "");
+            DrawSettingRow(g, p, x, ry, sw, "本地备份", QpBackupService.LastBackupText(), "备份", "set_backup", "");
 
             y += cardBackupH + gap;
             float cardSyncH = 46f + 2 * rowH + 14f;
             DrawKit.Card(g, p, x, y, sw, cardSyncH);
             DrawKit.Left(g, "手机同步", f15b, p.ink, x + 20, y + 14, 160, 24, false);
             ry = y + 46;
-            int syncTrades = portfolio.trades == null ? 0 : portfolio.trades.Count;
-            string syncBrief = QpSyncEngine.LastSyncText() + " · 持仓 " + pstate.ActiveFunds.Count + " 只 · 流水 " + syncTrades + " 笔";
+            int syncTrades = (portfolio.trades == null ? 0 : portfolio.trades.Count) + (portfolio.openings == null ? 0 : portfolio.openings.Count);
+            string syncBrief = QpSyncEngine.LastSyncText() + " · 持仓 " + pstate.ActiveFunds.Count + " 只 · 流水 " + syncTrades + " 条（含期初建仓）";
             DrawSettingRow(g, p, x, ry, sw, "局域网同步", syncBrief, "打开", "phone_sync", ""); ry += rowH;
-            DrawSettingRow(g, p, x, ry, sw, "同步范围", "账本/目标/规则/自选 · 不含 API Key 与缓存", "", "", "");
+            DrawSettingRow(g, p, x, ry, sw, "同步范围", "账本 / 目标 / 规则 / 自选", "", "", "");
             y += cardSyncH + gap;
-            float cardInsightH = 46f + 2 * rowH + 14f;
+            float cardInsightH = 46f + 3 * rowH + 14f;
             DrawKit.Card(g, p, x, y, sw, cardInsightH);
             DrawKit.Left(g, "数据质量与成本", f15b, p.ink, x + 20, y + 14, 180, 24, false);
             ry = y + 46;
             string qBrief = snapshot == null ? "等待行情快照" : ("完整度 " + snapshot.dataComplete + "/5" + (snapshot.quality == null ? "" : " · 质量 " + snapshot.quality.score + "分 " + snapshot.quality.level) + (planResult == null ? "" : " · 审计 " + planResult.dataStatus));
-            DrawSettingRow(g, p, x, ry, sw, "数据质量中心", qBrief + " · 缺失项/K线覆盖/穿透集中度", "查看", "quality_open", ""); ry += rowH;
+            DrawSettingRow(g, p, x, ry, sw, "数据质量中心", qBrief, "查看", "quality_open", ""); ry += rowH;
             string cBrief = "赎回费阶梯 · 今日预估费用" + ((planConfig != null && planConfig.feeGuardDays > 0) ? " · 持有保护开启" : " · 仅提示赎回费");
-            DrawSettingRow(g, p, x, ry, sw, "成本看板", cBrief, "查看", "cost_open", "");
+            DrawSettingRow(g, p, x, ry, sw, "成本看板", cBrief, "查看", "cost_open", ""); ry += rowH;
+            DrawSettingRow(g, p, x, ry, sw, "场内交易费用估算", "股票 / 场内 ETF", "计算", "exch_fee_open", "");
             y += cardInsightH + gap;
             float card5H = 46f + rowH + 14f;
             DrawKit.Card(g, p, x, y, sw, card5H);
             DrawKit.Left(g, "关于", f15b, p.ink, x + 20, y + 14, 100, 24, false);
-            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v3.7.0 · 行情/资讯/持仓/量化/回测样本外/数据质量/成本/手机同步，不自动交易", "", "", "");
+            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v3.7.1 · 本机运行，不自动交易", "", "", "");
             return y + card5H;
         }
 
