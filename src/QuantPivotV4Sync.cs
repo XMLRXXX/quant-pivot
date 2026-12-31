@@ -47,7 +47,7 @@ namespace QuantPivot
             PlanConfig pcfg = PlanStore.LoadConfig(pdata);
             List<WatchItem> wl = WatchStore.Load();
             Dictionary<string, object> state = new Dictionary<string, object>();
-            state["appVersion"] = "desktop-3.6.0";
+            state["appVersion"] = "desktop-3.6.1";
             state["exportedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             state["config"] = ParseDict(Api.Serialize(cfg));
             state["portfolio"] = ParseDict(Api.Serialize(pdata));
@@ -74,6 +74,22 @@ namespace QuantPivot
             root["savedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             root["data"] = state;
             WriteUtf8(BaseFilePath, Api.Serialize(root));
+        }
+
+        public static string LastSyncText()
+        {
+            try
+            {
+                if (!File.Exists(BaseFilePath)) return "尚未同步";
+                Dictionary<string, object> root = ParseDict(File.ReadAllText(BaseFilePath, Encoding.UTF8));
+                if (root == null || !root.ContainsKey("savedAt")) return "尚未同步";
+                string raw = Convert.ToString(root["savedAt"]);
+                DateTime dt;
+                if (DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out dt))
+                    return "上次同步 " + dt.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+                return string.IsNullOrEmpty(raw) ? "尚未同步" : ("上次同步 " + raw);
+            }
+            catch { return "同步记录不可读"; }
         }
 
         public static void WriteUtf8(string path, string text)
@@ -144,7 +160,7 @@ namespace QuantPivot
 
             List<object> mWl = MergeWatchList(dWl, pWl, bWl, preferDesktop, r);
 
-            r.merged["appVersion"] = "desktop-3.6.0";
+            r.merged["appVersion"] = "desktop-3.6.1";
             r.merged["exportedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             r.merged["config"] = GetDict(desktop, "config") ?? new Dictionary<string, object>();
             r.merged["portfolio"] = mPf;

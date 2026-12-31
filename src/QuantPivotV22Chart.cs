@@ -1000,6 +1000,7 @@ namespace QuantPivot
             items.Add(Cmd("今日操作单 / 精确买卖金额", "plan"));
             items.Add(Cmd("信号中心 / 量化扫描", "plan_signals"));
             items.Add(Cmd("策略回测（沪深300）", "plan_backtest"));
+            items.Add(Cmd("手机同步（局域网连接手机）", "sync"));
             items.Add(Cmd("美股行情（纳指100 / 标普500 / 道指）", "us"));
             items.Add(Cmd("涨停 / 跌停池与涨跌分布", "limit"));
             items.Add(Cmd("刷新行情与资讯", "refresh"));

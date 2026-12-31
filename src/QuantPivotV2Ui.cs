@@ -1151,6 +1151,30 @@ namespace QuantPivot
             Invalidate();
         }
 
+        void OpenPhoneSyncDialog()
+        {
+            using (PhoneSyncForm f = new PhoneSyncForm())
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    config = ConfigStore.Load();
+                    portfolio = PortfolioStore.LoadOrMigrate(config);
+                    pstate = PortfolioStore.BuildState(portfolio);
+                    PortfolioStore.SyncConfig(portfolio, config, pstate);
+                    watchlist = WatchStore.Load();
+                    planConfig = PlanStore.LoadConfig(portfolio);
+                    planResult = null;
+                    ApplyTheme();
+                    wake.Set();
+                    StartPlanBuild(true);
+                    ShowToast("手机同步完成，账本已刷新");
+                }
+                catch (Exception ex) { ShowToast("同步后刷新失败：" + ex.Message); }
+                Invalidate();
+            }
+        }
+
         void ShowToast(string text)
         {
             toast = text ?? "";
@@ -1257,6 +1281,7 @@ namespace QuantPivot
                     else if (dlg.Command == "refresh") { wake.Set(); RequestNewsRefresh(); ShowToast("已请求刷新"); }
                     else if (dlg.Command == "us") { GoPage(1); quoteListTab = "us"; StartUsFetch(); V22HandleAction("select_us", "NDX"); }
                     else if (dlg.Command == "limit") { V22OpenLimitPool(); }
+                    else if (dlg.Command == "sync") { OpenPhoneSyncDialog(); }
                     return;
                 }
                 if (dlg.TradeCode.Length == 6 && (dlg.TradeSide == "buy" || dlg.TradeSide == "sell"))
@@ -1591,6 +1616,11 @@ namespace QuantPivot
             {
                 V3EnsureForwardStats(true);
                 ShowToast(forwardLoading ? "正在重算规则前向统计…" : "正在刷新规则前向统计…");
+                return;
+            }
+            if (action == "phone_sync")
+            {
+                OpenPhoneSyncDialog();
                 return;
             }
             if (action == "set_backup")
@@ -2190,7 +2220,7 @@ namespace QuantPivot
                 }
             }
             DrawKit.Left(g, "枢机", f15b, p.ink, 58, 14, 120, 22, false);
-            DrawKit.Left(g, "QuantPivot v3.6", f10, p.muted, 58, 35, 120, 16, false);
+            DrawKit.Left(g, "QuantPivot v3.6.1", f10, p.muted, 58, 35, 150, 16, false);
 
             string[] nav = { "总览", "行情", "持仓", "复盘", "操作", "资讯", "设置" };
             int[] navTargets = { 0, 1, 2, 3, 4, 5, 6 };
@@ -4051,6 +4081,15 @@ namespace QuantPivot
             DrawSettingRow(g, p, x, ry, sw, "本地备份", QpBackupService.LastBackupText() + " · 含持仓/自选/计划/账本", "备份", "set_backup", "");
 
             y += cardBackupH + gap;
+            float cardSyncH = 46f + 2 * rowH + 14f;
+            DrawKit.Card(g, p, x, y, sw, cardSyncH);
+            DrawKit.Left(g, "手机同步", f15b, p.ink, x + 20, y + 14, 160, 24, false);
+            ry = y + 46;
+            int syncTrades = portfolio.trades == null ? 0 : portfolio.trades.Count;
+            string syncBrief = QpSyncEngine.LastSyncText() + " · 持仓 " + pstate.ActiveFunds.Count + " 只 · 流水 " + syncTrades + " 笔";
+            DrawSettingRow(g, p, x, ry, sw, "局域网同步", syncBrief, "打开", "phone_sync", ""); ry += rowH;
+            DrawSettingRow(g, p, x, ry, sw, "同步范围", "账本/目标/规则/自选 · 不含 API Key 与缓存", "", "", "");
+            y += cardSyncH + gap;
             float cardInsightH = 46f + 2 * rowH + 14f;
             DrawKit.Card(g, p, x, y, sw, cardInsightH);
             DrawKit.Left(g, "数据质量与成本", f15b, p.ink, x + 20, y + 14, 180, 24, false);
@@ -4063,7 +4102,7 @@ namespace QuantPivot
             float card5H = 46f + rowH + 14f;
             DrawKit.Card(g, p, x, y, sw, card5H);
             DrawKit.Left(g, "关于", f15b, p.ink, x + 20, y + 14, 100, 24, false);
-            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v3.6.0 · 行情/资讯/持仓/量化/回测样本外/数据质量/成本/手机同步，不自动交易", "", "", "");
+            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v3.6.1 · 行情/资讯/持仓/量化/回测样本外/数据质量/成本/手机同步，不自动交易", "", "", "");
             return y + card5H;
         }
 
