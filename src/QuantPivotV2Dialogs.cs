@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
+using System.Text;
 using System.Windows.Forms;
 
 namespace QuantPivot
@@ -9,38 +11,162 @@ namespace QuantPivot
     class DialogBase : Form
     {
         protected Palette P;
+        protected float K;
         protected Font BaseFont;
         protected Font BoldFont;
+        protected Font TitleFont;
+        protected Font SubFont;
+        protected Font SectionFont;
+        protected Panel head;
+        protected QpCardPanel body;
+        readonly Label headTitle;
+        readonly Label headSub;
+
+        protected int S(int logical) { return UiTheme.S(logical, K); }
+        protected Point Pt(int x, int y) { return new Point(S(x), S(y)); }
+        protected Size Sz(int w, int h) { return new Size(S(w), S(h)); }
+        protected void SetLogicalClientSize(int w, int h) { ResizeDialog(w, h); }
+        protected int FooterY { get { return ClientSize.Height - S(52); } }
 
         public DialogBase(string title, int w, int h, AppConfig cfg)
         {
             P = UiTheme.Resolve(cfg);
-            Text = title;
-            ClientSize = new Size(w, h);
+            K = UiTheme.DpiScale(this);
+            Text = title ?? "";
+            BaseFont = UiTheme.Px(13f, FontStyle.Regular, K);
+            BoldFont = UiTheme.Px(13f, FontStyle.Bold, K);
+            TitleFont = UiTheme.Px(17f, FontStyle.Bold, K);
+            SubFont = UiTheme.Px(11.5f, FontStyle.Regular, K);
+            SectionFont = UiTheme.Px(12.5f, FontStyle.Bold, K);
+            AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
-            BackColor = P.card;
+            BackColor = P.page;
             ForeColor = P.ink;
-            AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96f, 96f);
-            BaseFont = new Font(UiTheme.FontName, 9.5f, FontStyle.Regular, GraphicsUnit.Point);
-            BoldFont = new Font(UiTheme.FontName, 9.5f, FontStyle.Bold, GraphicsUnit.Point);
             Font = BaseFont;
+            DoubleBuffered = true;
+            ClientSize = Sz(w, h);
+
+            head = new Panel();
+            head.BackColor = P.card;
+            head.Location = Pt(0, 0);
+            head.Size = Sz(w, 72);
+            head.Paint += delegate(object s, PaintEventArgs e)
+            {
+                Graphics hg = e.Graphics;
+                hg.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (System.Drawing.Drawing2D.LinearGradientBrush hb = new System.Drawing.Drawing2D.LinearGradientBrush(
+                    new Rectangle(0, 0, Math.Max(2, head.Width), Math.Max(2, head.Height)),
+                    P.card, P.dark ? UiTheme.Mix(P.card, P.accent, 0.04f) : UiTheme.Mix(P.card, P.accent, 0.02f), System.Drawing.Drawing2D.LinearGradientMode.Vertical))
+                    hg.FillRectangle(hb, 0, 0, head.Width, head.Height);
+                using (System.Drawing.Drawing2D.LinearGradientBrush tb = new System.Drawing.Drawing2D.LinearGradientBrush(
+                    new Rectangle(0, 0, Math.Max(2, head.Width), 4),
+                    Color.FromArgb(235, P.accent), Color.FromArgb(0, P.accent2), System.Drawing.Drawing2D.LinearGradientMode.Horizontal))
+                    hg.FillRectangle(tb, 0, 0, head.Width, Math.Max(2, (int)(2.4f * K)));
+                using (System.Drawing.Drawing2D.LinearGradientBrush hr = new System.Drawing.Drawing2D.LinearGradientBrush(
+                    new Rectangle(0, 0, Math.Max(2, head.Width), 2), Color.FromArgb(P.dark ? 60 : 200, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), System.Drawing.Drawing2D.LinearGradientMode.Horizontal))
+                    hg.FillRectangle(hr, 0, Math.Max(0, head.Height - 2), head.Width, 1);
+                using (Pen pen = new Pen(P.line, 1f))
+                    hg.DrawLine(pen, 0, head.Height - 1, head.Width, head.Height - 1);
+            };
+            Controls.Add(head);
+
+            headTitle = new Label();
+            headTitle.Text = title ?? "";
+            headTitle.Font = TitleFont;
+            headTitle.ForeColor = P.ink;
+            headTitle.BackColor = P.card;
+            headTitle.AutoSize = false;
+            headTitle.TextAlign = ContentAlignment.MiddleLeft;
+            headTitle.AutoEllipsis = true;
+            headTitle.Location = Pt(24, 10);
+            headTitle.Size = Sz(w - 48, 34);
+            headTitle.Name = "dlgTitle";
+            head.Controls.Add(headTitle);
+
+            headSub = new Label();
+            headSub.Text = "";
+            headSub.Font = SubFont;
+            headSub.ForeColor = P.muted;
+            headSub.BackColor = P.card;
+            headSub.AutoSize = false;
+            headSub.TextAlign = ContentAlignment.MiddleLeft;
+            headSub.AutoEllipsis = true;
+            headSub.Location = Pt(24, 43);
+            headSub.Size = Sz(w - 48, 22);
+            headSub.Name = "dlgSub";
+            head.Controls.Add(headSub);
+
+            body = new QpCardPanel(P);
+            body.Radius = 18;
+            body.BackColor = P.page;
+            body.Location = Pt(20, 88);
+            body.Size = Sz(w - 40, Math.Max(40, h - 178));
+            Controls.Add(body);
+
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            DrawKit.Ambient(g, P, Math.Max(2, ClientSize.Width), Math.Max(2, ClientSize.Height));
+            int fy = ClientSize.Height - S(76);
+            // frosted footer tray: same family as cards, opaque so child buttons stay crisp
+            using (System.Drawing.Drawing2D.LinearGradientBrush fb = new System.Drawing.Drawing2D.LinearGradientBrush(
+                new RectangleF(0, fy, Math.Max(2, ClientSize.Width), Math.Max(2, S(76))),
+                P.dark ? UiTheme.Mix(P.card, P.accent, 0.03f) : UiTheme.Mix(P.card, P.accent, 0.025f), P.card,
+                System.Drawing.Drawing2D.LinearGradientMode.Vertical))
+                g.FillRectangle(fb, 0, fy, ClientSize.Width, S(76));
+            using (Pen rim = new Pen(Color.FromArgb(P.dark ? 40 : 170, 255, 255, 255), 1f))
+                g.DrawLine(rim, 0, fy + 1, ClientSize.Width, fy + 1);
+            using (Pen pen = new Pen(P.line, 1f)) g.DrawLine(pen, 0, fy, ClientSize.Width, fy);
+        }
+
+        protected void SetSubtitle(string text)
+        {
+            headSub.Text = text ?? "";
+        }
+
+        protected void ResizeDialog(int w, int h)
+        {
+            ClientSize = Sz(w, h);
+            head.Size = Sz(w, 72);
+            headTitle.Width = S(w - 48);
+            headSub.Width = S(w - 48);
+            body.Size = Sz(w - 40, Math.Max(40, h - 178));
+            Invalidate();
+        }
+
+        protected void PlaceFooterRight(Button b, int rightMargin)
+        {
+            b.Location = new Point(ClientSize.Width - S(rightMargin) - b.Width, FooterY);
+        }
+
+        protected void PlaceFooterLeft(Button b, int leftMargin)
+        {
+            b.Location = new Point(S(leftMargin), FooterY);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            UiTheme.ApplyTitleBar(this, P.dark);
         }
 
         protected Label Lbl(string text, int x, int y, int w, int h)
         {
             Label l = new Label();
             l.Text = text; l.AutoSize = false;
-            l.Location = new Point(x, y); l.Size = new Size(w, h);
+            l.Location = Pt(x, y); l.Size = Sz(w, h);
             l.TextAlign = ContentAlignment.MiddleLeft;
             l.ForeColor = P.ink; l.BackColor = P.card;
             l.Font = BaseFont;
-            Controls.Add(l);
+            body.Controls.Add(l);
             return l;
         }
 
@@ -51,109 +177,86 @@ namespace QuantPivot
             return l;
         }
 
-        protected Label Title(string text, int x, int y, int w)
+        protected Label Section(string text, int x, int y, int w)
         {
-            Label l = Lbl(text, x, y, w, 32);
-            l.Font = BoldFont;
+            Label l = Lbl(text, x, y, w, 26);
+            l.Font = SectionFont;
             return l;
         }
 
-        protected TextBox Tb(int x, int y, int w, string text, bool multiline)
+        protected QpText Tb(int x, int y, int w, string text, bool multiline)
         {
-            TextBox t = new TextBox();
-            t.Location = new Point(x, y); t.Size = new Size(w, multiline ? 96 : 28);
-            t.Multiline = multiline;
-            if (multiline) t.ScrollBars = ScrollBars.Vertical;
-            t.Text = text ?? "";
-            t.BorderStyle = BorderStyle.FixedSingle;
-            t.BackColor = P.soft; t.ForeColor = P.ink; t.Font = BaseFont;
-            Controls.Add(t);
+            QpText t = new QpText(P, K, text ?? "", multiline, false);
+            t.Location = Pt(x, y);
+            t.Size = Sz(w, multiline ? 96 : 34);
+            body.Controls.Add(t);
             return t;
         }
 
-        protected NumericUpDown Num(int x, int y, int w, decimal min, decimal max, decimal val, int decimals)
+        protected QpNumBox Num(int x, int y, int w, decimal min, decimal max, decimal val, int decimals)
         {
-            NumericUpDown n = new NumericUpDown();
-            n.Location = new Point(x, y); n.Size = new Size(w, 28);
-            n.Minimum = min; n.Maximum = max; n.DecimalPlaces = decimals;
-            n.Increment = decimals > 0 ? 1m : 100m;
-            if (val < min) val = min;
-            if (val > max) val = max;
-            n.Value = val;
-            n.BackColor = P.soft; n.ForeColor = P.ink; n.Font = BaseFont;
-            Controls.Add(n);
+            QpNumBox n = new QpNumBox(P, K, min, max, val, decimals);
+            n.Location = Pt(x, y); n.Size = Sz(w, 34);
+            body.Controls.Add(n);
             return n;
         }
 
-        protected DateTimePicker DatePicker(int x, int y, int w, string date)
+        protected QpDateBox DatePicker(int x, int y, int w, string date)
         {
-            DateTimePicker d = new DateTimePicker();
-            d.Location = new Point(x, y); d.Size = new Size(w, 28);
-            d.Format = DateTimePickerFormat.Custom;
-            d.CustomFormat = "yyyy-MM-dd";
             DateTime dt;
             if (!DateTime.TryParse(date, out dt)) dt = DateTime.Today;
-            d.Value = dt;
-            d.Font = BaseFont;
-            Controls.Add(d);
+            QpDateBox d = new QpDateBox(P, K, dt);
+            d.Location = Pt(x, y); d.Size = Sz(w, 34);
+            body.Controls.Add(d);
             return d;
         }
 
-        protected ComboBox Combo(int x, int y, int w, string[] items, int select)
+        protected QpCombo Combo(int x, int y, int w, string[] items, int select)
         {
-            ComboBox c = new ComboBox();
-            c.Location = new Point(x, y); c.Size = new Size(w, 28);
-            c.DropDownStyle = ComboBoxStyle.DropDownList;
-            c.FlatStyle = FlatStyle.Flat;
-            c.Items.AddRange(items);
-            c.SelectedIndex = Math.Max(0, Math.Min(items.Length - 1, select));
-            c.BackColor = P.soft; c.ForeColor = P.ink; c.Font = BaseFont;
-            Controls.Add(c);
+            QpCombo c = new QpCombo(P, K);
+            c.Location = Pt(x, y); c.Size = Sz(w, 34);
+            c.SetItems(items, select);
+            body.Controls.Add(c);
             return c;
         }
 
-        protected CheckBox Check(string text, int x, int y, int w, bool value)
+        protected QpCheck Check(string text, int x, int y, int w, bool value)
         {
-            CheckBox c = new CheckBox();
-            c.Text = text; c.AutoSize = false;
-            c.Location = new Point(x, y); c.Size = new Size(w, 26);
-            c.Checked = value;
-            c.ForeColor = P.ink; c.BackColor = P.card; c.Font = BaseFont;
-            Controls.Add(c);
+            QpCheck c = new QpCheck(P, K, text, value);
+            c.Location = Pt(x, y); c.Size = Sz(w, 30);
+            body.Controls.Add(c);
             return c;
+        }
+
+        protected QpCardPanel Frame(int x, int y, int w, int h)
+        {
+            QpCardPanel panel = new QpCardPanel(P);
+            panel.Radius = 10;
+            panel.StrongBorder = true;
+            panel.BackColor = P.card;
+            panel.Location = Pt(x, y);
+            panel.Size = Sz(w, h);
+            body.Controls.Add(panel);
+            return panel;
         }
 
         protected Button Btn(string text, int x, int y, int w, int h, bool primary)
         {
-            Button b = new Button();
-            b.Text = text;
-            b.Location = new Point(x, y); b.Size = new Size(w, h);
-            b.FlatStyle = FlatStyle.Flat;
-            b.FlatAppearance.BorderSize = 0;
+            QpButton b = new QpButton(text, P, primary, false);
+            b.Location = Pt(x, y); b.Size = Sz(w, h);
             b.UseVisualStyleBackColor = false;
-            b.Font = BaseFont;
-            if (primary)
-            {
-                b.BackColor = P.accent; b.ForeColor = Color.White;
-                b.FlatAppearance.MouseOverBackColor = UiTheme.Mix(P.accent, Color.Black, 0.12f);
-                b.FlatAppearance.MouseDownBackColor = UiTheme.Mix(P.accent, Color.Black, 0.22f);
-            }
-            else
-            {
-                b.BackColor = P.soft; b.ForeColor = P.ink;
-                b.FlatAppearance.MouseOverBackColor = UiTheme.Mix(P.soft, P.ink, 0.08f);
-                b.FlatAppearance.MouseDownBackColor = UiTheme.Mix(P.soft, P.ink, 0.16f);
-            }
+            b.Font = BoldFont;
             Controls.Add(b);
             return b;
         }
 
         protected Button DangerBtn(string text, int x, int y, int w, int h)
         {
-            Button b = Btn(text, x, y, w, h, false);
-            b.ForeColor = P.fall;
-            b.BackColor = P.fallSoft;
-            b.FlatAppearance.MouseOverBackColor = UiTheme.Mix(P.fallSoft, P.fall, 0.15f);
+            QpButton b = new QpButton(text, P, false, true);
+            b.Location = Pt(x, y); b.Size = Sz(w, h);
+            b.UseVisualStyleBackColor = false;
+            b.Font = BoldFont;
+            Controls.Add(b);
             return b;
         }
     }
@@ -166,11 +269,11 @@ namespace QuantPivot
         readonly PortfolioData data;
         readonly string code;
         readonly TradeRecord editing;
-        readonly ComboBox typeCombo;
-        readonly DateTimePicker datePicker;
-        readonly NumericUpDown amountNum;
-        readonly NumericUpDown profitNum;
-        readonly TextBox noteBox;
+        readonly QpCombo typeCombo;
+        readonly QpDateBox datePicker;
+        readonly QpNumBox amountNum;
+        readonly QpNumBox profitNum;
+        readonly QpText noteBox;
         readonly Label amountLabel;
         readonly Label profitLabel;
         readonly Label hintLabel;
@@ -193,44 +296,43 @@ namespace QuantPivot
         }
 
         public FundTradeDialog(AppConfig cfg, PortfolioData data, string code, string fundName, string presetType, double presetAmount, TradeRecord editing)
-            : base(editing != null ? "编辑交易" : TradeTitle(presetType), 480, 430, cfg)
+            : base(editing != null ? "编辑交易" : TradeTitle(presetType), 520, 428, cfg)
         {
             this.data = data; this.code = code; this.editing = editing; editMode = editing != null;
             PortfolioState st = PortfolioStore.BuildState(data);
             FundPosition pos = PortfolioStore.GetPosition(st, code);
             currentAmount = pos == null ? 0 : pos.amount;
             double currentProfit = pos == null ? 0 : pos.holdingProfit;
+            SetSubtitle(fundName + " · " + code + " · 当前持仓 " + currentAmount.ToString("N2") + " 元");
 
-            Title(fundName + " · " + code, 20, 14, 440);
-
-            Lbl("类型", 20, 62, 70, 28);
+            Lbl("交易类型", 24, 18, 156, 34);
             int typeIndex = 0;
             string initType = editing != null ? editing.type : presetType;
             for (int i = 0; i < Types.Length; i++) if (Types[i] == initType) typeIndex = i;
-            typeCombo = Combo(96, 62, 200, TypeNames, typeIndex);
+            typeCombo = Combo(190, 18, 228, TypeNames, typeIndex);
             typeCombo.SelectedIndexChanged += delegate { ApplyTypeUi(false); };
 
-            Lbl("日期", 20, 102, 70, 28);
-            datePicker = DatePicker(96, 102, 140, editing != null ? editing.date : DateTime.Today.ToString("yyyy-MM-dd"));
+            Lbl("日期", 24, 58, 156, 34);
+            datePicker = DatePicker(190, 58, 180, editing != null ? editing.date : DateTime.Today.ToString("yyyy-MM-dd"));
 
-            amountLabel = Lbl("金额（元）", 20, 142, 140, 28);
+            amountLabel = Lbl("金额（元）", 24, 98, 156, 34);
             double initAmount = editing != null ? editing.amount : presetAmount;
             if (initAmount < 0) initAmount = 0;
-            amountNum = Num(160, 142, 170, 0m, 1000000000m, (decimal)initAmount, 2);
+            amountNum = Num(190, 98, 228, 0m, 1000000000m, (decimal)initAmount, 2);
 
-            profitLabel = Lbl("校准后持有收益（元）", 20, 182, 150, 28);
+            profitLabel = Lbl("校准后持有收益（元）", 24, 138, 156, 34);
             double initProfit = editing != null ? editing.profit : currentProfit;
-            profitNum = Num(176, 182, 170, -100000000m, 1000000000m, (decimal)initProfit, 2);
+            profitNum = Num(190, 138, 228, -100000000m, 1000000000m, (decimal)initProfit, 2);
 
-            noteLabel = Lbl("备注", 20, 226, 70, 28);
-            noteBox = Tb(96, 226, 360, editing != null ? editing.note : "", false);
+            noteLabel = Lbl("备注", 24, 138, 156, 34);
+            noteBox = Tb(190, 138, 266, editing != null ? editing.note : "", false);
 
-            hintLabel = LblMuted("当前持仓 " + currentAmount.ToString("N2") + " 元", 20, 270, 440, 22);
-            errLabel = Lbl("", 20, 300, 440, 40);
+            hintLabel = LblMuted("", 24, 178, 432, 24);
+            errLabel = Lbl("", 24, 206, 432, 26);
             errLabel.ForeColor = P.rise; errLabel.Font = BaseFont;
 
-            saveBtn = Btn("保存", 250, 366, 96, 34, true);
-            cancelBtn = Btn("取消", 360, 366, 96, 34, false);
+            saveBtn = Btn("保存", 380, 376, 110, 36, true);
+            cancelBtn = Btn("取消", 274, 376, 96, 36, false);
             saveBtn.Click += delegate { OnSave(errLabel); };
             cancelBtn.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             AcceptButton = saveBtn; CancelButton = cancelBtn;
@@ -265,13 +367,15 @@ namespace QuantPivot
             else profitLabel.Text = "校准后持有收益（元）";
 
             // 非「校准」时收起持有收益输入，弹窗相应变紧凑
-            int noteY = cal ? 226 : 190;
-            noteLabel.Location = new Point(20, noteY); noteBox.Location = new Point(96, noteY);
-            hintLabel.Location = new Point(20, cal ? 270 : 236);
-            errLabel.Location = new Point(20, cal ? 300 : 264);
-            int btnY = cal ? 366 : 334;
-            saveBtn.Location = new Point(250, btnY); cancelBtn.Location = new Point(360, btnY);
-            ClientSize = new Size(480, cal ? 430 : 390);
+            int noteY = cal ? 178 : 138;
+            noteLabel.Location = Pt(24, noteY); noteBox.Location = Pt(190, noteY);
+            int hintY = noteY + 40;
+            hintLabel.Location = Pt(24, hintY);
+            hintLabel.Text = "当前持仓 " + currentAmount.ToString("N2") + " 元";
+            errLabel.Location = Pt(24, hintY + 28);
+            ResizeDialog(520, cal ? 468 : 428);
+            PlaceFooterRight(saveBtn, 20);
+            PlaceFooterRight(cancelBtn, 140);
         }
 
         double BuildStateProfit()
@@ -319,47 +423,48 @@ namespace QuantPivot
         readonly PortfolioData data;
         readonly string code;
         readonly Action afterChange;
-        readonly ListView list;
+        readonly QpDataTable list;
         readonly Label emptyLabel;
         readonly Button editBtn;
         readonly Button delBtn;
 
         public TradeHistoryDialog(AppConfig cfg, PortfolioData data, string code, string fundName, Action afterChange)
-            : base("交易记录 · " + fundName, 780, 480, cfg)
+            : base("交易记录", 820, 544, cfg)
         {
             this.data = data; this.code = code; this.afterChange = afterChange;
-            Title(fundName + " · " + code, 20, 12, 740);
+            SetSubtitle(fundName + " · " + code + " · 买入/卖出/分红/校准流水");
 
-            list = new ListView();
-            list.Location = new Point(20, 54); list.Size = new Size(740, 320);
-            list.View = View.Details; list.FullRowSelect = true; list.MultiSelect = false;
-            list.HideSelection = false;
-            list.BorderStyle = BorderStyle.FixedSingle;
-            list.BackColor = P.card; list.ForeColor = P.ink; list.Font = BaseFont;
-            list.Columns.Add("日期", 112);
-            list.Columns.Add("类型", 96);
-            list.Columns.Add("金额（元）", 116, HorizontalAlignment.Right);
-            list.Columns.Add("持有收益（元）", 150, HorizontalAlignment.Right);
-            list.Columns.Add("备注", 240);
-            list.DoubleClick += delegate { EditSelected(); };
+            QpCardPanel frame = Frame(16, 16, 748, 300);
+            list = new QpDataTable(P, K);
+            list.Location = new Point(S(1), S(1)); list.Size = new Size(S(746), S(298));
+            list.SetRowHeight(S(34));
+            list.RowDoubleClick += delegate { EditSelected(); };
             list.SelectedIndexChanged += delegate { UpdateButtons(); };
-            Controls.Add(list);
+            list.Columns.Add(new QpTableColumn("日期", S(112), HorizontalAlignment.Left));
+            list.Columns.Add(new QpTableColumn("类型", S(96), HorizontalAlignment.Left));
+            list.Columns.Add(new QpTableColumn("金额（元）", S(116), HorizontalAlignment.Right));
+            list.Columns.Add(new QpTableColumn("持有收益（元）", S(150), HorizontalAlignment.Right));
+            list.Columns.Add(new QpTableColumn("备注", S(270), HorizontalAlignment.Left));
+            frame.Controls.Add(list);
 
-            emptyLabel = LblMuted("暂无交易记录", 20, 384, 300, 24);
+            emptyLabel = LblMuted("暂无交易记录", 20, 326, 400, 24);
 
-            editBtn = Btn("编辑选中", 20, 420, 96, 34, false);
-            delBtn = DangerBtn("删除选中", 126, 420, 96, 34);
-            Button close = Btn("关闭", 624, 420, 100, 34, true);
+            editBtn = Btn("编辑选中", 0, 0, 104, 36, false);
+            delBtn = DangerBtn("删除选中", 0, 0, 104, 36);
+            Button close = Btn("关闭", 0, 0, 96, 36, true);
             editBtn.Click += delegate { EditSelected(); };
             delBtn.Click += delegate { DeleteSelected(); };
             close.Click += delegate { DialogResult = DialogResult.OK; Close(); };
             CancelButton = close;
+            PlaceFooterLeft(editBtn, 24);
+            PlaceFooterLeft(delBtn, 138);
+            PlaceFooterRight(close, 20);
             RefreshList();
         }
 
         void UpdateButtons()
         {
-            bool has = list.SelectedItems.Count > 0;
+            bool has = list.SelectedIndex >= 0;
             editBtn.Enabled = has;
             delBtn.Enabled = has;
         }
@@ -375,7 +480,8 @@ namespace QuantPivot
 
         void RefreshList()
         {
-            list.Items.Clear();
+            list.Rows.Clear();
+            list.SelectedIndex = -1;
             List<TradeRecord> rows = new List<TradeRecord>();
             foreach (TradeRecord t in data.trades)
                 if (t != null && t.code == code) rows.Add(t);
@@ -387,22 +493,25 @@ namespace QuantPivot
             });
             foreach (TradeRecord t in rows)
             {
-                ListViewItem it = new ListViewItem(t.date ?? "");
-                it.SubItems.Add(TypeName(t.type));
-                it.SubItems.Add(t.amount.ToString("N2"));
-                it.SubItems.Add(t.type == "calibrate" ? t.profit.ToString("N2") : "—");
-                it.SubItems.Add(t.note ?? "");
-                it.Tag = t.id;
-                list.Items.Add(it);
+                QpTableRow row = new QpTableRow();
+                row.Cells = new string[] {
+                    t.date ?? "", TypeName(t.type), t.amount.ToString("N2"),
+                    t.type == "calibrate" ? t.profit.ToString("N2") : "—", t.note ?? ""
+                };
+                row.Tag = t.id;
+                list.Rows.Add(row);
             }
+            list.UpdateScrollSize();
+            list.Invalidate();
             emptyLabel.Visible = rows.Count == 0;
             UpdateButtons();
         }
 
         TradeRecord SelectedTrade()
         {
-            if (list.SelectedItems.Count == 0) return null;
-            string id = Convert.ToString(list.SelectedItems[0].Tag);
+            int idx = list.SelectedIndex;
+            if (idx < 0 || idx >= list.Rows.Count) return null;
+            string id = Convert.ToString(list.Rows[idx].Tag);
             return PortfolioStore.FindTrade(data, id);
         }
 
@@ -423,10 +532,180 @@ namespace QuantPivot
         {
             TradeRecord t = SelectedTrade();
             if (t == null) return;
-            if (MessageBox.Show(this, "删除这条交易记录？持仓将按剩余流水重新计算。", "枢机", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            if (!ConfirmDialog.Ask(this, ConfigStore.Load(), "删除交易记录", "删除这条交易记录？\n持仓将按剩余流水重新计算。", "删除", true)) return;
             data.trades.Remove(t);
             if (afterChange != null) afterChange();
             RefreshList();
+        }
+    }
+
+    // ======================= plan revision history (v3.1) =======================
+
+    class PlanHistoryDialog : DialogBase
+    {
+        readonly List<QpLedgerRecord> records = new List<QpLedgerRecord>();
+        readonly QpDataTable list;
+        readonly Label emptyLabel;
+        readonly Label detail;
+
+        public PlanHistoryDialog(AppConfig cfg)
+            : base("操作单修订历史", 860, 660, cfg)
+        {
+            SetSubtitle("操作单修订账本 · 仅追加 · 记录每次重算、确认与已提交快照");
+            records = QpPlanLedger.LoadRecords();
+            records.Reverse();
+
+            QpCardPanel frame = Frame(16, 16, 828, 214);
+            list = new QpDataTable(P, K);
+            list.Location = new Point(S(1), S(1)); list.Size = new Size(S(826), S(212));
+            list.SetRowHeight(S(34));
+            list.SelectedIndexChanged += delegate { UpdateDetail(); };
+            list.Columns.Add(new QpTableColumn("日期", S(112), HorizontalAlignment.Left));
+            list.Columns.Add(new QpTableColumn("修订", S(60), HorizontalAlignment.Left));
+            list.Columns.Add(new QpTableColumn("生成", S(92), HorizontalAlignment.Left));
+            list.Columns.Add(new QpTableColumn("档位", S(64), HorizontalAlignment.Left));
+            list.Columns.Add(new QpTableColumn("数据", S(74), HorizontalAlignment.Left));
+            list.Columns.Add(new QpTableColumn("执行", S(190), HorizontalAlignment.Left));
+            list.Columns.Add(new QpTableColumn("预算(元)", S(92), HorizontalAlignment.Right));
+            list.Columns.Add(new QpTableColumn("动作", S(142), HorizontalAlignment.Left));
+            frame.Controls.Add(list);
+
+            emptyLabel = LblMuted("暂无修订记录：在「操作」页生成操作单后会自动写入账本。", 32, 112, 780, 26);
+            emptyLabel.Visible = records.Count == 0;
+
+            QpCardPanel detailFrame = Frame(16, 242, 828, 224);
+            detail = new Label();
+            detail.AutoSize = false;
+            detail.Location = Pt(12, 10);
+            detail.Size = Sz(804, 204);
+            detail.BackColor = P.card;
+            detail.ForeColor = P.ink2;
+            detail.Font = BaseFont;
+            detail.TextAlign = ContentAlignment.TopLeft;
+            detail.Text = "选择一条修订查看详情";
+            detailFrame.Controls.Add(detail);
+
+            Button openDir = Btn("打开账本目录", 0, 0, 116, 36, false);
+            Button close = Btn("关闭", 0, 0, 96, 36, true);
+            openDir.Click += delegate
+            {
+                try
+                {
+                    Directory.CreateDirectory(QpPlanLedger.LedgerDir);
+                    System.Diagnostics.Process.Start("explorer.exe", "\"" + QpPlanLedger.LedgerDir + "\"");
+                }
+                catch { }
+            };
+            close.Click += delegate { DialogResult = DialogResult.OK; Close(); };
+            CancelButton = close;
+            PlaceFooterLeft(openDir, 24);
+            PlaceFooterRight(close, 20);
+            RefreshList();
+        }
+
+        void RefreshList()
+        {
+            list.Rows.Clear();
+            list.SelectedIndex = -1;
+            foreach (QpLedgerRecord rec in records)
+            {
+                int ok = 0, pre = 0, locked = 0, blocked = rec.blockedOrders == null ? 0 : rec.blockedOrders.Count;
+                if (rec.orders != null)
+                {
+                    foreach (PlanOrder o in rec.orders)
+                    {
+                        if (o == null) continue;
+                        if (o.status == "ok") ok++;
+                        else if (o.status == "preschedule") pre++;
+                        else if (o.status == "locked") locked++;
+                    }
+                }
+                QpTableRow row = new QpTableRow();
+                string gen = rec.generatedAt ?? "";
+                if (gen.Length >= 19) gen = gen.Substring(11, 8);
+                string act = string.IsNullOrEmpty(rec.action) ? (string.IsNullOrEmpty(rec.noTradeReason) ? "—" : rec.noTradeReason) : rec.action;
+                if (!string.IsNullOrEmpty(rec.submittedAt)) act = "已提交 · " + act;
+                row.Cells = new string[] {
+                    rec.date ?? "", "r" + rec.revision.ToString(CultureInfo.InvariantCulture), gen,
+                    string.IsNullOrEmpty(rec.band) ? "—" : rec.band,
+                    string.IsNullOrEmpty(rec.dataStatus) ? "—" : rec.dataStatus,
+                    "可执行" + ok + " · 预排" + pre + (locked > 0 ? " · 冻" + locked : "") + (blocked > 0 ? " · 阻" + blocked : ""),
+                    rec.buyBudget.ToString("N2", CultureInfo.InvariantCulture),
+                    act
+                };
+                row.Tag = rec;
+                list.Rows.Add(row);
+            }
+            list.UpdateScrollSize();
+            list.Invalidate();
+            if (list.Rows.Count > 0) list.SelectedIndex = 0;
+            UpdateDetail();
+        }
+
+        void UpdateDetail()
+        {
+            int idx = list.SelectedIndex;
+            if (idx < 0 || idx >= list.Rows.Count)
+            {
+                detail.Text = "选择一条修订查看详情";
+                return;
+            }
+            QpLedgerRecord rec = list.Rows[idx].Tag as QpLedgerRecord;
+            if (rec == null) { detail.Text = "选择一条修订查看详情"; return; }
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine(rec.date + " · 修订 r" + rec.revision.ToString(CultureInfo.InvariantCulture)
+                + " · 生成 " + (rec.generatedAt ?? "—") + " · 落账 " + (rec.savedAt ?? "—"));
+            sb.AppendLine("档位 " + (string.IsNullOrEmpty(rec.band) ? "—" : rec.band)
+                + " · 目标权益 " + (rec.targetRatio * 100).ToString("F0", CultureInfo.InvariantCulture) + "%"
+                + " · 预算 ¥" + rec.buyBudget.ToString("N2", CultureInfo.InvariantCulture)
+                + " · 数据 " + (string.IsNullOrEmpty(rec.dataStatus) ? "—" : rec.dataStatus)
+                + " · " + (string.IsNullOrEmpty(rec.windowStatus) ? "—" : rec.windowStatus));
+            if (rec.orders != null && rec.orders.Count > 0)
+            {
+                sb.Append("计划单：");
+                int shown = 0;
+                foreach (PlanOrder o in rec.orders)
+                {
+                    if (o == null) continue;
+                    if (shown >= 4) { sb.Append("；…"); break; }
+                    if (shown > 0) sb.Append("；");
+                    string stt = o.status == "ok" ? "可执行" : (o.status == "preschedule" ? "预排" : (o.status == "locked" ? "冻结" : (o.status == "review" ? "复核" : (string.IsNullOrEmpty(o.status) ? "—" : o.status))));
+                    sb.Append((o.side == "sell" ? "卖" : "买") + " " + o.code + " ¥" + o.amount.ToString("N2", CultureInfo.InvariantCulture) + "（" + stt + "）");
+                    shown++;
+                }
+                sb.AppendLine();
+            }
+            if (rec.blockedOrders != null && rec.blockedOrders.Count > 0)
+            {
+                sb.Append("未通过：");
+                int shown = 0;
+                foreach (PlanOrder o in rec.blockedOrders)
+                {
+                    if (o == null) continue;
+                    if (shown >= 2) { sb.Append("；…"); break; }
+                    if (shown > 0) sb.Append("；");
+                    string gate = string.IsNullOrEmpty(o.gate) ? "" : "[" + o.gate + "] ";
+                    sb.Append(o.code + " " + gate + (string.IsNullOrEmpty(o.blockReason) ? o.reason : o.blockReason));
+                    shown++;
+                }
+                sb.AppendLine();
+            }
+            if (!string.IsNullOrEmpty(rec.noTradeReason)) sb.AppendLine("不交易原因：" + rec.noTradeReason);
+            if (!string.IsNullOrEmpty(rec.submittedAt)) sb.AppendLine("已提交标记：" + rec.submittedAt);
+            if (rec.notices != null && rec.notices.Count > 0)
+            {
+                sb.Append("提示：");
+                int shown = 0;
+                foreach (string n in rec.notices)
+                {
+                    if (string.IsNullOrEmpty(n)) continue;
+                    if (shown >= 2) { sb.Append("；…"); break; }
+                    if (shown > 0) sb.Append("；");
+                    sb.Append(n);
+                    shown++;
+                }
+            }
+            detail.Text = sb.ToString().TrimEnd();
         }
     }
 
@@ -436,12 +715,13 @@ namespace QuantPivot
     {
         readonly PortfolioData data;
         readonly Action afterAdded;
-        readonly TextBox searchBox;
-        readonly ListBox resultList;
+        readonly QpText searchBox;
+        readonly QpListBox resultList;
         readonly Label selectedLabel;
-        readonly TextBox groupBox;
-        readonly NumericUpDown amountNum, profitNum, yestNum;
-        readonly DateTimePicker datePicker;
+        readonly QpText groupBox;
+        readonly Label listHint;
+        readonly QpNumBox amountNum, profitNum, yestNum;
+        readonly QpDateBox datePicker;
         readonly Label errLabel;
         readonly List<SearchItem> results = new List<SearchItem>();
         SearchItem presetItem;
@@ -461,52 +741,67 @@ namespace QuantPivot
         }
 
         public FundAddDialog(AppConfig cfg, PortfolioData data, SearchItem preselect, Action afterAdded)
-            : base("添加持仓基金", 560, 610, cfg)
+            : base("添加持仓基金", 640, 654, cfg)
         {
             this.data = data; this.afterAdded = afterAdded;
             presetItem = preselect;
-            Title("添加持仓基金", 20, 12, 500);
+            SetSubtitle("搜索场外基金或 ETF，填写初始持仓与基准日期");
 
-            searchBox = Tb(20, 54, 410, "", false);
-            Button searchBtn = Btn("搜索", 440, 54, 96, 28, true);
+            searchBox = Tb(20, 18, 458, "", false);
+            QpButton searchBtn = new QpButton("搜索", P, false, false);
+            searchBtn.Location = Pt(488, 18); searchBtn.Size = Sz(92, 34);
+            searchBtn.Font = BoldFont;
             searchBtn.Click += delegate { DoSearch(); };
+            body.Controls.Add(searchBtn);
             searchBox.KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoSearch(); } };
 
-            LblMuted("支持场外基金、ETF（搜索代码或名称）", 20, 86, 500, 24);
-            resultList = new ListBox();
-            resultList.Location = new Point(20, 114); resultList.Size = new Size(516, 148);
-            resultList.BackColor = P.soft; resultList.ForeColor = P.ink; resultList.Font = BaseFont;
-            resultList.BorderStyle = BorderStyle.FixedSingle;
+            LblMuted("支持场外基金、ETF（输入代码或名称）", 20, 58, 560, 22);
+            QpCardPanel frame = Frame(20, 84, 560, 160);
+            resultList = new QpListBox(P, K);
+            resultList.Location = new Point(S(1), S(1)); resultList.Size = new Size(S(558), S(158));
             resultList.SelectedIndexChanged += delegate { UpdateSelected(); };
-            Controls.Add(resultList);
+            frame.Controls.Add(resultList);
+            listHint = LblMuted("输入基金名称或代码后点击搜索", 40, 150, 360, 24);
+            listHint.BringToFront();
 
-            selectedLabel = Lbl("已选：未选择", 20, 272, 516, 26);
-            selectedLabel.ForeColor = P.accent;
+            selectedLabel = Lbl("已选：未选择", 20, 254, 560, 26);
+            selectedLabel.ForeColor = P.ink2;
+            selectedLabel.Font = BoldFont;
 
-            Lbl("分组", 20, 310, 70, 28);
-            groupBox = Tb(96, 310, 180, "其他", false);
-            Lbl("初始金额", 20, 348, 104, 28);
-            amountNum = Num(130, 348, 150, 0m, 1000000000m, 0m, 2);
-            Lbl("持有收益", 20, 386, 104, 28);
-            profitNum = Num(130, 386, 150, -100000000m, 1000000000m, 0m, 2);
-            Lbl("昨日收益", 20, 424, 104, 28);
-            yestNum = Num(130, 424, 150, -100000000m, 1000000000m, 0m, 2);
-            Lbl("基准日期", 20, 462, 104, 28);
-            datePicker = DatePicker(130, 462, 150, DateTime.Today.ToString("yyyy-MM-dd"));
+            Section("初始持仓信息", 20, 288, 300);
 
-            LblMuted("基金按重仓股穿透估算；\r\nETF 按场内实时涨跌估算。", 300, 310, 240, 56);
-            errLabel = Lbl("", 20, 500, 516, 34);
+            Lbl("分组", 20, 318, 80, 34);
+            groupBox = Tb(104, 318, 168, "其他", false);
+            Lbl("初始金额", 312, 318, 84, 34);
+            amountNum = Num(400, 318, 180, 0m, 1000000000m, 0m, 2);
+
+            Lbl("持有收益", 20, 358, 80, 34);
+            profitNum = Num(104, 358, 168, -100000000m, 1000000000m, 0m, 2);
+            Lbl("昨日收益", 312, 358, 84, 34);
+            yestNum = Num(400, 358, 180, -100000000m, 1000000000m, 0m, 2);
+
+            Lbl("基准日期", 20, 398, 80, 34);
+            datePicker = DatePicker(104, 398, 168, DateTime.Today.ToString("yyyy-MM-dd"));
+            LblMuted("基金按重仓股穿透估算；\r\nETF 按场内实时涨跌估算。", 312, 394, 268, 44);
+
+            errLabel = Lbl("", 20, 442, 560, 26);
             errLabel.ForeColor = P.rise;
 
-            Button ok = Btn("添加持仓", 320, 552, 110, 36, true);
-            Button cancel = Btn("取消", 440, 552, 96, 36, false);
+            Button ok = Btn("添加持仓", 0, 0, 120, 36, true);
+            Button cancel = Btn("取消", 0, 0, 96, 36, false);
             ok.Click += delegate { OnAdd(); };
             cancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             AcceptButton = ok; CancelButton = cancel;
+            PlaceFooterRight(ok, 20);
+            PlaceFooterRight(cancel, 150);
             if (preselect != null)
             {
                 searchBox.Text = preselect.name;
-                selectedLabel.Text = "已选：" + preselect.name + " · " + preselect.code + " · " + preselect.typeLabel;
+                results.Add(preselect);
+                Wrap w = new Wrap(); w.Item = preselect;
+                resultList.Items.Add(w);
+                resultList.SelectedIndex = 0;
+                listHint.Visible = false;
             }
         }
 
@@ -532,9 +827,12 @@ namespace QuantPivot
             {
                 selectedLabel.Text = "已选：未选择";
                 errLabel.Text = "未找到场外基金或 ETF（仅支持这两类加入持仓）。";
+                listHint.Text = "未找到匹配的基金或 ETF";
+                listHint.Visible = true;
             }
             else
             {
+                listHint.Visible = false;
                 resultList.SelectedIndex = 0;
             }
         }
@@ -608,40 +906,43 @@ namespace QuantPivot
         readonly PortfolioData data;
         readonly PortfolioFund fund;
         readonly Action afterChange;
-        readonly TextBox groupBox, etfBox, etfNameBox, lookBox, indexBox;
+        readonly QpText groupBox, etfBox, etfNameBox, lookBox, indexBox;
         readonly Label errLabel;
 
         public FundEditDialog(AppConfig cfg, PortfolioData data, PortfolioFund fund, double positionAmount, Action afterChange)
-            : base("编辑持仓基金", 600, 396, cfg)
+            : base("编辑持仓基金", 680, 428, cfg)
         {
             this.data = data; this.fund = fund; this.afterChange = afterChange;
-            Title(fund.name + " · " + fund.code, 20, 12, 560);
-            LblMuted("当前持仓 " + positionAmount.ToString("N2") + " 元" + (fund.archived ? " · 已归档" : ""), 20, 44, 560, 22);
+            SetSubtitle(fund.name + " · " + fund.code + " · 当前持仓 " + positionAmount.ToString("N2") + " 元" + (fund.archived ? " · 已归档" : ""));
 
-            Lbl("分组", 20, 78, 80, 28);
-            groupBox = Tb(120, 78, 180, fund.group, false);
-            Lbl("ETF 代码", 20, 116, 165, 28);
-            etfBox = Tb(190, 116, 140, fund.etfCode, false);
-            Lbl("ETF 名称", 340, 116, 92, 28);
-            etfNameBox = Tb(438, 116, 140, fund.etfName, false);
-            Lbl("穿透代码（F10）", 20, 154, 165, 28);
-            lookBox = Tb(190, 154, 140, fund.lookthroughCode, false);
-            Lbl("指数名称", 340, 154, 92, 28);
-            indexBox = Tb(438, 154, 140, fund.indexName, false);
-            LblMuted("ETF 代码为空时按穿透代码抓取前十大重仓估算；\r\nETF 可直接按场内价估算。", 20, 196, 560, 48);
+            Lbl("分组", 24, 22, 112, 34);
+            groupBox = Tb(140, 22, 240, fund.group, false);
+            Lbl("ETF 代码", 24, 72, 112, 34);
+            etfBox = Tb(140, 72, 188, fund.etfCode, false);
+            Lbl("ETF 名称", 352, 72, 88, 34);
+            etfNameBox = Tb(448, 72, 168, fund.etfName, false);
+            Lbl("穿透代码（F10）", 24, 122, 112, 34);
+            lookBox = Tb(140, 122, 188, fund.lookthroughCode, false);
+            Lbl("指数名称", 352, 122, 88, 34);
+            indexBox = Tb(448, 122, 168, fund.indexName, false);
+            LblMuted("ETF 代码留空时：按穿透代码抓取前十大重仓估算。\r\n填写 ETF 代码后：直接按场内价格估算。", 24, 172, 592, 44);
 
-            errLabel = Lbl("", 20, 250, 560, 30);
+            errLabel = Lbl("", 24, 220, 592, 26);
             errLabel.ForeColor = P.rise;
 
-            Button save = Btn("保存", 20, 336, 90, 36, true);
+            Button save = Btn("保存", 0, 0, 110, 36, true);
             save.Click += delegate { OnSave(); };
-            Button arch = Btn(fund.archived ? "恢复持仓" : "归档", 120, 336, 96, 36, false);
+            Button arch = Btn(fund.archived ? "恢复持仓" : "归档", 0, 0, 104, 36, false);
             arch.Click += delegate { OnArchiveToggle(positionAmount); };
-            Button del = DangerBtn("彻底删除", 226, 336, 96, 36);
+            Button del = DangerBtn("彻底删除", 0, 0, 104, 36);
             del.Click += delegate { OnDelete(); };
-            Button close = Btn("关闭", 484, 336, 96, 36, false);
+            Button close = Btn("关闭", 0, 0, 96, 36, false);
             close.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             AcceptButton = save; CancelButton = close;
+            PlaceFooterLeft(arch, 24);
+            PlaceFooterLeft(del, 138);
+            PlaceFooterRight(save, 20);
+            PlaceFooterRight(close, 140);
         }
 
         void OnSave()
@@ -679,7 +980,7 @@ namespace QuantPivot
 
         void OnDelete()
         {
-            if (MessageBox.Show(this, "彻底删除 " + fund.name + " 及其全部期初与交易记录？此操作不可恢复。", "枢机", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+            if (!ConfirmDialog.Ask(this, ConfigStore.Load(), "彻底删除基金", "彻底删除 " + fund.name + " 及其全部期初与交易记录？\n此操作不可恢复。", "彻底删除", true)) return;
             string code = fund.code;
             data.funds.Remove(fund);
             data.openings.RemoveAll(delegate(OpeningPosition o) { return o != null && o.code == code; });
@@ -699,28 +1000,29 @@ namespace QuantPivot
         readonly Action afterSave;
 
         public NewsDialog(AppConfig cfg, Action afterSave)
-            : base("数据源与刷新设置", 560, 470, cfg)
+            : base("数据源与刷新设置", 600, 482, cfg)
         {
             this.cfg = cfg; this.afterSave = afterSave;
-            Title("消息面 · 量能目标 · 刷新", 20, 12, 520);
+            SetSubtitle("消息面偏置、量能目标与刷新频率（仅影响本机展示与提醒）");
 
-            Lbl("消息面偏置", 20, 64, 130, 28);
-            NumericUpDown bias = Num(170, 64, 120, -15m, 15m, (decimal)cfg.newsBias, 0);
-            LblMuted("范围 −15 至 +15", 300, 64, 200, 28);
+            Lbl("消息面偏置", 24, 18, 140, 34);
+            QpNumBox bias = Num(170, 18, 120, -15m, 15m, (decimal)cfg.newsBias, 0);
+            LblMuted("范围 −15 至 +15，负值偏谨慎", 304, 18, 250, 34);
 
-            Lbl("消息面备注", 20, 104, 130, 28);
-            TextBox note = Tb(170, 104, 360, cfg.newsNote, true);
-            note.Height = 100;
+            Lbl("消息面备注", 24, 64, 140, 34);
+            QpText note = Tb(170, 64, 366, cfg.newsNote, true);
+            note.Height = S(92);
 
-            Lbl("量能目标（亿）", 20, 226, 170, 28);
-            NumericUpDown target = Num(200, 226, 130, 1000m, 100000m, (decimal)cfg.targetAmount, 0);
+            Lbl("量能目标（亿）", 24, 176, 150, 34);
+            QpNumBox target = Num(190, 176, 130, 1000m, 100000m, (decimal)cfg.targetAmount, 0);
+            LblMuted("两市成交额参考阈值", 336, 176, 200, 34);
 
-            Lbl("刷新间隔（秒）", 20, 266, 170, 28);
-            NumericUpDown refresh = Num(200, 266, 130, 15m, 300m, (decimal)cfg.refreshSec, 0);
-            LblMuted("15–300 秒；非交易时段自动低频", 20, 300, 420, 24);
+            Lbl("刷新间隔（秒）", 24, 220, 150, 34);
+            QpNumBox refresh = Num(190, 220, 130, 15m, 300m, (decimal)cfg.refreshSec, 0);
+            LblMuted("15–300 秒；非交易时段自动低频", 190, 262, 346, 22);
 
-            Button save = Btn("保存", 334, 410, 96, 36, true);
-            Button cancel = Btn("取消", 442, 410, 96, 36, false);
+            Button save = Btn("保存", 0, 0, 110, 36, true);
+            Button cancel = Btn("取消", 0, 0, 96, 36, false);
             save.Click += delegate
             {
                 cfg.newsBias = (int)bias.Value;
@@ -733,6 +1035,8 @@ namespace QuantPivot
             };
             cancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             AcceptButton = save; CancelButton = cancel;
+            PlaceFooterRight(save, 20);
+            PlaceFooterRight(cancel, 140);
         }
     }
 
@@ -744,22 +1048,24 @@ namespace QuantPivot
         readonly Action afterSave;
 
         public AlertDialog(AppConfig cfg, Action afterSave)
-            : base("提醒规则", 500, 430, cfg)
+            : base("提醒规则", 560, 488, cfg)
         {
             this.cfg = cfg; this.afterSave = afterSave;
-            Title("提醒规则", 20, 12, 440);
-            CheckBox cut = Check("跌破减仓线（上证 < 昨低）", 24, 62, 380, cfg.alertCut);
-            CheckBox add = Check("满足加仓条件（上证 > 20日线且量能达标）", 24, 98, 420, cfg.alertAdd);
-            CheckBox t1445 = Check("14:45 复核提醒", 24, 134, 380, cfg.alert1445);
-            CheckBox band = Check("档位切换提醒", 24, 170, 380, cfg.alertBand);
-            CheckBox fund = Check("持仓单只异动提醒", 24, 206, 380, cfg.alertFund);
-            CheckBox sound = Check("提示音", 24, 242, 380, cfg.soundEnabled);
+            SetSubtitle("价格与量能异动时通过托盘气泡和提示音提醒（不自动交易）");
 
-            Lbl("异动阈值（%）", 24, 288, 140, 28);
-            NumericUpDown pct = Num(180, 288, 110, 0.1m, 20m, (decimal)cfg.fundAlertPct, 1);
+            QpCheck cut = Check("跌破减仓线（上证 < 昨低）", 24, 18, 480, cfg.alertCut);
+            QpCheck add = Check("满足加仓条件（上证 > 20日线且量能达标）", 24, 56, 480, cfg.alertAdd);
+            QpCheck t1445 = Check("14:45 复核提醒", 24, 94, 480, cfg.alert1445);
+            QpCheck band = Check("档位切换提醒", 24, 132, 480, cfg.alertBand);
+            QpCheck fund = Check("持仓单只异动提醒", 24, 170, 480, cfg.alertFund);
+            QpCheck sound = Check("提示音", 24, 208, 480, cfg.soundEnabled);
 
-            Button save = Btn("保存", 274, 364, 96, 36, true);
-            Button cancel = Btn("取消", 382, 364, 96, 36, false);
+            Lbl("异动阈值（%）", 24, 252, 140, 34);
+            QpNumBox pct = Num(180, 252, 110, 0.1m, 20m, (decimal)cfg.fundAlertPct, 1);
+            LblMuted("单只持仓涨跌幅超过该阈值时提醒", 304, 252, 232, 34);
+
+            Button save = Btn("保存", 0, 0, 110, 36, true);
+            Button cancel = Btn("取消", 0, 0, 96, 36, false);
             save.Click += delegate
             {
                 cfg.alertCut = cut.Checked; cfg.alertAdd = add.Checked; cfg.alert1445 = t1445.Checked;
@@ -771,6 +1077,8 @@ namespace QuantPivot
             };
             cancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
             AcceptButton = save; CancelButton = cancel;
+            PlaceFooterRight(save, 20);
+            PlaceFooterRight(cancel, 140);
         }
     }
 
@@ -780,27 +1088,29 @@ namespace QuantPivot
     {
         readonly AppConfig cfg;
         readonly Action afterChange;
-        readonly TextBox keyBox;
+        readonly QpText keyBox;
         readonly Label status;
         readonly Label source;
 
         public ThsKeyDialog(AppConfig cfg, Action afterChange)
-            : base("同花顺 API Key", 560, 390, cfg)
+            : base("同花顺 API Key", 600, 420, cfg)
         {
             this.cfg = cfg; this.afterChange = afterChange;
-            Title("同花顺 API Key", 20, 12, 520);
-            source = LblMuted("", 20, 46, 520, 22);
-            LblMuted("Key 使用 Windows 当前用户加密保存，仅存本机。\r\n粘贴新 Key 后点「保存并测试」；留空则测试现有 Key。", 20, 68, 520, 50);
+            SetSubtitle("本机加密保存，仅用于行情、公告等接口调用");
+            source = Lbl("", 24, 22, 512, 24);
+            source.ForeColor = P.ink2;
+            LblMuted("Key 使用 Windows 当前用户加密保存，仅存本机。\r\n粘贴新 Key 后点「保存并测试」；留空则测试现有 Key。", 24, 52, 512, 44);
 
-            keyBox = Tb(20, 124, 520, "", false);
+            Lbl("API Key", 24, 110, 80, 34);
+            keyBox = Tb(116, 110, 420, "", false);
             keyBox.UseSystemPasswordChar = true;
 
-            status = LblMuted("状态：" + ThsKeyStore.GetSource(), 20, 170, 520, 44);
+            status = LblMuted("状态：" + ThsKeyStore.GetSource(), 24, 158, 512, 58);
             status.Font = BaseFont;
 
-            Button test = Btn("保存并测试", 20, 250, 120, 36, true);
-            Button clear = Btn("清除本机 Key", 150, 250, 120, 36, false);
-            Button close = Btn("关闭", 444, 250, 96, 36, false);
+            Button test = Btn("保存并测试", 0, 0, 124, 36, true);
+            Button clear = Btn("清除本机 Key", 0, 0, 140, 36, false);
+            Button close = Btn("关闭", 0, 0, 96, 36, false);
             test.Click += delegate { DoSaveAndTest(); };
             clear.Click += delegate
             {
@@ -812,6 +1122,9 @@ namespace QuantPivot
             };
             close.Click += delegate { DialogResult = DialogResult.OK; Close(); };
             CancelButton = close;
+            PlaceFooterLeft(clear, 24);
+            PlaceFooterRight(test, 20);
+            PlaceFooterRight(close, 154);
             source.Text = "当前来源：" + ThsKeyStore.GetSource();
         }
 
@@ -865,7 +1178,7 @@ namespace QuantPivot
     {
         readonly PortfolioData data;
         readonly Action afterChange;
-        readonly ListBox list;
+        readonly QpListBox list;
         readonly List<PortfolioFund> items = new List<PortfolioFund>();
         readonly Label info;
         readonly Button restoreBtn;
@@ -884,27 +1197,28 @@ namespace QuantPivot
         }
 
         public ArchiveDialog(AppConfig cfg, PortfolioData data, Action afterChange)
-            : base("归档与清仓基金", 600, 470, cfg)
+            : base("归档与清仓基金", 660, 550, cfg)
         {
             this.data = data; this.afterChange = afterChange;
-            Title("归档与清仓基金", 20, 12, 560);
-            LblMuted("清仓后会自动从持仓页隐藏；手动归档的持仓可恢复。", 20, 46, 560, 22);
+            SetSubtitle("清仓后自动从持仓页隐藏；手动归档的持仓可恢复");
 
-            list = new ListBox();
-            list.Location = new Point(20, 78); list.Size = new Size(560, 250);
-            list.BackColor = P.soft; list.ForeColor = P.ink; list.Font = BaseFont;
-            list.BorderStyle = BorderStyle.FixedSingle;
+            QpCardPanel frame = Frame(20, 18, 580, 300);
+            list = new QpListBox(P, K);
+            list.Location = new Point(S(1), S(1)); list.Size = new Size(S(578), S(298));
             list.SelectedIndexChanged += delegate { UpdateInfo(); };
-            Controls.Add(list);
+            frame.Controls.Add(list);
 
-            info = LblMuted("", 20, 338, 560, 28);
-            restoreBtn = Btn("恢复持仓", 20, 400, 100, 36, true);
-            delBtn = DangerBtn("彻底删除", 130, 400, 100, 36);
-            Button close = Btn("关闭", 480, 400, 100, 36, false);
+            info = LblMuted("", 20, 328, 580, 26);
+            restoreBtn = Btn("恢复持仓", 0, 0, 110, 36, true);
+            delBtn = DangerBtn("彻底删除", 0, 0, 104, 36);
+            Button close = Btn("关闭", 0, 0, 96, 36, false);
             restoreBtn.Click += delegate { OnRestore(); };
             delBtn.Click += delegate { OnDelete(); };
             close.Click += delegate { DialogResult = DialogResult.OK; Close(); };
             CancelButton = close;
+            PlaceFooterLeft(restoreBtn, 24);
+            PlaceFooterLeft(delBtn, 144);
+            PlaceFooterRight(close, 20);
             RefreshList();
         }
 
@@ -948,7 +1262,7 @@ namespace QuantPivot
         {
             Wrap w = list.SelectedItem as Wrap;
             if (w == null) return;
-            if (MessageBox.Show(this, "彻底删除 " + w.F.name + " 及其全部交易记录？", "枢机", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+            if (!ConfirmDialog.Ask(this, ConfigStore.Load(), "彻底删除基金", "彻底删除 " + w.F.name + " 及其全部期初与交易记录？\n此操作不可恢复。", "彻底删除", true)) return;
             string code = w.F.code;
             data.funds.Remove(w.F);
             data.openings.RemoveAll(delegate(OpeningPosition o) { return o != null && o.code == code; });
@@ -956,6 +1270,50 @@ namespace QuantPivot
             PortfolioStore.Save(data);
             if (afterChange != null) afterChange();
             RefreshList();
+        }
+    }
+
+    // ======================= Themed confirmation dialog =======================
+
+    class ConfirmDialog : DialogBase
+    {
+        public ConfirmDialog(AppConfig cfg, string title, string message, string confirmText, bool danger)
+            : base(title, 480, 306, cfg)
+        {
+            string msg = message ?? "";
+            int lines = 0;
+            foreach (string para in msg.Replace("\r\n", "\n").Split('\n'))
+            {
+                double units = 0;
+                foreach (char ch in para) units += ch > 127 ? 1.0 : 0.56;
+                lines += Math.Max(1, (int)Math.Ceiling(units / 26.0));
+            }
+            int bodyH = Math.Max(128, lines * 24 + 50);
+            ResizeDialog(480, bodyH + 178);
+            SetSubtitle("请确认后继续，此操作需要你本人同意");
+
+            Label text = Lbl(msg, 24, 22, 392, bodyH - 44);
+            text.TextAlign = ContentAlignment.TopLeft;
+            text.Font = UiTheme.Px(13f, FontStyle.Regular, K);
+
+            Button ok = danger
+                ? DangerBtn(string.IsNullOrEmpty(confirmText) ? "确认" : confirmText, 0, 0, 120, 36)
+                : Btn(string.IsNullOrEmpty(confirmText) ? "确认" : confirmText, 0, 0, 120, 36, true);
+            Button cancel = Btn("取消", 0, 0, 96, 36, false);
+            ok.Click += delegate { DialogResult = DialogResult.OK; Close(); };
+            cancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+            AcceptButton = ok; CancelButton = cancel;
+            PlaceFooterRight(ok, 20);
+            PlaceFooterRight(cancel, 150);
+        }
+
+        public static bool Ask(IWin32Window owner, AppConfig cfg, string title, string message, string confirmText, bool danger)
+        {
+            using (ConfirmDialog d = new ConfirmDialog(cfg, title, message, confirmText, danger))
+            {
+                DialogResult r = owner != null ? d.ShowDialog(owner) : d.ShowDialog();
+                return r == DialogResult.OK;
+            }
         }
     }
 }

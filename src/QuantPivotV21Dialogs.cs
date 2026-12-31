@@ -9,27 +9,29 @@ namespace QuantPivot
     {
         readonly AppConfig cfg;
         readonly Action afterChange;
-        readonly TextBox keyBox;
+        readonly QpText keyBox;
         readonly Label status;
         readonly Label source;
 
         public TushareKeyDialog(AppConfig cfg, Action afterChange)
-            : base("Tushare Token（日线备份）", 580, 430, cfg)
+            : base("Tushare Token（日线备份）", 620, 448, cfg)
         {
             this.cfg = cfg; this.afterChange = afterChange;
-            Title("Tushare Token", 20, 12, 540);
-            source = LblMuted("", 20, 46, 540, 22);
-            LblMuted("Token 仅使用 Windows 当前用户加密保存在本机，用于收盘日线备份/校验与每日指标。\r\n粘贴新 Token 后点「保存并测试」；留空则测试现有 Token。", 20, 68, 540, 50);
+            SetSubtitle("本机加密保存，用于收盘日线备份、校验与每日指标");
+            source = Lbl("", 24, 22, 532, 24);
+            source.ForeColor = P.ink2;
+            LblMuted("Token 仅使用 Windows 当前用户加密保存在本机。\r\n粘贴新 Token 后点「保存并测试」；留空则测试现有 Token。", 24, 52, 532, 44);
 
-            keyBox = Tb(20, 124, 540, "", false);
+            Lbl("Token", 24, 110, 80, 34);
+            keyBox = Tb(116, 110, 440, "", false);
             keyBox.UseSystemPasswordChar = true;
 
-            status = LblMuted("", 20, 170, 540, 60);
+            status = LblMuted("", 24, 158, 532, 84);
             status.Font = BaseFont;
 
-            Button test = Btn("保存并测试", 20, 256, 124, 36, true);
-            Button clear = Btn("清除本机 Token", 154, 256, 134, 36, false);
-            Button close = Btn("关闭", 464, 256, 96, 36, false);
+            Button test = Btn("保存并测试", 0, 0, 124, 36, true);
+            Button clear = Btn("清除本机 Token", 0, 0, 144, 36, false);
+            Button close = Btn("关闭", 0, 0, 96, 36, false);
             test.Click += delegate { DoSaveAndTest(); };
             clear.Click += delegate
             {
@@ -42,6 +44,9 @@ namespace QuantPivot
             };
             close.Click += delegate { DialogResult = DialogResult.OK; Close(); };
             CancelButton = close;
+            PlaceFooterLeft(clear, 24);
+            PlaceFooterRight(test, 20);
+            PlaceFooterRight(close, 154);
             source.Text = "当前来源：" + TushareKeyStore.GetSource();
             TushareStatus st = TushareStore.LoadStatus();
             status.Text = "备份状态：" + (st.configured ? (st.ok ? "正常" : "待刷新") + " · " + st.message : "未配置 Token") +

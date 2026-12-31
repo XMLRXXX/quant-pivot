@@ -88,6 +88,11 @@ namespace QuantPivot
             return 6 * 3600;
         }
 
+        public static KlineSeries LoadCached(string market, string code, string period)
+        {
+            return LoadCache(market, code, period);
+        }
+
         public static KlineSeries LoadOrFetch(string market, string code, string kind, string period, int count, bool force)
         {
             market = (market ?? "").ToLowerInvariant();

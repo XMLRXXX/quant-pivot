@@ -19,7 +19,12 @@ $sources = @(
     (Join-Path $root 'src\QuantPivotV22Chart.cs'),
     (Join-Path $root 'src\QuantPivotV22Ui.cs'),
     (Join-Path $root 'src\QuantPivotV22PlanUi.cs'),
-    (Join-Path $root 'src\QuantPivotV23Limit.cs')
+    (Join-Path $root 'src\QuantPivotV23Limit.cs'),
+    (Join-Path $root 'src\QuantPivotV3Risk.cs'),
+    (Join-Path $root 'src\QuantPivotV3Ledger.cs'),
+    (Join-Path $root 'src\QuantPivotV3Recommend.cs'),
+    (Join-Path $root 'src\QuantPivotV3Recovery.cs'),
+    (Join-Path $root 'src\QuantPivotV3RecoveryUi.cs')
 )
 $icon = Join-Path $root 'assets\app_icon.ico'
 $dist = Join-Path $root 'dist'

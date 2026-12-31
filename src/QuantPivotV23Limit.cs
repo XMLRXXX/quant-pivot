@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Text;
 using System.Threading;
@@ -203,181 +204,385 @@ namespace QuantPivot
         }
     }
 
-    // ======================= limit pool dialog =======================
+    // ======================= limit pool dialog (v2.4 themed / resizable) =======================
 
     class LimitPoolDialog : Form
     {
         LimitPoolData data;
-        Color bg, card, ink, muted, line, rise, fall, soft;
+        Palette P;
+        float k;
+        Panel head, footer;
+        QpCardPanel card;
+        QpTabStrip tabs;
+        QpDataTable lvUp, lvDown;
+        Panel chart;
+        Label emptyLabel, headTitle, headStat, footHint;
+        Button closeBtn;
+        Font fHeadTitle, fHeadStat, fEmpty, fBtn, fChartTitle, fChartSub, fChartLabel, fChartNum;
 
         public LimitPoolDialog(LimitPoolData d, Palette pal)
         {
             data = d ?? new LimitPoolData();
-            if (pal != null)
-            {
-                bg = pal.page; card = pal.card; ink = pal.ink; muted = pal.muted; line = pal.line; rise = pal.rise; fall = pal.fall; soft = pal.soft;
-            }
-            else
-            {
-                bg = Color.FromArgb(245, 245, 247); card = Color.White; ink = Color.FromArgb(24, 24, 27); muted = Color.FromArgb(113, 113, 122);
-                line = Color.FromArgb(228, 228, 231); rise = Color.FromArgb(220, 56, 56); fall = Color.FromArgb(22, 163, 74); soft = Color.FromArgb(241, 241, 243);
-            }
+            P = pal ?? UiTheme.Build(false);
+            k = UiTheme.DpiScale(this);
             Text = "涨停 / 跌停池 · " + data.date;
             StartPosition = FormStartPosition.CenterParent;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
-            ClientSize = new Size(900, 580);
-            BackColor = bg;
-            Font = new Font(UiTheme.FontName, 13f, FontStyle.Regular, GraphicsUnit.Pixel);
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            AutoScaleMode = AutoScaleMode.None;
+            ClientSize = new Size(UiTheme.S(980, k), UiTheme.S(640, k));
+            MinimumSize = new Size(UiTheme.S(900, k), UiTheme.S(520, k));
+            BackColor = P.page;
+            ForeColor = P.ink;
+            DoubleBuffered = true;
+            KeyPreview = true;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-            Panel head = new Panel();
-            head.Location = new Point(0, 0); head.Size = new Size(900, 54); head.BackColor = card;
+            fHeadTitle = UiTheme.Px(19f, FontStyle.Bold, k);
+            fHeadStat = UiTheme.Px(12f, FontStyle.Regular, k);
+            fEmpty = UiTheme.Px(13f, FontStyle.Regular, k);
+            fBtn = UiTheme.Px(13f, FontStyle.Bold, k);
+            fChartTitle = UiTheme.Px(14f, FontStyle.Bold, k);
+            fChartSub = UiTheme.Px(11.5f, FontStyle.Regular, k);
+            fChartLabel = UiTheme.Px(11f, FontStyle.Regular, k);
+            fChartNum = UiTheme.Px(11f, FontStyle.Regular, k);
+
+            head = new Panel();
+            head.BackColor = P.card;
+            head.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(P.line, 1f))
+                    e.Graphics.DrawLine(pen, 0, head.Height - 1, head.Width, head.Height - 1);
+            };
             Controls.Add(head);
-            Label title = new Label();
-            title.Text = "涨跌停池与涨跌分布";
-            title.Font = new Font(UiTheme.FontName, 16f, FontStyle.Bold, GraphicsUnit.Pixel);
-            title.ForeColor = ink; title.Location = new Point(16, 10); title.Size = new Size(180, 26);
-            head.Controls.Add(title);
+
+            headTitle = new Label();
+            headTitle.Text = "涨跌停池与涨跌分布";
+            headTitle.Font = fHeadTitle; headTitle.ForeColor = P.ink; headTitle.BackColor = P.card;
+            headTitle.AutoSize = false; headTitle.TextAlign = ContentAlignment.MiddleLeft;
+            head.Controls.Add(headTitle);
+
             string zt = double.IsNaN(data.zt) ? data.up.Count.ToString(CultureInfo.InvariantCulture) : data.zt.ToString("F0", CultureInfo.InvariantCulture);
             string dt = double.IsNaN(data.dt) ? data.down.Count.ToString(CultureInfo.InvariantCulture) : data.dt.ToString("F0", CultureInfo.InvariantCulture);
-            Label stat = new Label();
-            stat.Text = "日期 " + data.date + "  ·  涨停 " + zt + " 家  ·  跌停 " + dt + " 家  ·  来源 " + data.source;
-            stat.Font = new Font(UiTheme.FontName, 12f, FontStyle.Regular, GraphicsUnit.Pixel);
-            stat.ForeColor = muted; stat.Location = new Point(206, 15); stat.Size = new Size(680, 22); stat.TextAlign = ContentAlignment.MiddleLeft;
-            head.Controls.Add(stat);
+            headStat = new Label();
+            headStat.Text = "日期 " + data.date + "   ·   涨停 " + zt + " 家   ·   跌停 " + dt + " 家   ·   来源 " + data.source;
+            headStat.Font = fHeadStat; headStat.ForeColor = P.muted; headStat.BackColor = P.card;
+            headStat.AutoSize = false; headStat.TextAlign = ContentAlignment.MiddleLeft; headStat.AutoEllipsis = true;
+            head.Controls.Add(headStat);
 
-            TabControl tabs = new TabControl();
-            tabs.Location = new Point(12, 62); tabs.Size = new Size(876, 484);
-            tabs.Font = new Font(UiTheme.FontName, 13f, FontStyle.Regular, GraphicsUnit.Pixel);
+            tabs = new QpTabStrip(P, k);
+            tabs.BackColor = P.page;
+            tabs.SetLabels("涨停池 " + zt, "跌停池 " + dt, "涨跌分布");
+            tabs.SelectedIndexChanged += delegate { ShowTab(); };
             Controls.Add(tabs);
 
-            tabs.TabPages.Add(MakePoolTab("涨停池 " + zt, data.up, true));
-            tabs.TabPages.Add(MakePoolTab("跌停池 " + dt, data.down, false));
-            TabPage distPage = new TabPage("涨跌分布");
-            distPage.BackColor = card;
-            Panel chart = new Panel();
-            chart.Dock = DockStyle.Fill;
-            chart.BackColor = card;
-            chart.Paint += delegate(object s, PaintEventArgs e) { DrawDistribution(e.Graphics, chart.ClientRectangle); };
-            distPage.Controls.Add(chart);
-            tabs.TabPages.Add(distPage);
+            card = new QpCardPanel(P);
+            Controls.Add(card);
 
-            Button close = new Button();
-            close.Text = "关闭"; close.Size = new Size(84, 28); close.Location = new Point(792, 550); close.Font = Font;
-            close.Click += delegate { Close(); };
-            Controls.Add(close);
-            CancelButton = close;
+            lvUp = BuildTable(true, data.up);
+            lvDown = BuildTable(false, data.down);
+            card.Controls.Add(lvUp);
+            card.Controls.Add(lvDown);
+
+            chart = new Panel();
+            chart.BackColor = P.card;
+            chart.Paint += delegate(object s, PaintEventArgs e) { DrawDistribution(e.Graphics, chart.ClientRectangle); };
+            chart.Resize += delegate { chart.Invalidate(); };
+            card.Controls.Add(chart);
+
+            emptyLabel = new Label();
+            emptyLabel.Font = fEmpty; emptyLabel.ForeColor = P.muted; emptyLabel.BackColor = P.card;
+            emptyLabel.AutoSize = false; emptyLabel.TextAlign = ContentAlignment.MiddleCenter;
+            card.Controls.Add(emptyLabel);
+            emptyLabel.BringToFront();
+
+            footer = new Panel();
+            footer.BackColor = P.card;
+            footer.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(P.line, 1f))
+                    e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
+            };
+            Controls.Add(footer);
+
+            footHint = new Label();
+            footHint.Text = "拖动窗口边缘可调整大小 · 按 Esc 关闭";
+            footHint.Font = UiTheme.Px(11.5f, FontStyle.Regular, k);
+            footHint.ForeColor = P.muted; footHint.BackColor = P.card;
+            footHint.AutoSize = false; footHint.TextAlign = ContentAlignment.MiddleLeft; footHint.AutoEllipsis = true;
+            footer.Controls.Add(footHint);
+
+            closeBtn = new QpButton("关闭", P, false, false);
+            closeBtn.Font = fBtn;
+            closeBtn.Click += delegate { Close(); };
+            footer.Controls.Add(closeBtn);
+            CancelButton = closeBtn;
+
+            ShowTab();
+            DoLayout();
         }
 
-        TabPage MakePoolTab(string title, List<LimitStock> rows, bool isUp)
+        public void SelectTab(int index)
         {
-            TabPage page = new TabPage(title);
-            page.BackColor = card;
-            if (rows == null || rows.Count == 0)
-            {
-                Label empty = new Label();
-                empty.Text = string.IsNullOrEmpty(data.error) ? "暂无数据" : data.error;
-                empty.Dock = DockStyle.Fill; empty.TextAlign = ContentAlignment.MiddleCenter; empty.ForeColor = muted;
-                page.Controls.Add(empty);
-                return page;
-            }
-            ListView lv = new ListView();
-            lv.Dock = DockStyle.Fill;
-            lv.View = View.Details;
-            lv.FullRowSelect = true;
-            lv.GridLines = false;
-            lv.HideSelection = false;
-            lv.BorderStyle = BorderStyle.None;
-            lv.BackColor = card; lv.ForeColor = ink;
-            lv.Font = new Font(UiTheme.FontName, 13f, FontStyle.Regular, GraphicsUnit.Pixel);
-            lv.Columns.Add("代码", 74);
-            lv.Columns.Add("名称", 104);
-            lv.Columns.Add("现价", 72, HorizontalAlignment.Right);
-            lv.Columns.Add("涨跌幅", 78, HorizontalAlignment.Right);
+            if (tabs != null) tabs.SelectedIndex = index;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            UiTheme.ApplyTitleBar(this, P.dark);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (card != null) DoLayout();
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            DoLayout();
+        }
+
+        QpDataTable BuildTable(bool isUp, List<LimitStock> rows)
+        {
+            QpDataTable t = new QpDataTable(P, k);
+            t.SetRowHeight(UiTheme.S(36, k));
             if (isUp)
             {
-                lv.Columns.Add("连板", 54, HorizontalAlignment.Right);
-                lv.Columns.Add("封单(亿)", 76, HorizontalAlignment.Right);
-                lv.Columns.Add("首封", 58, HorizontalAlignment.Center);
-                lv.Columns.Add("炸板", 50, HorizontalAlignment.Right);
+                t.Columns.Add(new QpTableColumn("代码", UiTheme.S(88, k), HorizontalAlignment.Left));
+                t.Columns.Add(new QpTableColumn("名称", UiTheme.S(120, k), HorizontalAlignment.Left));
+                t.Columns.Add(new QpTableColumn("现价", UiTheme.S(84, k), HorizontalAlignment.Right));
+                t.Columns.Add(new QpTableColumn("涨跌幅", UiTheme.S(98, k), HorizontalAlignment.Right));
+                t.Columns.Add(new QpTableColumn("连板", UiTheme.S(66, k), HorizontalAlignment.Right));
+                t.Columns.Add(new QpTableColumn("封单(亿)", UiTheme.S(96, k), HorizontalAlignment.Right));
+                t.Columns.Add(new QpTableColumn("首封", UiTheme.S(74, k), HorizontalAlignment.Center));
+                t.Columns.Add(new QpTableColumn("炸板", UiTheme.S(60, k), HorizontalAlignment.Right));
+                t.Columns.Add(new QpTableColumn("行业", UiTheme.S(110, k), HorizontalAlignment.Left));
             }
             else
             {
-                lv.Columns.Add("封单(亿)", 80, HorizontalAlignment.Right);
-                lv.Columns.Add("开板", 58, HorizontalAlignment.Center);
+                t.Columns.Add(new QpTableColumn("代码", UiTheme.S(88, k), HorizontalAlignment.Left));
+                t.Columns.Add(new QpTableColumn("名称", UiTheme.S(120, k), HorizontalAlignment.Left));
+                t.Columns.Add(new QpTableColumn("现价", UiTheme.S(84, k), HorizontalAlignment.Right));
+                t.Columns.Add(new QpTableColumn("涨跌幅", UiTheme.S(98, k), HorizontalAlignment.Right));
+                t.Columns.Add(new QpTableColumn("封单(亿)", UiTheme.S(96, k), HorizontalAlignment.Right));
+                t.Columns.Add(new QpTableColumn("开板", UiTheme.S(74, k), HorizontalAlignment.Center));
+                t.Columns.Add(new QpTableColumn("行业", UiTheme.S(110, k), HorizontalAlignment.Left));
             }
-            lv.Columns.Add("行业", 180);
-            foreach (LimitStock x in rows)
+            if (rows != null)
             {
-                ListViewItem it = new ListViewItem(x.code);
-                it.SubItems.Add(x.name);
-                it.SubItems.Add(double.IsNaN(x.price) ? "—" : x.price.ToString("F2", CultureInfo.InvariantCulture));
-                it.SubItems.Add(double.IsNaN(x.pct) ? "—" : ((x.pct > 0 ? "+" : "") + x.pct.ToString("F2", CultureInfo.InvariantCulture) + "%"));
-                if (isUp)
+                foreach (LimitStock x in rows)
                 {
-                    it.SubItems.Add(x.boards > 0 ? x.boards + "板" : "—");
-                    it.SubItems.Add(double.IsNaN(x.fund) ? "—" : x.fund.ToString("F2", CultureInfo.InvariantCulture));
-                    it.SubItems.Add(x.firstTime);
-                    it.SubItems.Add(x.broken.ToString(CultureInfo.InvariantCulture));
+                    if (x == null) continue;
+                    string[] cells;
+                    if (isUp)
+                    {
+                        cells = new string[] {
+                            x.code ?? "", x.name ?? "",
+                            double.IsNaN(x.price) ? "—" : x.price.ToString("F2", CultureInfo.InvariantCulture),
+                            double.IsNaN(x.pct) ? "—" : ((x.pct > 0 ? "+" : "") + x.pct.ToString("F2", CultureInfo.InvariantCulture) + "%"),
+                            x.boards > 0 ? x.boards + "板" : "—",
+                            double.IsNaN(x.fund) ? "—" : x.fund.ToString("F2", CultureInfo.InvariantCulture),
+                            x.firstTime ?? "", x.broken.ToString(CultureInfo.InvariantCulture), x.industry ?? ""
+                        };
+                    }
+                    else
+                    {
+                        cells = new string[] {
+                            x.code ?? "", x.name ?? "",
+                            double.IsNaN(x.price) ? "—" : x.price.ToString("F2", CultureInfo.InvariantCulture),
+                            double.IsNaN(x.pct) ? "—" : ((x.pct > 0 ? "+" : "") + x.pct.ToString("F2", CultureInfo.InvariantCulture) + "%"),
+                            double.IsNaN(x.fund) ? "—" : x.fund.ToString("F2", CultureInfo.InvariantCulture),
+                            x.lastTime == "—" ? "—" : (x.lastTime ?? ""), x.industry ?? ""
+                        };
+                    }
+                    QpTableRow row = new QpTableRow();
+                    row.Cells = cells; row.ForeColor = isUp ? P.rise : P.fall; row.Tag = x;
+                    t.Rows.Add(row);
                 }
-                else
-                {
-                    it.SubItems.Add(double.IsNaN(x.fund) ? "—" : x.fund.ToString("F2", CultureInfo.InvariantCulture));
-                    it.SubItems.Add(x.lastTime == "—" ? "—" : x.lastTime);
-                }
-                it.SubItems.Add(x.industry);
-                it.ForeColor = isUp ? rise : fall;
-                lv.Items.Add(it);
             }
-            page.Controls.Add(lv);
-            return page;
+            t.UpdateScrollSize();
+            return t;
+        }
+
+        void ShowTab()
+        {
+            int idx = tabs.SelectedIndex;
+            bool showUp = idx == 0, showDown = idx == 1, showChart = idx == 2;
+            lvUp.Visible = showUp;
+            lvDown.Visible = showDown;
+            chart.Visible = showChart;
+            if (showUp || showDown)
+            {
+                List<LimitStock> rows = idx == 0 ? data.up : data.down;
+                bool empty = rows == null || rows.Count == 0;
+                emptyLabel.Visible = empty;
+                if (empty)
+                {
+                    string msg = "暂无数据";
+                    if (idx == 0 && data.up.Count == 0 && !string.IsNullOrEmpty(data.error)) msg = data.error;
+                    else if (idx == 1 && data.down.Count == 0 && !string.IsNullOrEmpty(data.error)) msg = data.error;
+                    emptyLabel.Text = msg;
+                }
+                emptyLabel.BringToFront();
+            }
+            else
+            {
+                emptyLabel.Visible = false;
+                chart.Invalidate();
+            }
+        }
+
+        void DoLayout()
+        {
+            if (head == null || card == null || tabs == null) return;
+            int W = ClientSize.Width, H = ClientSize.Height;
+            int pad = UiTheme.S(20, k);
+            int headH = UiTheme.S(72, k);
+            int footerH = UiTheme.S(60, k);
+            head.Bounds = new Rectangle(0, 0, W, headH);
+            footer.Bounds = new Rectangle(0, H - footerH, W, footerH);
+
+            headTitle.Bounds = new Rectangle(pad, UiTheme.S(10, k), Math.Max(80, W - pad * 2), UiTheme.S(30, k));
+            headStat.Bounds = new Rectangle(pad, UiTheme.S(40, k), Math.Max(80, W - pad * 2), UiTheme.S(22, k));
+
+            int tabsY = headH + UiTheme.S(14, k);
+            int tabsH = UiTheme.S(42, k);
+            int tabsW = Math.Min(UiTheme.S(460, k), Math.Max(UiTheme.S(260, k), W - pad * 2));
+            tabs.Bounds = new Rectangle(pad, tabsY, tabsW, tabsH);
+
+            int cardY = tabsY + tabsH + UiTheme.S(10, k);
+            int cardH = Math.Max(UiTheme.S(160, k), H - cardY - footerH - UiTheme.S(16, k));
+            Rectangle cardRect = new Rectangle(pad, cardY, Math.Max(UiTheme.S(300, k), W - pad * 2), cardH);
+            card.Bounds = cardRect;
+
+            int inset = UiTheme.S(10, k);
+            Rectangle inner = new Rectangle(inset, inset, Math.Max(40, card.Width - inset * 2), Math.Max(40, card.Height - inset * 2));
+            lvUp.Bounds = inner;
+            lvDown.Bounds = inner;
+            chart.Bounds = new Rectangle(inset + UiTheme.S(4, k), inset, Math.Max(40, card.Width - inset * 2 - UiTheme.S(8, k)), Math.Max(40, card.Height - inset * 2));
+            emptyLabel.Bounds = inner;
+            LayoutColumns(lvUp, true, inner.Width);
+            LayoutColumns(lvDown, false, inner.Width);
+            lvUp.Invalidate();
+            lvDown.Invalidate();
+
+            int btnW = UiTheme.S(96, k), btnH = UiTheme.S(36, k);
+            int by = (footerH - btnH) / 2;
+            closeBtn.Bounds = new Rectangle(W - pad - btnW, by, btnW, btnH);
+            footHint.Bounds = new Rectangle(pad, by, Math.Max(40, closeBtn.Left - pad * 2), btnH);
+        }
+
+        void LayoutColumns(QpDataTable lv, bool isUp, int totalWidth)
+        {
+            if (isUp)
+            {
+                int[] fixedLogical = new int[] { 88, 120, 84, 98, 66, 96, 74, 60 };
+                int used = 0;
+                for (int i = 0; i < fixedLogical.Length && i < lv.Columns.Count - 1; i++)
+                {
+                    int w = UiTheme.S(fixedLogical[i], k);
+                    lv.Columns[i].Width = w; used += w;
+                }
+                if (lv.Columns.Count >= 9)
+                    lv.Columns[8].Width = Math.Max(UiTheme.S(110, k), totalWidth - used);
+            }
+            else
+            {
+                int[] fixedLogical = new int[] { 88, 120, 84, 98, 96, 74 };
+                int used = 0;
+                for (int i = 0; i < fixedLogical.Length && i < lv.Columns.Count - 1; i++)
+                {
+                    int w = UiTheme.S(fixedLogical[i], k);
+                    lv.Columns[i].Width = w; used += w;
+                }
+                if (lv.Columns.Count >= 7)
+                    lv.Columns[6].Width = Math.Max(UiTheme.S(110, k), totalWidth - used);
+            }
         }
 
         void DrawDistribution(Graphics g, Rectangle rect)
         {
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-            using (Font fLabel = new Font(UiTheme.FontName, 12f, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (Font fNum = new Font(UiTheme.FontName, 11f, FontStyle.Regular, GraphicsUnit.Pixel))
-            using (Font fHead = new Font(UiTheme.FontName, 13f, FontStyle.Bold, GraphicsUnit.Pixel))
-            using (SolidBrush bInk = new SolidBrush(ink))
-            using (SolidBrush bMuted = new SolidBrush(muted))
+            g.Clear(P.card);
+            int ox = UiTheme.S(18, k), oy = UiTheme.S(16, k);
+            if (!data.hasDist)
             {
-                if (!data.hasDist)
+                DrawKit.Left(g, "暂无涨跌分布数据", fChartTitle, P.muted, ox, oy, Math.Max(80, rect.Width - ox * 2), UiTheme.S(28, k), true);
+                return;
+            }
+            int up = 0, down = 0, flat = 0, max = 1;
+            for (int i = -11; i <= 11; i++)
+            {
+                int c = data.dist[i + 11];
+                if (i > 0) up += c; else if (i < 0) down += c; else flat += c;
+                if (c > max) max = c;
+            }
+            float summaryW = Math.Max(80, rect.Width - ox * 2);
+            DrawKit.Left(g, "上涨 " + up + " 家   ·   平盘 " + flat + " 家   ·   下跌 " + down + " 家", fChartTitle, P.ink, ox, oy, summaryW, UiTheme.S(24, k), true);
+            DrawKit.Left(g, "−11% 为跌停及以下，+11% 为涨停及以上；柱顶数字为家数", fChartSub, P.muted, ox, oy + UiTheme.S(26, k), summaryW, UiTheme.S(18, k), true);
+
+            int plotLeft = UiTheme.S(28, k);
+            int plotRight = rect.Width - UiTheme.S(22, k);
+            int plotTop = oy + UiTheme.S(62, k);
+            int plotBottom = rect.Height - UiTheme.S(42, k);
+            if (plotRight - plotLeft < UiTheme.S(80, k) || plotBottom - plotTop < UiTheme.S(40, k)) return;
+            Rectangle plot = new Rectangle(plotLeft, plotTop, plotRight - plotLeft, plotBottom - plotTop);
+
+            // faint horizontal guides
+            using (Pen gp = new Pen(UiTheme.A(P.ink, P.dark ? 16 : 12), 1f))
+            {
+                for (int i = 0; i <= 3; i++)
                 {
-                    g.DrawString("暂无涨跌分布数据", fHead, bMuted, new PointF(24, 24));
-                    return;
+                    int gy = plot.Top + plot.Height * i / 3;
+                    g.DrawLine(gp, plot.Left, gy, plot.Right, gy);
                 }
-                int up = 0, down = 0, flat = 0, max = 1;
-                for (int k = -11; k <= 11; k++)
+            }
+            using (Pen basePen = new Pen(P.strong, 1f))
+                g.DrawLine(basePen, plot.Left, plot.Bottom, plot.Right, plot.Bottom);
+
+            float slot = plot.Width / 23f;
+            float barW = Math.Max(UiTheme.S(5, k), slot * 0.58f);
+            float lastLabelRight = -9999f;
+            for (int i = -11; i <= 11; i++)
+            {
+                int c = data.dist[i + 11];
+                float h = plot.Height * (float)c / max;
+                if (c > 0 && h < UiTheme.S(3, k)) h = UiTheme.S(3, k);
+                float x = plot.Left + (i + 11) * slot + (slot - barW) / 2f;
+                float y = plot.Bottom - h;
+                Color col = i > 0 ? P.rise : (i < 0 ? P.fall : P.muted);
+                if (c > 0)
                 {
-                    int c = data.dist[k + 11];
-                    if (k > 0) up += c; else if (k < 0) down += c; else flat += c;
-                    if (c > max) max = c;
-                }
-                g.DrawString("上涨 " + up + " 家 · 平盘 " + flat + " 家 · 下跌 " + down + " 家（-11% 为跌停及以下，+11% 为涨停及以上）", fHead, bInk, new PointF(20, 14));
-                Rectangle plot = new Rectangle(24, 58, rect.Width - 48, rect.Height - 118);
-                using (Pen pen = new Pen(line, 1f)) g.DrawLine(pen, plot.Left, plot.Bottom, plot.Right, plot.Bottom);
-                float slot = plot.Width / 23f;
-                float barW = Math.Max(8f, slot * 0.62f);
-                for (int k = -11; k <= 11; k++)
-                {
-                    int c = data.dist[k + 11];
-                    float h = plot.Height * (float)c / max;
-                    if (c > 0 && h < 2f) h = 2f;
-                    float x = plot.Left + (k + 11) * slot + (slot - barW) / 2f;
-                    float y = plot.Bottom - h;
-                    Color col = k > 0 ? rise : (k < 0 ? fall : muted);
-                    using (SolidBrush b = new SolidBrush(col)) g.FillRectangle(b, x, y, barW, h);
-                    if (c > 0)
+                    using (SolidBrush b = new SolidBrush(UiTheme.A(col, P.dark ? 190 : 175)))
                     {
-                        string cs = c.ToString(CultureInfo.InvariantCulture);
-                        SizeF sz = g.MeasureString(cs, fNum);
-                        g.DrawString(cs, fNum, bMuted, x + (barW - sz.Width) / 2f, Math.Max(plot.Top - 2, y - sz.Height + 2));
+                        using (GraphicsPath bp = DrawKit.RoundRect(new RectangleF(x, y, barW, h), Math.Min(UiTheme.S(4, k), barW / 2f)))
+                            g.FillPath(b, bp);
                     }
-                    string lab = k == 11 ? "涨停" : (k == -11 ? "跌停" : (k == 0 ? "平" : (k > 0 ? "+" : "") + k + "%"));
-                    SizeF ls = g.MeasureString(lab, fLabel);
-                    g.DrawString(lab, fLabel, k > 0 ? bInk : bMuted, plot.Left + (k + 11) * slot + (slot - ls.Width) / 2f, plot.Bottom + 8);
+                    string cs = c.ToString(CultureInfo.InvariantCulture);
+                    SizeF sz = g.MeasureString(cs, fChartNum);
+                    float tx = x + (barW - sz.Width) / 2f;
+                    float ty = Math.Max(plot.Top - sz.Height * 0.1f, y - sz.Height - UiTheme.S(2, k));
+                    using (SolidBrush nb = new SolidBrush(P.ink2))
+                        g.DrawString(cs, fChartNum, nb, tx, ty);
+                }
+                string lab = i == 11 ? "涨停" : (i == -11 ? "跌停" : (i == 0 ? "平" : (i > 0 ? "+" : "") + i + "%"));
+                SizeF ls = g.MeasureString(lab, fChartLabel);
+                float lx = plot.Left + (i + 11) * slot + (slot - ls.Width) / 2f;
+                bool important = (i == -11 || i == -10 || i == -5 || i == 0 || i == 5 || i == 10 || i == 11);
+                if (important || ls.Width + UiTheme.S(4, k) <= slot)
+                {
+                    if (lx > lastLabelRight + UiTheme.S(2, k) || important)
+                    {
+                        using (SolidBrush lb = new SolidBrush(i > 0 ? P.ink2 : P.muted))
+                            g.DrawString(lab, fChartLabel, lb, lx, plot.Bottom + UiTheme.S(8, k));
+                        lastLabelRight = lx + ls.Width;
+                    }
                 }
             }
         }

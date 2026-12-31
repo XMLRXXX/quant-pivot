@@ -304,7 +304,7 @@ namespace QuantPivot
         }
     }
 
-    // ======================= rules dialog =======================
+    // ======================= rules dialog (v2.4 themed / resizable) =======================
 
     class PlanRulesDialog : Form
     {
@@ -312,86 +312,454 @@ namespace QuantPivot
         PlanConfig src;
         PortfolioData pdata;
         PortfolioState pstate;
-        TextBox tbCash, tbBand, tbMinDiff, tbMinTrade, tbMaxOrders, tbGuard;
-        CheckBox cbShort;
-        List<TextBox> weightBoxes = new List<TextBox>();
+        Palette P;
+        float k;
+
+        Panel head, footer, scroll, body;
+        static void EnablePanelDoubleBuffer(Control c)
+        {
+            try
+            {
+                System.Reflection.PropertyInfo pi = typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                if (pi != null) pi.SetValue(c, true, null);
+            }
+            catch { }
+        }
+        QpCardPanel cardBasic, cardShort, cardRisk, cardWeight;
+        QpText tbCash, tbBand, tbMinDiff, tbMinTrade, tbMaxOrders, tbGuard;
+        QpText[] basicFields;
+        Label[] basicLabels;
+        QpText tbRiskTrade, tbRiskDaily, tbFundMax, tbClusterMax, tbTrail, tbDayLoss, tbWeekLoss, tbMonthLoss;
+        QpText[] riskFields;
+        Label[] riskLabels;
+        QpCheck cbRiskDefense, cbRiskTakeProfit;
+        QpCheck cbShort;
+        Label shortHint, sumLabel, errLabel;
+        List<QpText> weightBoxes = new List<QpText>();
+        List<Panel> weightRows = new List<Panel>();
+        List<Label> weightNames = new List<Label>();
+        List<Label> weightPcts = new List<Label>();
         List<PortfolioFund> funds = new List<PortfolioFund>();
-        Panel panel;
+        Button btnReset, btnCancel, btnOk;
+
+        Font fTitle, fSub, fSection, fLabel, fHint, fInput, fBtn, fSum;
 
         public PlanRulesDialog(PlanConfig cfg, PortfolioData data, PortfolioState st, Palette pal)
         {
+            P = pal ?? UiTheme.Build(false);
+            k = UiTheme.DpiScale(this);
             src = cfg ?? new PlanConfig();
             pdata = data; pstate = st;
-            Text = "操作单规则设置";
-            StartPosition = FormStartPosition.CenterParent;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false; MinimizeBox = false;
-            ClientSize = new Size(540, 620);
-            BackColor = Color.White;
-            try { if (cfg != null) { } } catch { }
             if (st != null && st.ActiveFunds != null) funds = new List<PortfolioFund>(st.ActiveFunds);
 
-            panel = new Panel();
-            panel.Location = new Point(0, 0);
-            panel.Size = new Size(540, 548);
-            panel.AutoScroll = true;
-            Controls.Add(panel);
+            Text = "操作单规则设置";
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = P.page;
+            ForeColor = P.ink;
+            ClientSize = new Size(UiTheme.S(740, k), UiTheme.S(720, k));
+            MinimumSize = new Size(UiTheme.S(660, k), UiTheme.S(580, k));
+            DoubleBuffered = true;
+            KeyPreview = true;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
-            int y = 14;
-            AddLabel("可用现金（元）", 18, y); tbCash = AddBox(200, y, Fmt(src.cash)); y += 36;
-            AddLabel("再平衡带宽（百分点，|偏离|≥此值）", 18, y); tbBand = AddBox(380, y, src.band.ToString("F1", CultureInfo.InvariantCulture)); y += 36;
-            AddLabel("单只最小差额（元）", 18, y); tbMinDiff = AddBox(200, y, src.minDiff.ToString("F0", CultureInfo.InvariantCulture)); y += 36;
-            AddLabel("单笔最低金额（元）", 18, y); tbMinTrade = AddBox(200, y, src.minTrade.ToString("F0", CultureInfo.InvariantCulture)); y += 36;
-            AddLabel("单日最多可执行笔数", 18, y); tbMaxOrders = AddBox(200, y, src.maxOrders.ToString(CultureInfo.InvariantCulture)); y += 36;
-            AddLabel("C类/未识别份额持有保护（天，<此天数冻结卖出）", 18, y); tbGuard = AddBox(380, y, src.feeGuardDays.ToString(CultureInfo.InvariantCulture)); y += 36;
-            cbShort = new CheckBox();
-            cbShort.Text = "启用短线波段信号（跌破MA20+MACD走弱 卖50%；RSI>75 或 回撤>5%且破MA10 止盈50%）";
-            cbShort.Location = new Point(120, y); cbShort.Size = new Size(390, 38); cbShort.Font = UI(11); cbShort.Checked = src.enableShortTerm;
-            panel.Controls.Add(cbShort); y += 46;
+            fTitle = UiTheme.Px(19f, FontStyle.Bold, k);
+            fSub = UiTheme.Px(12f, FontStyle.Regular, k);
+            fSection = UiTheme.Px(14.5f, FontStyle.Bold, k);
+            fLabel = UiTheme.Px(12f, FontStyle.Regular, k);
+            fHint = UiTheme.Px(11.5f, FontStyle.Regular, k);
+            fInput = UiTheme.Px(13.5f, FontStyle.Regular, k);
+            fBtn = UiTheme.Px(13f, FontStyle.Bold, k);
+            fSum = UiTheme.Px(12.5f, FontStyle.Bold, k);
 
-            AddLabel("目标权重（%，合计必须 = 100）", 18, y); y += 26;
-            foreach (PortfolioFund f in funds)
+            head = new Panel();
+            head.BackColor = P.card;
+            head.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(P.line, 1f))
+                    e.Graphics.DrawLine(pen, 0, head.Height - 1, head.Width, head.Height - 1);
+            };
+            Controls.Add(head);
+
+            Label title = new Label();
+            title.Text = "操作单规则设置";
+            title.Font = fTitle; title.ForeColor = P.ink; title.BackColor = P.card;
+            title.AutoSize = false; title.TextAlign = ContentAlignment.MiddleLeft;
+            title.Name = "headTitle";
+            head.Controls.Add(title);
+
+            Label sub = new Label();
+            sub.Text = "调整资金、目标权重与 v3 风控参数；保存后立即重算今日操作单";
+            sub.Font = fSub; sub.ForeColor = P.muted; sub.BackColor = P.card;
+            sub.AutoSize = false; sub.TextAlign = ContentAlignment.MiddleLeft;
+            sub.Name = "headSub";
+            head.Controls.Add(sub);
+
+            footer = new Panel();
+            footer.BackColor = P.card;
+            footer.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen pen = new Pen(P.line, 1f))
+                    e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
+            };
+            Controls.Add(footer);
+
+            scroll = new Panel();
+            scroll.BackColor = P.page;
+            scroll.AutoScroll = true;
+            EnablePanelDoubleBuffer(scroll);
+            scroll.HandleCreated += delegate { UiTheme.ApplyNativeControlTheme(scroll, P.dark); };
+            Controls.Add(scroll);
+            body = new Panel();
+            body.BackColor = P.page;
+            EnablePanelDoubleBuffer(body);
+            scroll.Controls.Add(body);
+
+            // -------- basic section --------
+            cardBasic = new QpCardPanel(P);
+            body.Controls.Add(cardBasic);
+            Label tBasic = SectionTitle("资金与交易参数");
+            cardBasic.Controls.Add(tBasic);
+
+            tbCash = AddField(cardBasic, Fmt(src.cash));
+            tbBand = AddField(cardBasic, src.band.ToString("F1", CultureInfo.InvariantCulture));
+            tbMinDiff = AddField(cardBasic, src.minDiff.ToString("F0", CultureInfo.InvariantCulture));
+            tbMinTrade = AddField(cardBasic, src.minTrade.ToString("F0", CultureInfo.InvariantCulture));
+            tbMaxOrders = AddField(cardBasic, src.maxOrders.ToString(CultureInfo.InvariantCulture));
+            tbGuard = AddField(cardBasic, src.feeGuardDays.ToString(CultureInfo.InvariantCulture));
+            basicFields = new QpText[] { tbCash, tbBand, tbMinDiff, tbMinTrade, tbMaxOrders, tbGuard };
+            string[] names = new string[] {
+                "可用现金（元）",
+                "再平衡带宽（百分点，|偏离|≥此值）",
+                "单只最小差额（元）",
+                "单笔最低金额（元）",
+                "单日最多可执行笔数",
+                "持有保护（天，0=不冻结仅提示费用，>0 低于此天数冻结卖出）"
+            };
+            basicLabels = new Label[names.Length];
+            for (int i = 0; i < names.Length; i++)
             {
                 Label lb = new Label();
-                lb.Text = f.code + "  " + f.name;
-                lb.Location = new Point(24, y + 4); lb.Size = new Size(300, 22); lb.Font = UI(11); lb.AutoEllipsis = true;
-                panel.Controls.Add(lb);
-                TextBox tb = new TextBox();
-                tb.Location = new Point(340, y); tb.Size = new Size(90, 24); tb.Font = UI(11);
-                tb.Text = PlanStore.WeightOf(src, f.code).ToString("0.##", CultureInfo.InvariantCulture);
-                panel.Controls.Add(tb); weightBoxes.Add(tb);
-                Label pc = new Label(); pc.Text = "%"; pc.Location = new Point(438, y + 4); pc.Size = new Size(24, 20); pc.Font = UI(11);
-                panel.Controls.Add(pc);
-                y += 30;
+                lb.Text = names[i]; lb.Font = fLabel; lb.ForeColor = P.ink2; lb.BackColor = P.card;
+                lb.AutoSize = false; lb.TextAlign = ContentAlignment.MiddleLeft; lb.AutoEllipsis = true;
+                cardBasic.Controls.Add(lb);
+                basicLabels[i] = lb;
             }
-            y += 10;
-            Button btnReset = new Button(); btnReset.Text = "恢复默认值"; btnReset.Location = new Point(24, 568); btnReset.Size = new Size(96, 32); btnReset.Font = UI(11);
+
+            // -------- short-term section --------
+            cardShort = new QpCardPanel(P);
+            body.Controls.Add(cardShort);
+            cardShort.Controls.Add(SectionTitle("短线波段信号"));
+            cbShort = new QpCheck(P, k, "启用短线波段信号", src.enableShortTerm);
+            cbShort.Font = UiTheme.Px(13f, FontStyle.Regular, k);
+            cbShort.BackColor = P.card; cbShort.ForeColor = P.ink;
+            cardShort.Controls.Add(cbShort);
+            shortHint = new Label();
+            shortHint.Text = "跌破 MA20 + MACD 走弱卖 50%；RSI > 75 或 回撤 > 5% 且破 MA10 止盈 50%";
+            shortHint.Font = fHint; shortHint.ForeColor = P.muted; shortHint.BackColor = P.card;
+            shortHint.AutoSize = false; shortHint.TextAlign = ContentAlignment.MiddleLeft; shortHint.AutoEllipsis = true;
+            cardShort.Controls.Add(shortHint);
+
+            // -------- v3 risk / discipline section --------
+            cardRisk = new QpCardPanel(P);
+            body.Controls.Add(cardRisk);
+            cardRisk.Controls.Add(SectionTitle("v3 风控与纪律参数"));
+            tbRiskTrade = AddField(cardRisk, (src.riskPerTradePct * 100).ToString("0.###", CultureInfo.InvariantCulture));
+            tbRiskDaily = AddField(cardRisk, (src.maxDailyRiskPct * 100).ToString("0.###", CultureInfo.InvariantCulture));
+            tbFundMax = AddField(cardRisk, src.maxFundPct.ToString("0.#", CultureInfo.InvariantCulture));
+            tbClusterMax = AddField(cardRisk, src.maxClusterPct.ToString("0.#", CultureInfo.InvariantCulture));
+            tbTrail = AddField(cardRisk, src.trailingDrawdownPct.ToString("0.#", CultureInfo.InvariantCulture));
+            tbDayLoss = AddField(cardRisk, (src.dailyLossLimitPct * 100).ToString("0.###", CultureInfo.InvariantCulture));
+            tbWeekLoss = AddField(cardRisk, (src.weeklyLossLimitPct * 100).ToString("0.###", CultureInfo.InvariantCulture));
+            tbMonthLoss = AddField(cardRisk, (src.monthlyLossLimitPct * 100).ToString("0.###", CultureInfo.InvariantCulture));
+            riskFields = new QpText[] { tbRiskTrade, tbRiskDaily, tbFundMax, tbClusterMax, tbTrail, tbDayLoss, tbWeekLoss, tbMonthLoss };
+            string[] rnames = new string[] {
+                "单笔风险上限（% 总资产，0.75=R≤0.75%）",
+                "单日风险上限（% 总资产）",
+                "单基金权重上限（%）",
+                "行业簇权重上限（%）",
+                "移动止盈回撤（%，从浮盈高点）",
+                "日亏损限额（%，次日禁加仓）",
+                "周亏损限额（%）",
+                "月亏损限额（%）"
+            };
+            riskLabels = new Label[rnames.Length];
+            for (int i = 0; i < rnames.Length; i++)
+            {
+                Label lb = new Label();
+                lb.Text = rnames[i]; lb.Font = fLabel; lb.ForeColor = P.ink2; lb.BackColor = P.card;
+                lb.AutoSize = false; lb.TextAlign = ContentAlignment.MiddleLeft; lb.AutoEllipsis = true;
+                cardRisk.Controls.Add(lb);
+                riskLabels[i] = lb;
+            }
+            cbRiskDefense = new QpCheck(P, k, "防守档禁止新增买入（强闸）", src.defenseNoBuy);
+            cbRiskDefense.Font = UiTheme.Px(12.5f, FontStyle.Regular, k);
+            cbRiskDefense.BackColor = P.card; cbRiskDefense.ForeColor = P.ink;
+            cardRisk.Controls.Add(cbRiskDefense);
+            cbRiskTakeProfit = new QpCheck(P, k, "启用 +1R/+2R 分批止盈与移动止盈", src.takeProfitEnabled);
+            cbRiskTakeProfit.Font = UiTheme.Px(12.5f, FontStyle.Regular, k);
+            cbRiskTakeProfit.BackColor = P.card; cbRiskTakeProfit.ForeColor = P.ink;
+            cardRisk.Controls.Add(cbRiskTakeProfit);
+
+            // -------- weight section --------
+            cardWeight = new QpCardPanel(P);
+            body.Controls.Add(cardWeight);
+            cardWeight.Controls.Add(SectionTitle("目标权重"));
+            sumLabel = new Label();
+            sumLabel.Font = fSum; sumLabel.ForeColor = P.fall; sumLabel.BackColor = P.card;
+            sumLabel.AutoSize = false; sumLabel.TextAlign = ContentAlignment.MiddleRight;
+            cardWeight.Controls.Add(sumLabel);
+
+            for (int i = 0; i < funds.Count; i++)
+            {
+                PortfolioFund f = funds[i];
+                Color rowBg = (i % 2 == 1) ? P.rowAlt : P.card;
+                Panel row = new Panel();
+                row.BackColor = rowBg;
+                cardWeight.Controls.Add(row);
+                Label nm = new Label();
+                nm.Text = f.code + "  " + f.name;
+                nm.Font = UiTheme.Px(12.5f, FontStyle.Regular, k);
+                nm.ForeColor = P.ink; nm.BackColor = rowBg;
+                nm.AutoSize = false; nm.TextAlign = ContentAlignment.MiddleLeft; nm.AutoEllipsis = true;
+                row.Controls.Add(nm);
+                QpText q = new QpText(P, k, PlanStore.WeightOf(src, f.code).ToString("0.##", CultureInfo.InvariantCulture), false, true);
+                q.SetInputFont(fInput);
+                q.SetHostColor(rowBg);
+                q.Box.TextChanged += delegate { UpdateSum(); };
+                row.Controls.Add(q);
+                Label pc = new Label();
+                pc.Text = "%"; pc.Font = fLabel; pc.ForeColor = P.muted; pc.BackColor = rowBg;
+                pc.AutoSize = false; pc.TextAlign = ContentAlignment.MiddleRight;
+                row.Controls.Add(pc);
+                weightRows.Add(row); weightNames.Add(nm); weightBoxes.Add(q); weightPcts.Add(pc);
+            }
+            if (funds.Count == 0)
+            {
+                Label none = new Label();
+                none.Text = "当前没有可配置权重的持仓基金。";
+                none.Font = fLabel; none.ForeColor = P.muted; none.BackColor = P.card;
+                none.AutoSize = false; none.TextAlign = ContentAlignment.MiddleLeft;
+                none.Name = "noFunds";
+                cardWeight.Controls.Add(none);
+            }
+
+            // -------- footer --------
+            btnReset = new QpButton("恢复默认值", P, false, false);
+            btnReset.Font = fBtn;
             btnReset.Click += delegate { ResetDefaults(); };
-            Controls.Add(btnReset);
-            Button btnCancel = new Button(); btnCancel.Text = "取消"; btnCancel.Location = new Point(340, 568); btnCancel.Size = new Size(78, 32); btnCancel.Font = UI(11);
+            footer.Controls.Add(btnReset);
+            btnCancel = new QpButton("取消", P, false, false);
+            btnCancel.Font = fBtn;
             btnCancel.DialogResult = DialogResult.Cancel;
-            Controls.Add(btnCancel);
-            Button btnOk = new Button(); btnOk.Text = "保存并重算"; btnOk.Location = new Point(426, 568); btnOk.Size = new Size(96, 32); btnOk.Font = UI(11, true);
-            btnOk.BackColor = pal != null ? pal.accent : Color.FromArgb(62, 99, 221); btnOk.ForeColor = Color.White; btnOk.FlatStyle = FlatStyle.Flat; btnOk.FlatAppearance.BorderSize = 0;
+            footer.Controls.Add(btnCancel);
+            btnOk = new QpButton("保存并重算", P, true, false);
+            btnOk.Font = fBtn;
             btnOk.Click += delegate { if (Collect()) { DialogResult = DialogResult.OK; Close(); } };
-            Controls.Add(btnOk);
+            footer.Controls.Add(btnOk);
             AcceptButton = btnOk; CancelButton = btnCancel;
+
+            errLabel = new Label();
+            errLabel.Text = ""; errLabel.Font = fHint; errLabel.ForeColor = P.rise; errLabel.BackColor = P.card;
+            errLabel.AutoSize = false; errLabel.TextAlign = ContentAlignment.MiddleLeft; errLabel.AutoEllipsis = true;
+            footer.Controls.Add(errLabel);
+
+            UpdateSum();
+            DoLayout();
+            Shown += delegate { tbCash.FocusInput(); };
         }
 
-        static Font UI(float px) { return new Font(UiTheme.FontName, px, FontStyle.Regular, GraphicsUnit.Pixel); }
-        static Font UI(float px, bool bold) { return new Font(UiTheme.FontName, px, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel); }
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            UiTheme.ApplyTitleBar(this, P.dark);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (body != null) DoLayout();
+        }
+
+        Label SectionTitle(string text)
+        {
+            Label l = new Label();
+            l.Text = text; l.Font = fSection; l.ForeColor = P.ink; l.BackColor = P.card;
+            l.AutoSize = false; l.TextAlign = ContentAlignment.MiddleLeft;
+            l.Name = "sectionTitle";
+            return l;
+        }
+
+        QpText AddField(QpCardPanel card, string val)
+        {
+            QpText q = new QpText(P, k, val, false, false);
+            q.SetInputFont(fInput);
+            q.SetHostColor(P.card);
+            q.Box.TextChanged += delegate { q.SetError(false); if (errLabel != null) errLabel.Text = ""; };
+            card.Controls.Add(q);
+            return q;
+        }
+
+        void DoLayout()
+        {
+            if (head == null || footer == null || scroll == null) return;
+            int W = ClientSize.Width, H = ClientSize.Height;
+            int headH = UiTheme.S(74, k);
+            int footerH = UiTheme.S(64, k);
+            head.Bounds = new Rectangle(0, 0, W, headH);
+            footer.Bounds = new Rectangle(0, H - footerH, W, footerH);
+            scroll.Bounds = new Rectangle(0, headH, W, Math.Max(10, H - headH - footerH));
+
+            Control[] hc = head.Controls.Find("headTitle", false);
+            if (hc.Length > 0) hc[0].Bounds = new Rectangle(UiTheme.S(24, k), UiTheme.S(12, k), Math.Max(100, W - UiTheme.S(48, k)), UiTheme.S(30, k));
+            Control[] hs = head.Controls.Find("headSub", false);
+            if (hs.Length > 0) hs[0].Bounds = new Rectangle(UiTheme.S(24, k), UiTheme.S(42, k), Math.Max(100, W - UiTheme.S(48, k)), UiTheme.S(22, k));
+
+            // Footer buttons/messages
+            int btnH = UiTheme.S(38, k);
+            int by = Math.Max(0, (footerH - btnH) / 2);
+            int pad = UiTheme.S(20, k), gap = UiTheme.S(10, k);
+            int okW = UiTheme.S(124, k), cancelW = UiTheme.S(90, k), resetW = UiTheme.S(112, k);
+            btnOk.Bounds = new Rectangle(W - pad - okW, by, okW, btnH);
+            btnCancel.Bounds = new Rectangle(btnOk.Left - gap - cancelW, by, cancelW, btnH);
+            btnReset.Bounds = new Rectangle(pad, by, resetW, btnH);
+            int errX = btnReset.Right + UiTheme.S(14, k);
+            int errW = Math.Max(40, btnCancel.Left - UiTheme.S(14, k) - errX);
+            errLabel.Bounds = new Rectangle(errX, by, errW, btnH);
+
+            int scrollbarW = SystemInformation.VerticalScrollBarWidth;
+            int outPad = UiTheme.S(20, k);
+            int bodyW = Math.Max(UiTheme.S(520, k), scroll.ClientSize.Width - outPad * 2 - scrollbarW);
+            body.Location = new Point(outPad, UiTheme.S(18, k));
+            body.Width = bodyW;
+
+            int y = 0;
+            LayoutBasicCard(bodyW, ref y);
+            y += UiTheme.S(14, k);
+            LayoutShortCard(bodyW, ref y);
+            y += UiTheme.S(14, k);
+            LayoutRiskCard(bodyW, ref y);
+            y += UiTheme.S(14, k);
+            LayoutWeightCard(bodyW, ref y);
+            body.Height = Math.Max(y, UiTheme.S(10, k));
+        }
+
+        void LayoutBasicCard(int w, ref int y)
+        {
+            int pad = UiTheme.S(18, k);
+            int titleH = UiTheme.S(24, k);
+            int gridTop = UiTheme.S(50, k);
+            int labelH = UiTheme.S(20, k);
+            int fieldH = UiTheme.S(38, k);
+            int gap = UiTheme.S(16, k);
+            int rowGap = UiTheme.S(14, k);
+            int rowH = labelH + UiTheme.S(5, k) + fieldH + rowGap;
+            int colW = Math.Max(UiTheme.S(180, k), (w - pad * 2 - gap) / 2);
+            int rows = (basicFields.Length + 1) / 2;
+            int h = gridTop + rows * rowH + UiTheme.S(6, k);
+            cardBasic.Bounds = new Rectangle(0, y, w, h);
+            int titleW = Math.Max(80, w - pad * 2);
+            foreach (Control c in cardBasic.Controls)
+                if (c.Name == "sectionTitle") c.Bounds = new Rectangle(pad, UiTheme.S(14, k), titleW, titleH);
+            for (int i = 0; i < basicFields.Length; i++)
+            {
+                int col = i % 2, row = i / 2;
+                int x = pad + col * (colW + gap);
+                int ly = gridTop + row * rowH;
+                basicLabels[i].Bounds = new Rectangle(x, ly, colW, labelH);
+                basicFields[i].Bounds = new Rectangle(x, ly + labelH + UiTheme.S(5, k), colW, fieldH);
+            }
+            y += h;
+        }
+
+        void LayoutShortCard(int w, ref int y)
+        {
+            int pad = UiTheme.S(18, k);
+            int h = UiTheme.S(104, k);
+            cardShort.Bounds = new Rectangle(0, y, w, h);
+            foreach (Control c in cardShort.Controls)
+                if (c.Name == "sectionTitle") c.Bounds = new Rectangle(pad, UiTheme.S(14, k), Math.Max(80, w - pad * 2), UiTheme.S(24, k));
+            cbShort.Bounds = new Rectangle(pad, UiTheme.S(46, k), Math.Max(100, w - pad * 2), UiTheme.S(28, k));
+            shortHint.Bounds = new Rectangle(pad, UiTheme.S(76, k), Math.Max(100, w - pad * 2), UiTheme.S(20, k));
+            y += h;
+        }
+
+        void LayoutRiskCard(int w, ref int y)
+        {
+            int pad = UiTheme.S(18, k);
+            int titleH = UiTheme.S(24, k);
+            int gridTop = UiTheme.S(50, k);
+            int labelH = UiTheme.S(20, k);
+            int fieldH = UiTheme.S(38, k);
+            int gap = UiTheme.S(16, k);
+            int rowGap = UiTheme.S(14, k);
+            int rowH = labelH + UiTheme.S(5, k) + fieldH + rowGap;
+            int colW = Math.Max(UiTheme.S(180, k), (w - pad * 2 - gap) / 2);
+            int rows = (riskFields.Length + 1) / 2;
+            int checkH = UiTheme.S(38, k);
+            int h = gridTop + rows * rowH + checkH + UiTheme.S(4, k);
+            cardRisk.Bounds = new Rectangle(0, y, w, h);
+            foreach (Control c in cardRisk.Controls)
+                if (c.Name == "sectionTitle") c.Bounds = new Rectangle(pad, UiTheme.S(14, k), Math.Max(80, w - pad * 2), titleH);
+            for (int i = 0; i < riskFields.Length; i++)
+            {
+                int col = i % 2, row = i / 2;
+                int x = pad + col * (colW + gap);
+                int ly = gridTop + row * rowH;
+                riskLabels[i].Bounds = new Rectangle(x, ly, colW, labelH);
+                riskFields[i].Bounds = new Rectangle(x, ly + labelH + UiTheme.S(5, k), colW, fieldH);
+            }
+            int cy = gridTop + rows * rowH;
+            int halfW = Math.Max(120, (w - pad * 2 - gap) / 2);
+            cbRiskDefense.Bounds = new Rectangle(pad, cy, halfW, checkH);
+            cbRiskTakeProfit.Bounds = new Rectangle(pad + halfW + gap, cy, halfW, checkH);
+            y += h;
+        }
+
+        void LayoutWeightCard(int w, ref int y)
+        {
+            int pad = UiTheme.S(18, k);
+            int gridTop = UiTheme.S(52, k);
+            int innerW = Math.Max(UiTheme.S(200, k), w - pad * 2);
+            int cols = funds.Count > 1 && innerW >= UiTheme.S(520, k) ? 2 : 1;
+            int gap = UiTheme.S(16, k);
+            int cellW = (innerW - (cols - 1) * gap) / cols;
+            int rowH = UiTheme.S(42, k);
+            int rows = funds.Count == 0 ? 1 : (funds.Count + cols - 1) / cols;
+            int h = gridTop + rows * rowH + UiTheme.S(14, k);
+            cardWeight.Bounds = new Rectangle(0, y, w, h);
+            foreach (Control c in cardWeight.Controls)
+                if (c.Name == "sectionTitle") c.Bounds = new Rectangle(pad, UiTheme.S(14, k), UiTheme.S(160, k), UiTheme.S(24, k));
+            sumLabel.Bounds = new Rectangle(Math.Max(pad, w - pad - UiTheme.S(180, k)), UiTheme.S(14, k), UiTheme.S(180, k), UiTheme.S(24, k));
+            if (funds.Count == 0)
+            {
+                foreach (Control c in cardWeight.Controls)
+                    if (c.Name == "noFunds") c.Bounds = new Rectangle(pad, gridTop, innerW, rowH);
+            }
+            for (int i = 0; i < funds.Count; i++)
+            {
+                int col = i % cols, row = i / cols;
+                int x = pad + col * (cellW + gap);
+                int ry = gridTop + row * rowH;
+                Panel rp = weightRows[i];
+                rp.Bounds = new Rectangle(x, ry, cellW, rowH);
+                int boxW = UiTheme.S(74, k);
+                int pctW = UiTheme.S(18, k);
+                int padInner = UiTheme.S(8, k);
+                int boxH = UiTheme.S(32, k);
+                weightPcts[i].Bounds = new Rectangle(cellW - padInner - pctW, 0, pctW, rowH);
+                weightBoxes[i].Bounds = new Rectangle(weightPcts[i].Left - UiTheme.S(6, k) - boxW, (rowH - boxH) / 2, boxW, boxH);
+                int nameW = Math.Max(50, weightBoxes[i].Left - UiTheme.S(8, k));
+                weightNames[i].Bounds = new Rectangle(UiTheme.S(8, k), 0, nameW, rowH);
+            }
+            y += h;
+        }
+
         static string Fmt(double v) { return v.ToString("0.##", CultureInfo.InvariantCulture); }
-
-        void AddLabel(string text, int x, int y)
-        {
-            Label lb = new Label(); lb.Text = text; lb.Location = new Point(x, y + 4); lb.Size = new Size(360, 22); lb.Font = UI(11);
-            panel.Controls.Add(lb);
-        }
-        TextBox AddBox(int x, int y, string val)
-        {
-            TextBox tb = new TextBox(); tb.Location = new Point(x, y); tb.Size = new Size(96, 24); tb.Font = UI(11); tb.Text = val;
-            panel.Controls.Add(tb); return tb;
-        }
 
         static bool ParseNum(string s, out double v)
         {
@@ -400,51 +768,110 @@ namespace QuantPivot
             return double.TryParse(s, NumberStyles.Float, CultureInfo.CurrentCulture, out v);
         }
 
+        void UpdateSum()
+        {
+            double sum = 0; bool anyBad = false;
+            for (int i = 0; i < weightBoxes.Count; i++)
+            {
+                double v;
+                if (!ParseNum(weightBoxes[i].Box.Text, out v)) { anyBad = true; continue; }
+                sum += v;
+            }
+            bool ok = !anyBad && Math.Abs(sum - 100.0) <= 0.05;
+            sumLabel.Text = anyBad ? "合计 —" : ("合计 " + sum.ToString("0.##", CultureInfo.InvariantCulture) + "%");
+            sumLabel.ForeColor = ok ? P.fall : P.warn;
+        }
+
+        void ClearErrors()
+        {
+            errLabel.Text = "";
+            if (basicFields != null) for (int i = 0; i < basicFields.Length; i++) basicFields[i].SetError(false);
+            if (riskFields != null) for (int i = 0; i < riskFields.Length; i++) riskFields[i].SetError(false);
+            for (int i = 0; i < weightBoxes.Count; i++) weightBoxes[i].SetError(false);
+        }
+
+        bool Fail(string msg, QpText field)
+        {
+            errLabel.ForeColor = P.rise;
+            errLabel.Text = msg;
+            if (field != null) { field.SetError(true); field.FocusInput(); }
+            return false;
+        }
+
         void ResetDefaults()
         {
+            ClearErrors();
             PlanConfig d = new PlanConfig();
-            tbCash.Text = Fmt(d.cash); tbBand.Text = Fmt(d.band); tbMinDiff.Text = Fmt(d.minDiff); tbMinTrade.Text = Fmt(d.minTrade);
-            tbMaxOrders.Text = d.maxOrders.ToString(CultureInfo.InvariantCulture); tbGuard.Text = d.feeGuardDays.ToString(CultureInfo.InvariantCulture);
+            tbCash.Box.Text = Fmt(d.cash); tbBand.Box.Text = Fmt(d.band); tbMinDiff.Box.Text = Fmt(d.minDiff); tbMinTrade.Box.Text = Fmt(d.minTrade);
+            tbMaxOrders.Box.Text = d.maxOrders.ToString(CultureInfo.InvariantCulture); tbGuard.Box.Text = d.feeGuardDays.ToString(CultureInfo.InvariantCulture);
             cbShort.Checked = d.enableShortTerm;
+            tbRiskTrade.Box.Text = (d.riskPerTradePct * 100).ToString("0.###", CultureInfo.InvariantCulture);
+            tbRiskDaily.Box.Text = (d.maxDailyRiskPct * 100).ToString("0.###", CultureInfo.InvariantCulture);
+            tbFundMax.Box.Text = d.maxFundPct.ToString("0.#", CultureInfo.InvariantCulture);
+            tbClusterMax.Box.Text = d.maxClusterPct.ToString("0.#", CultureInfo.InvariantCulture);
+            tbTrail.Box.Text = d.trailingDrawdownPct.ToString("0.#", CultureInfo.InvariantCulture);
+            tbDayLoss.Box.Text = (d.dailyLossLimitPct * 100).ToString("0.###", CultureInfo.InvariantCulture);
+            tbWeekLoss.Box.Text = (d.weeklyLossLimitPct * 100).ToString("0.###", CultureInfo.InvariantCulture);
+            tbMonthLoss.Box.Text = (d.monthlyLossLimitPct * 100).ToString("0.###", CultureInfo.InvariantCulture);
+            cbRiskDefense.Checked = d.defenseNoBuy;
+            cbRiskTakeProfit.Checked = d.takeProfitEnabled;
             for (int i = 0; i < funds.Count; i++)
-                weightBoxes[i].Text = PlanStore.DefaultWeight(funds[i].code, true).ToString("0.##", CultureInfo.InvariantCulture);
+                weightBoxes[i].Box.Text = PlanStore.DefaultWeight(funds[i].code, true).ToString("0.##", CultureInfo.InvariantCulture);
+            UpdateSum();
         }
 
         bool Collect()
         {
+            ClearErrors();
             double cash, band, minDiff, minTrade, guard; int maxOrders;
-            if (!ParseNum(tbCash.Text, out cash) || cash < 0) { MessageBox.Show("可用现金需为不小于0的数字"); return false; }
-            if (!ParseNum(tbBand.Text, out band) || band < 0 || band > 100) { MessageBox.Show("再平衡带宽需在 0–100 之间"); return false; }
-            if (!ParseNum(tbMinDiff.Text, out minDiff) || minDiff < 0) { MessageBox.Show("最小差额需为不小于0的数字"); return false; }
-            if (!ParseNum(tbMinTrade.Text, out minTrade) || minTrade <= 0) { MessageBox.Show("单笔最低金额需大于0"); return false; }
-            if (!int.TryParse(tbMaxOrders.Text.Trim(), out maxOrders) || maxOrders < 1 || maxOrders > 20) { MessageBox.Show("单日最多笔数需为 1–20 的整数"); return false; }
-            if (!ParseNum(tbGuard.Text, out guard) || guard < 0 || guard > 365) { MessageBox.Show("持有保护天数需在 0–365 之间"); return false; }
+            if (!ParseNum(tbCash.Box.Text, out cash) || cash < 0) return Fail("可用现金需为不小于 0 的数字", tbCash);
+            if (!ParseNum(tbBand.Box.Text, out band) || band < 0 || band > 100) return Fail("再平衡带宽需在 0–100 之间", tbBand);
+            if (!ParseNum(tbMinDiff.Box.Text, out minDiff) || minDiff < 0) return Fail("最小差额需为不小于 0 的数字", tbMinDiff);
+            if (!ParseNum(tbMinTrade.Box.Text, out minTrade) || minTrade <= 0) return Fail("单笔最低金额需大于 0", tbMinTrade);
+            if (!int.TryParse(tbMaxOrders.Box.Text.Trim(), out maxOrders) || maxOrders < 1 || maxOrders > 20) return Fail("单日最多笔数需为 1–20 的整数", tbMaxOrders);
+            if (!ParseNum(tbGuard.Box.Text, out guard) || guard < 0 || guard > 365) return Fail("持有保护天数需在 0–365 之间", tbGuard);
+            double rTrade, rDaily, fMax, cMax, trail, dLoss, wLoss, mLoss;
+            if (!ParseNum(tbRiskTrade.Box.Text, out rTrade) || rTrade <= 0 || rTrade > 5) return Fail("单笔风险上限需在 0–5% 之间", tbRiskTrade);
+            if (!ParseNum(tbRiskDaily.Box.Text, out rDaily) || rDaily <= 0 || rDaily > 20) return Fail("单日风险上限需在 0–20% 之间", tbRiskDaily);
+            if (!ParseNum(tbFundMax.Box.Text, out fMax) || fMax < 5 || fMax > 100) return Fail("单基金权重上限需在 5–100% 之间", tbFundMax);
+            if (!ParseNum(tbClusterMax.Box.Text, out cMax) || cMax < 5 || cMax > 100) return Fail("行业簇权重上限需在 5–100% 之间", tbClusterMax);
+            if (!ParseNum(tbTrail.Box.Text, out trail) || trail < 0 || trail > 50) return Fail("移动止盈回撤需在 0–50% 之间", tbTrail);
+            if (!ParseNum(tbDayLoss.Box.Text, out dLoss) || dLoss < 0 || dLoss > 20) return Fail("日亏损限额需在 0–20% 之间", tbDayLoss);
+            if (!ParseNum(tbWeekLoss.Box.Text, out wLoss) || wLoss < 0 || wLoss > 50) return Fail("周亏损限额需在 0–50% 之间", tbWeekLoss);
+            if (!ParseNum(tbMonthLoss.Box.Text, out mLoss) || mLoss < 0 || mLoss > 100) return Fail("月亏损限额需在 0–100% 之间", tbMonthLoss);
             double sum = 0; double[] ws = new double[weightBoxes.Count];
             for (int i = 0; i < weightBoxes.Count; i++)
             {
-                if (!ParseNum(weightBoxes[i].Text, out ws[i]) || ws[i] < 0 || ws[i] > 100) { MessageBox.Show("目标权重需在 0–100 之间"); return false; }
+                if (!ParseNum(weightBoxes[i].Box.Text, out ws[i]) || ws[i] < 0 || ws[i] > 100)
+                    return Fail("目标权重需在 0–100 之间", weightBoxes[i]);
                 sum += ws[i];
             }
             if (Math.Abs(sum - 100.0) > 0.05)
-            {
-                MessageBox.Show("目标权重合计必须等于 100%（当前 " + sum.ToString("0.##", CultureInfo.InvariantCulture) + "%），请调整后再保存。");
-                return false;
-            }
+                return Fail("目标权重合计必须等于 100%（当前 " + sum.ToString("0.##", CultureInfo.InvariantCulture) + "%）", null);
             PlanConfig c = new PlanConfig();
             c.cash = cash; c.band = band; c.minDiff = minDiff; c.minTrade = minTrade; c.maxOrders = maxOrders;
             c.enableShortTerm = cbShort.Checked; c.feeGuardDays = (int)Math.Round(guard);
+            c.riskPerTradePct = rTrade / 100.0; c.maxDailyRiskPct = rDaily / 100.0;
+            c.maxFundPct = fMax; c.maxClusterPct = cMax; c.trailingDrawdownPct = trail;
+            c.dailyLossLimitPct = dLoss / 100.0; c.weeklyLossLimitPct = wLoss / 100.0; c.monthlyLossLimitPct = mLoss / 100.0;
+            c.defenseNoBuy = cbRiskDefense.Checked; c.takeProfitEnabled = cbRiskTakeProfit.Checked;
+            c.cashUpdatedAt = Math.Abs(cash - src.cash) > 0.001 ? DateTime.Now.ToString("yyyy-MM-dd") : (src.cashUpdatedAt ?? "");
+            c.cashStaleDays = src.cashStaleDays;
             c.attackRatio = src.attackRatio; c.neutralRatio = src.neutralRatio; c.defenseRatio = src.defenseRatio;
             c.targets = new List<PlanTarget>();
             HashSet<string> done = new HashSet<string>();
             for (int i = 0; i < funds.Count; i++)
             {
                 PlanTarget t = new PlanTarget(); t.code = funds[i].code; t.weight = ws[i];
+                PlanTarget old = src.targets == null ? null : src.targets.Find(delegate(PlanTarget x) { return x != null && x.code == t.code; });
+                t.strategyType = old == null ? "" : (old.strategyType ?? "");
+                t.benchmark = old == null ? "" : (old.benchmark ?? "");
                 c.targets.Add(t); done.Add(funds[i].code);
             }
             if (src.targets != null)
             {
                 foreach (PlanTarget t in src.targets)
-                    if (t != null && !done.Contains(t.code)) { PlanTarget nt = new PlanTarget(); nt.code = t.code; nt.weight = t.weight; c.targets.Add(nt); }
+                    if (t != null && !done.Contains(t.code)) { PlanTarget nt = new PlanTarget(); nt.code = t.code; nt.weight = t.weight; nt.strategyType = t.strategyType ?? ""; nt.benchmark = t.benchmark ?? ""; c.targets.Add(nt); }
             }
             c.isDefault = false;
             Config = c;
@@ -452,12 +879,15 @@ namespace QuantPivot
         }
     }
 
-    // ======================= Ctrl+K command palette =======================
+    // ======================= Ctrl+K command palette (v2.4 themed / resizable) =======================
 
     class CommandPaletteDialog : Form
     {
-        TextBox box;
-        ListBox list;
+        Palette P;
+        float k;
+        QpText box;
+        QpListBox list;
+        Label tip, hint;
         System.Windows.Forms.Timer timer;
         int seq = 0;
         List<SearchItem> items = new List<SearchItem>();
@@ -468,34 +898,48 @@ namespace QuantPivot
 
         public CommandPaletteDialog(Palette pal)
         {
+            P = pal ?? UiTheme.Build(false);
+            k = UiTheme.DpiScale(this);
             Text = "快捷命令（Ctrl+K）";
             StartPosition = FormStartPosition.CenterParent;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false; MinimizeBox = false;
-            ClientSize = new Size(560, 420);
-            BackColor = pal != null ? pal.card : Color.White;
-            Label tip = new Label();
-            tip.Text = "搜代码/名称（含美股：苹果、英伟达、NDX）；或「加仓 017141」「操作单」「美股」「涨跌停」";
-            tip.Location = new Point(14, 10); tip.Size = new Size(530, 20); tip.Font = new Font(UiTheme.FontName, 11, FontStyle.Regular, GraphicsUnit.Pixel);
-            tip.ForeColor = pal != null ? pal.muted : Color.Gray;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            AutoScaleMode = AutoScaleMode.None;
+            ClientSize = new Size(UiTheme.S(620, k), UiTheme.S(460, k));
+            MinimumSize = new Size(UiTheme.S(480, k), UiTheme.S(320, k));
+            BackColor = P.page;
+            ForeColor = P.ink;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+
+            tip = new Label();
+            tip.Text = "搜索代码 / 名称（含美股：苹果、英伟达、NDX）；或输入「加仓 017141」「操作单」「美股」「涨跌停」";
+            tip.Font = UiTheme.Px(11.5f, FontStyle.Regular, k);
+            tip.ForeColor = P.muted; tip.BackColor = P.page;
+            tip.AutoSize = false; tip.TextAlign = ContentAlignment.MiddleLeft; tip.AutoEllipsis = true;
             Controls.Add(tip);
-            box = new TextBox();
-            box.Location = new Point(14, 34); box.Size = new Size(532, 30);
-            box.Font = new Font(UiTheme.FontName, 15, FontStyle.Regular, GraphicsUnit.Pixel);
-            box.BackColor = pal != null ? pal.soft : Color.FromArgb(241, 241, 239);
-            box.ForeColor = pal != null ? pal.ink : Color.Black;
-            box.BorderStyle = BorderStyle.FixedSingle;
+
+            box = new QpText(P, k, "", false, false);
+            box.SetInputFont(UiTheme.Px(15f, FontStyle.Regular, k));
+            box.SetHostColor(P.page);
             Controls.Add(box);
-            list = new ListBox();
-            list.Location = new Point(14, 74); list.Size = new Size(532, 328);
-            list.Font = new Font(UiTheme.FontName, 12, FontStyle.Regular, GraphicsUnit.Pixel);
-            list.IntegralHeight = false;
+
+            list = new QpListBox(P, k);
             list.DoubleClick += delegate { Pick(); };
             Controls.Add(list);
+
+            hint = new Label();
+            hint.Text = "↑↓ 选择   Enter 打开   Esc 取消";
+            hint.Font = UiTheme.Px(11.5f, FontStyle.Regular, k);
+            hint.ForeColor = P.muted; hint.BackColor = P.page;
+            hint.AutoSize = false; hint.TextAlign = ContentAlignment.MiddleLeft;
+            Controls.Add(hint);
+
             timer = new System.Windows.Forms.Timer(); timer.Interval = 280;
             timer.Tick += delegate { timer.Stop(); DoSearch(); };
-            box.TextChanged += delegate { timer.Stop(); timer.Start(); };
-            box.KeyDown += delegate(object s, KeyEventArgs e)
+            box.Box.TextChanged += delegate { timer.Stop(); timer.Start(); };
+            box.Box.KeyDown += delegate(object s, KeyEventArgs e)
             {
                 if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Pick(); }
                 else if (e.KeyCode == Keys.Escape) { Close(); }
@@ -510,12 +954,43 @@ namespace QuantPivot
                     list.SelectedIndex = Math.Max(0, list.SelectedIndex - 1);
                 }
             };
+            DoLayout();
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            UiTheme.ApplyTitleBar(this, P.dark);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (box != null) DoLayout();
+        }
+
+        void DoLayout()
+        {
+            int W = ClientSize.Width, H = ClientSize.Height;
+            int pad = UiTheme.S(18, k);
+            int top = UiTheme.S(14, k);
+            int tipH = UiTheme.S(24, k);
+            tip.Bounds = new Rectangle(pad, top, Math.Max(80, W - pad * 2), tipH);
+            int boxY = top + tipH + UiTheme.S(6, k);
+            int boxH = UiTheme.S(44, k);
+            box.Bounds = new Rectangle(pad, boxY, Math.Max(120, W - pad * 2), boxH);
+            int hintH = UiTheme.S(24, k);
+            int hintY = H - pad - hintH;
+            hint.Bounds = new Rectangle(pad, hintY, Math.Max(80, W - pad * 2), hintH);
+            int listY = boxY + boxH + UiTheme.S(12, k);
+            int listH = Math.Max(60, hintY - UiTheme.S(8, k) - listY);
+            list.Bounds = new Rectangle(pad, listY, Math.Max(120, W - pad * 2), listH);
         }
 
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
-            box.Focus();
+            box.FocusInput();
             ShowCommands();
         }
 
@@ -547,7 +1022,7 @@ namespace QuantPivot
 
         void DoSearch()
         {
-            string q = box.Text.Trim();
+            string q = box.Box.Text.Trim();
             if (q.Length == 0) { ShowCommands(); return; }
             int mySeq = ++seq;
             ThreadPool.QueueUserWorkItem(delegate
@@ -569,7 +1044,7 @@ namespace QuantPivot
 
         void Pick()
         {
-            string q = box.Text.Trim();
+            string q = box.Box.Text.Trim();
             if (q.StartsWith("加仓") || q.StartsWith("减仓"))
             {
                 string side = q.StartsWith("加仓") ? "buy" : "sell";

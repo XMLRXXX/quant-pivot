@@ -20,6 +20,8 @@ namespace QuantPivot
         public static extern bool SetProcessDPIAware();
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+        [DllImport("user32.dll")]
+        public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
     }
 
     static class AppV2
@@ -54,9 +56,41 @@ namespace QuantPivot
                     try { File.WriteAllText(path, LimitPoolService.DumpText(day, true), new UTF8Encoding(false)); } catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
                     return;
                 }
+                if (args[i] == "--recommend")
+                {
+                    string path = args.Length > i + 1 ? args[i + 1] : Path.Combine(Path.GetTempPath(), "QuantPivot.recommend.json");
+                    try
+                    {
+                        AppConfig cfg = ConfigStore.Load();
+                        PortfolioData pd = PortfolioStore.LoadOrMigrate(cfg);
+                        QpRecommendResult rr = QpRecommendService.Refresh(pd, true);
+                        StringBuilder sb = new StringBuilder();
+                        sb.AppendLine("updated=" + rr.updatedAt + " source=" + rr.source + " count=" + (rr.items == null ? 0 : rr.items.Count));
+                        if (rr.items != null)
+                        {
+                            foreach (QpRecommendItem it in rr.items)
+                                sb.AppendLine(it.horizon + "\t" + it.code + "\t" + it.name + "\t" + it.theme + "\t" + it.score.ToString("F1", CultureInfo.InvariantCulture) + "\t" + it.action + "\t" + it.nav.ToString("F4", CultureInfo.InvariantCulture) + "\t" + it.reason + "\t" + it.riskNote);
+                        }
+                        if (rr.notes != null) foreach (string n in rr.notes) sb.AppendLine("note: " + n);
+                        File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
+                    }
+                    catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
+                    return;
+                }
                 if (args[i] == "--uishot")
                 {
                     try { RunUiShot(args, i + 1); } catch (Exception ex) { try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "QuantPivot.uishot.error.txt"), ex.ToString()); } catch { } }
+                    return;
+                }
+                if (args[i] == "--liveshot")
+                {
+                    try { RunLiveShot(args, i + 1); } catch (Exception ex) { try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "QuantPivot.liveshot.error.txt"), ex.ToString()); } catch { } }
+                    return;
+                }
+                if (args[i] == "--dialogshot")
+                {
+                    string dir = args.Length > i + 1 ? args[i + 1] : Path.Combine(Path.GetTempPath(), "qp_dialog_shots");
+                    try { RunDialogShots(dir); } catch (Exception ex) { try { File.WriteAllText(Path.Combine(dir, "error.txt"), ex.ToString()); } catch { } }
                     return;
                 }
                 if (args[i] == "--selftest")
@@ -115,6 +149,32 @@ namespace QuantPivot
             if (s == "news" || s == "5") return 5;
             if (s == "settings" || s == "6") return 6;
             return 0;
+        }
+
+        static bool DialogLayoutOk(Form d, out string why)
+        {
+            foreach (Control c in d.Controls)
+            {
+                if (!c.Visible) continue;
+                if (c.Left < 0 || c.Top < 0 || c.Right > d.ClientSize.Width + 1 || c.Bottom > d.ClientSize.Height + 1)
+                {
+                    why = c.GetType().Name + " '" + c.Text + "' out of form bounds";
+                    return false;
+                }
+                QpCardPanel card = c as QpCardPanel;
+                if (card == null) continue;
+                foreach (Control b in card.Controls)
+                {
+                    if (!b.Visible) continue;
+                    if (b.Left < 0 || b.Top < 0 || b.Right > card.ClientSize.Width + 1 || b.Bottom > card.ClientSize.Height + 1)
+                    {
+                        why = b.GetType().Name + " '" + b.Text + "' out of card bounds";
+                        return false;
+                    }
+                }
+            }
+            why = "";
+            return true;
         }
 
         static int RunSelfTest(string outPath)
@@ -226,18 +286,22 @@ namespace QuantPivot
 
             try
             {
-                using (NewsDialog d = new NewsDialog(cfg, null)) { }
-                using (AlertDialog d = new AlertDialog(cfg, null)) { }
-                using (ThsKeyDialog d = new ThsKeyDialog(cfg, null)) { }
-                using (TushareKeyDialog d = new TushareKeyDialog(cfg, null)) { }
-                using (FundAddDialog d = new FundAddDialog(cfg, data, null, null)) { }
+                string why = "";
+                using (NewsDialog d = new NewsDialog(cfg, null)) check("dialog layout news", DialogLayoutOk(d, out why), why);
+                using (AlertDialog d = new AlertDialog(cfg, null)) check("dialog layout alert", DialogLayoutOk(d, out why), why);
+                using (ThsKeyDialog d = new ThsKeyDialog(cfg, null)) check("dialog layout thskey", DialogLayoutOk(d, out why), why);
+                using (TushareKeyDialog d = new TushareKeyDialog(cfg, null)) check("dialog layout tusharekey", DialogLayoutOk(d, out why), why);
+                using (FundAddDialog d = new FundAddDialog(cfg, data, null, null)) check("dialog layout fundadd", DialogLayoutOk(d, out why), why);
                 PortfolioFund tf = PortfolioStore.FindFund(data, "017141");
-                using (FundTradeDialog d = new FundTradeDialog(cfg, data, "017141", "华宝有色C", "buy", 0, null)) { }
-                using (FundEditDialog d = new FundEditDialog(cfg, data, tf, 400, null)) { }
-                using (TradeHistoryDialog d = new TradeHistoryDialog(cfg, data, "017141", "华宝有色C", null)) { }
-                using (ArchiveDialog d = new ArchiveDialog(cfg, data, null)) { }
+                using (FundTradeDialog d = new FundTradeDialog(cfg, data, "017141", "华宝有色C", "buy", 0, null)) check("dialog layout fundtrade buy", DialogLayoutOk(d, out why), why);
+                using (FundTradeDialog d = new FundTradeDialog(cfg, data, "017141", "华宝有色C", "calibrate", 1000, null)) check("dialog layout fundtrade cal", DialogLayoutOk(d, out why), why);
+                using (FundEditDialog d = new FundEditDialog(cfg, data, tf, 400, null)) check("dialog layout fundedit", DialogLayoutOk(d, out why), why);
+                using (TradeHistoryDialog d = new TradeHistoryDialog(cfg, data, "017141", "华宝有色C", null)) check("dialog layout history", DialogLayoutOk(d, out why), why);
+                using (ArchiveDialog d = new ArchiveDialog(cfg, data, null)) check("dialog layout archive", DialogLayoutOk(d, out why), why);
+                using (ConfirmDialog d = new ConfirmDialog(cfg, "确认操作", "第一行说明。\n第二行说明。\n\n确认继续？", "确认", true)) check("dialog layout confirm", DialogLayoutOk(d, out why), why);
+                using (PlanHistoryDialog d = new PlanHistoryDialog(cfg)) check("dialog layout plan history", DialogLayoutOk(d, out why), why);
                 SearchItem si = new SearchItem(); si.code = "510300"; si.name = "沪深300ETF"; si.market = "sh"; si.kind = "etf"; si.typeLabel = "ETF";
-                using (FundAddDialog d = new FundAddDialog(cfg, data, si, null)) { }
+                using (FundAddDialog d = new FundAddDialog(cfg, data, si, null)) check("dialog layout fundadd preset", DialogLayoutOk(d, out why), why);
                 check("dialogs init", true, "");
             }
             catch (Exception ex)
@@ -307,7 +371,78 @@ namespace QuantPivot
                 check("v21 offline checks", false, ex.GetType().Name + ": " + ex.Message);
             }
 
+            // ---- v3.1 rule validation, stress & backup checks ----
+            try
+            {
+                QpStressRow sr5 = QpStressMath.AfterLosses(10000, 5.0, 10);
+                check("v31 stress 5pct", Math.Abs(sr5.remaining - 5987.37) < 0.5 && Math.Abs(sr5.needReboundPct - 67.02) < 0.2,
+                    "remain=" + sr5.remaining.ToString("F2") + " need=" + sr5.needReboundPct.ToString("F2"));
+                QpStressRow sr075 = QpStressMath.AfterLosses(10000, 0.75, 10);
+                check("v31 stress 0.75pct", Math.Abs(sr075.remaining - 9274.81) < 0.5 && Math.Abs(sr075.needReboundPct - 7.82) < 0.2,
+                    "remain=" + sr075.remaining.ToString("F2") + " need=" + sr075.needReboundPct.ToString("F2"));
+
+                KlineSeries ks = new KlineSeries();
+                ks.ok = true;
+                DateTime baseDay = new DateTime(2026, 12, 30);
+                for (int i = 0; i <= 61; i++)
+                {
+                    Bar b = new Bar();
+                    b.date = baseDay.AddDays(i).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    b.open = 1.0 + i * 0.01; b.high = 1.02 + i * 0.01; b.low = 0.99 + i * 0.01; b.close = 1.0 + i * 0.01;
+                    b.volume = 1000 + i;
+                    ks.bars.Add(b);
+                }
+                KlineSeries bench = new KlineSeries();
+                bench.ok = true;
+                for (int i = 0; i <= 61; i++)
+                {
+                    Bar b = new Bar();
+                    b.date = baseDay.AddDays(i).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    b.open = 1; b.high = 1; b.low = 1; b.close = 1; b.volume = 1000;
+                    bench.bars.Add(b);
+                }
+                QpLedgerRecord rec1 = new QpLedgerRecord();
+                rec1.date = "2026-12-30"; rec1.revision = 1; rec1.buyBudget = 1000;
+                PlanOrder po = new PlanOrder();
+                po.code = "016452"; po.name = "南方纳指100A"; po.side = "buy"; po.status = "ok"; po.amount = 1000;
+                rec1.orders.Add(po);
+                PlanOrder pb = new PlanOrder();
+                pb.code = "016452"; pb.name = "南方纳指100A"; pb.side = "buy"; pb.status = "blocked"; pb.amount = 500; pb.gate = "DATA"; pb.blockReason = "test";
+                rec1.blockedOrders.Add(pb);
+                QpLedgerRecord rec2 = new QpLedgerRecord();
+                rec2.date = "2026-12-30"; rec2.revision = 2; rec2.buyBudget = 1200; rec2.notices.Add("test revise");
+                List<QpLedgerRecord> lr = new List<QpLedgerRecord>(); lr.Add(rec1); lr.Add(rec2);
+                Dictionary<string, KlineSeries> smap = new Dictionary<string, KlineSeries>(); smap["016452"] = ks;
+                QpForwardStats fst = QpPlanLedger.BuildStats(lr, smap, bench, new DateTime(2027, 3, 1));
+                bool h20ok = false;
+                foreach (QpHorizonStat hx in fst.horizons) if (hx.horizon == 20 && hx.evaluated == 1 && Math.Abs(hx.winRate - 1.0) < 0.0001) h20ok = true;
+                check("v31 forward stats", fst.ledgerRecords == 2 && fst.signals == 1 && fst.evaluated20 == 1 && h20ok
+                    && fst.deviations.Count == 1 && fst.blockedShadowCount == 1 && Math.Abs(fst.blockedShadowAvgPct - 19.7) < 0.05,
+                    "sig=" + fst.signals + " eval20=" + fst.evaluated20 + " dev=" + fst.deviations.Count + " shadow=" + fst.blockedShadowAvgPct.ToString("F2"));
+
+                int copied = 0;
+                string bdir = QpBackupService.CreateBackup(out copied);
+                check("v31 backup", copied >= 2 && Directory.Exists(bdir) && File.Exists(Path.Combine(bdir, "backup_info.txt")) && File.Exists(Path.Combine(bdir, "portfolio.json")),
+                    "files=" + copied + " dir=" + Path.GetFileName(bdir));
+            }
+            catch (Exception ex)
+            {
+                check("v31 checks", false, ex.GetType().Name + ": " + ex.Message);
+            }
+
             MainForm.V22SelfTest(check);
+            try
+            {
+                using (MainForm mf = new MainForm(snap, false, cfg, data, st))
+                {
+                    string liveDetail = "";
+                    check("v32 live cache + scroll hits", mf.SelfTestLiveCache(out liveDetail), liveDetail);
+                }
+            }
+            catch (Exception ex)
+            {
+                check("v32 live cache + scroll hits", false, ex.GetType().Name + ": " + ex.Message);
+            }
 
             // empty holdings must persist (no resurrection of defaults)
             AppConfig emptyCfg = new AppConfig();
@@ -344,6 +479,178 @@ namespace QuantPivot
             {
                 form.RenderOffscreenTo(page, w, h, outPath, variant);
             }
+        }
+
+        static void RunLiveShot(string[] args, int start)
+        {
+            if (start >= args.Length) return;
+            int page = PageIndex(args[start]);
+            string outPath = start + 1 < args.Length ? args[start + 1] : Path.Combine(Path.GetTempPath(), "QuantPivot.live.png");
+            int w = 1240, h = 820;
+            if (start + 2 < args.Length) w = int.Parse(args[start + 2]);
+            if (start + 3 < args.Length) h = int.Parse(args[start + 3]);
+            string variant = start + 4 < args.Length ? args[start + 4] : "";
+            int scroll = start + 5 < args.Length ? int.Parse(args[start + 5]) : 0;
+            AppConfig cfg = ConfigStore.Load();
+            PortfolioData data = PortfolioStore.LoadOrMigrate(cfg);
+            PortfolioState st = PortfolioStore.BuildState(data);
+            PortfolioStore.SyncConfig(data, cfg, st);
+            QuoteSnapshot snap = HistoryStore.LoadLatest();
+            if (snap == null)
+            {
+                Collector col = new Collector();
+                snap = col.Fetch(cfg);
+            }
+            using (MainForm form = new MainForm(snap, false, cfg, data, st))
+            {
+                form.RenderLiveShotTo(page, w, h, outPath, variant, scroll);
+            }
+        }
+
+        static void RunDialogShots(string dir)
+        {
+            Directory.CreateDirectory(dir);
+            Application.EnableVisualStyles();
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+            try { NativeV2.SetProcessDPIAware(); } catch { }
+            AppConfig cfg = ConfigStore.Load();
+            PortfolioData data = PortfolioStore.LoadOrMigrate(cfg);
+            PortfolioState st = PortfolioStore.BuildState(data);
+            Palette lp = UiTheme.Build(false), dp = UiTheme.Build(true);
+            PlanConfig pc = PlanStore.LoadConfig(data);
+            using (PlanRulesDialog d = new PlanRulesDialog(pc, data, st, lp)) ShotDialog(d, Path.Combine(dir, "rules_light.png"));
+            using (PlanRulesDialog d = new PlanRulesDialog(pc, data, st, dp)) ShotDialog(d, Path.Combine(dir, "rules_dark.png"));
+            RecoveryConfig rcfg = RecoveryService.LoadOrInit(st, pc.cash);
+            RecoveryPlan rplan = RecoveryService.Build(rcfg, st, pc.cash, "防守", "WARN", false, false);
+            using (RecoveryPlanDialog d = new RecoveryPlanDialog(rcfg, rplan, lp)) ShotDialog(d, Path.Combine(dir, "recovery_light.png"));
+            using (RecoveryPlanDialog d = new RecoveryPlanDialog(rcfg, rplan, lp)) ShotRecoveryBottom(d, Path.Combine(dir, "recovery_light_bottom.png"));
+            using (RecoveryPlanDialog d = new RecoveryPlanDialog(rcfg, rplan, dp)) ShotDialog(d, Path.Combine(dir, "recovery_dark.png"));
+            using (RecoveryPlanDialog d = new RecoveryPlanDialog(rcfg, rplan, dp)) ShotRecoveryBottom(d, Path.Combine(dir, "recovery_dark_bottom.png"));
+            LimitPoolData lpd = new LimitPoolData();
+            lpd.ok = true; lpd.date = "2026-12-30"; lpd.source = "东方财富"; lpd.zt = 42; lpd.dt = 8; lpd.hasDist = true;
+            string[][] upRows = new string[][] {
+                new string[] { "002050", "三花智控", "28.60", "+10.00", "3板", "4.82", "09:31", "0", "家电零部件" },
+                new string[] { "600487", "亨通光电", "21.45", "+10.00", "2板", "3.16", "09:42", "0", "通信设备" },
+                new string[] { "000988", "华工科技", "36.18", "+9.99", "2板", "2.75", "10:03", "1", "激光设备" },
+                new string[] { "300750", "宁德时代", "268.40", "+10.00", "首板", "6.20", "10:15", "0", "电池" }
+            };
+            foreach (string[] r in upRows)
+            {
+                LimitStock x = new LimitStock();
+                x.code = r[0]; x.name = r[1]; x.price = double.Parse(r[2], CultureInfo.InvariantCulture); x.pct = double.Parse(r[3], CultureInfo.InvariantCulture);
+                x.boards = r[4] == "首板" ? 1 : int.Parse(r[4].Replace("板", "")); x.fund = double.Parse(r[5], CultureInfo.InvariantCulture); x.firstTime = r[6]; x.broken = int.Parse(r[7]); x.industry = r[8];
+                lpd.up.Add(x);
+            }
+            string[][] downRows = new string[][] {
+                new string[] { "002415", "海康威视", "29.10", "-10.00", "1.30", "09:35", "电子" },
+                new string[] { "600030", "中信证券", "25.80", "-9.98", "2.10", "14:21", "证券" }
+            };
+            foreach (string[] r in downRows)
+            {
+                LimitStock x = new LimitStock();
+                x.code = r[0]; x.name = r[1]; x.price = double.Parse(r[2], CultureInfo.InvariantCulture); x.pct = double.Parse(r[3], CultureInfo.InvariantCulture);
+                x.fund = double.Parse(r[4], CultureInfo.InvariantCulture); x.lastTime = r[5]; x.industry = r[6];
+                lpd.down.Add(x);
+            }
+            for (int i = 0; i < 23; i++)
+            {
+                int idx = i - 11;
+                lpd.dist[i] = Math.Max(0, 14 - Math.Abs(idx) * 2 + (idx == 0 ? 4 : 0));
+            }
+            using (LimitPoolDialog d = new LimitPoolDialog(lpd, dp)) ShotDialog(d, Path.Combine(dir, "limit_dark_list.png"));
+            using (LimitPoolDialog d = new LimitPoolDialog(lpd, dp)) { d.SelectTab(2); ShotDialog(d, Path.Combine(dir, "limit_dark_dist.png")); }
+            using (LimitPoolDialog d = new LimitPoolDialog(lpd, lp)) ShotDialog(d, Path.Combine(dir, "limit_light_list.png"));
+            using (CommandPaletteDialog d = new CommandPaletteDialog(dp)) ShotDialog(d, Path.Combine(dir, "palette_dark.png"));
+            using (CommandPaletteDialog d = new CommandPaletteDialog(lp)) ShotDialog(d, Path.Combine(dir, "palette_light.png"));
+            AppConfig lightCfg = new AppConfig(); lightCfg.theme = "light";
+            AppConfig darkCfg = new AppConfig(); darkCfg.theme = "dark";
+            using (AlertDialog d = new AlertDialog(lightCfg, null)) ShotDialog(d, Path.Combine(dir, "alert_light.png"));
+            using (AlertDialog d = new AlertDialog(darkCfg, null)) ShotDialog(d, Path.Combine(dir, "alert_dark.png"));
+            using (TradeHistoryDialog d = new TradeHistoryDialog(lightCfg, data, "017141", "华宝有色C", null)) ShotDialog(d, Path.Combine(dir, "history_light.png"));
+            using (TradeHistoryDialog d = new TradeHistoryDialog(darkCfg, data, "017141", "华宝有色C", null)) ShotDialog(d, Path.Combine(dir, "history_dark.png"));
+            using (FundTradeDialog d = new FundTradeDialog(lightCfg, data, "017141", "华宝有色C", "buy", 1000, null)) ShotDialog(d, Path.Combine(dir, "fundtrade_light.png"));
+            using (FundTradeDialog d = new FundTradeDialog(darkCfg, data, "017141", "华宝有色C", "buy", 1000, null)) ShotDialog(d, Path.Combine(dir, "fundtrade_dark.png"));
+            using (FundTradeDialog d = new FundTradeDialog(lightCfg, data, "017141", "华宝有色C", "calibrate", 1000, null)) ShotDialog(d, Path.Combine(dir, "fundtrade_cal_light.png"));
+            using (FundTradeDialog d = new FundTradeDialog(darkCfg, data, "017141", "华宝有色C", "calibrate", 1000, null)) ShotDialog(d, Path.Combine(dir, "fundtrade_cal_dark.png"));
+            using (FundAddDialog d = new FundAddDialog(lightCfg, data, null)) ShotDialog(d, Path.Combine(dir, "fundadd_light.png"));
+            using (FundAddDialog d = new FundAddDialog(darkCfg, data, null)) ShotDialog(d, Path.Combine(dir, "fundadd_dark.png"));
+            PortfolioFund editFund = PortfolioStore.FindFund(data, "016452");
+            if (editFund == null) editFund = PortfolioStore.FindFund(data, "017141");
+            if (editFund == null && data.funds.Count > 0) editFund = data.funds[0];
+            if (editFund != null)
+            {
+                FundPosition editPos = PortfolioStore.GetPosition(st, editFund.code);
+                double editAmt = editPos == null ? 0 : editPos.amount;
+                using (FundEditDialog d = new FundEditDialog(lightCfg, data, editFund, editAmt, null)) ShotDialog(d, Path.Combine(dir, "fundedit_light.png"));
+                using (FundEditDialog d = new FundEditDialog(darkCfg, data, editFund, editAmt, null)) ShotDialog(d, Path.Combine(dir, "fundedit_dark.png"));
+            }
+            using (NewsDialog d = new NewsDialog(lightCfg, null)) ShotDialog(d, Path.Combine(dir, "news_light.png"));
+            using (NewsDialog d = new NewsDialog(darkCfg, null)) ShotDialog(d, Path.Combine(dir, "news_dark.png"));
+            using (ThsKeyDialog d = new ThsKeyDialog(lightCfg, null)) ShotDialog(d, Path.Combine(dir, "thskey_light.png"));
+            using (ThsKeyDialog d = new ThsKeyDialog(darkCfg, null)) ShotDialog(d, Path.Combine(dir, "thskey_dark.png"));
+            using (TushareKeyDialog d = new TushareKeyDialog(lightCfg, null)) ShotDialog(d, Path.Combine(dir, "tusharekey_light.png"));
+            using (TushareKeyDialog d = new TushareKeyDialog(darkCfg, null)) ShotDialog(d, Path.Combine(dir, "tusharekey_dark.png"));
+            using (ArchiveDialog d = new ArchiveDialog(lightCfg, data, null)) ShotDialog(d, Path.Combine(dir, "archive_light.png"));
+            using (ArchiveDialog d = new ArchiveDialog(darkCfg, data, null)) ShotDialog(d, Path.Combine(dir, "archive_dark.png"));
+            using (ConfirmDialog d = new ConfirmDialog(lightCfg, "清空历史操作订单", "将清空本软件全部历史操作单、修订账本、勾选/提交状态与审计日志。\n不会修改 plan.json 规则配置、portfolio.json 持仓或行情缓存。\n清空后不会自动重算，需你手动点击「重新计算」。\n\n确认清空？", "确认清空", true)) ShotDialog(d, Path.Combine(dir, "confirm_light.png"));
+            using (ConfirmDialog d = new ConfirmDialog(darkCfg, "清空历史操作订单", "将清空本软件全部历史操作单、修订账本、勾选/提交状态与审计日志。\n不会修改 plan.json 规则配置、portfolio.json 持仓或行情缓存。\n清空后不会自动重算，需你手动点击「重新计算」。\n\n确认清空？", "确认清空", true)) ShotDialog(d, Path.Combine(dir, "confirm_dark.png"));
+            using (PlanHistoryDialog d = new PlanHistoryDialog(lightCfg)) ShotDialog(d, Path.Combine(dir, "planhistory_light.png"));
+            using (PlanHistoryDialog d = new PlanHistoryDialog(darkCfg)) ShotDialog(d, Path.Combine(dir, "planhistory_dark.png"));
+        }
+
+        static void ShotDialog(Form f, string path)
+        {
+            f.StartPosition = FormStartPosition.Manual;
+            f.Location = new Point(-20000, -20000);
+            f.ShowInTaskbar = false;
+            f.Show();
+            Application.DoEvents();
+            try
+            {
+                using (Bitmap bmp = new Bitmap(f.Width, f.Height, PixelFormat.Format32bppArgb))
+                {
+                    f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                    bmp.Save(path, ImageFormat.Png);
+                }
+                string pw = path.Substring(0, path.Length - 4) + "_pw.png";
+                using (Bitmap bmp = new Bitmap(f.Width, f.Height, PixelFormat.Format32bppArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(bmp))
+                    {
+                        IntPtr hdc = g.GetHdc();
+                        try { NativeV2.PrintWindow(f.Handle, hdc, 2); }
+                        finally { g.ReleaseHdc(hdc); }
+                    }
+                    bmp.Save(pw, ImageFormat.Png);
+                }
+            }
+            finally { f.Close(); }
+        }
+
+        static void ShotRecoveryBottom(Form f, string path)
+        {
+            f.StartPosition = FormStartPosition.Manual;
+            f.Location = new Point(-20000, -20000);
+            f.ShowInTaskbar = false;
+            f.Show();
+            Application.DoEvents();
+            try
+            {
+                RecoveryCanvas c = null;
+                foreach (Control ctl in f.Controls) { RecoveryCanvas rc = ctl as RecoveryCanvas; if (rc != null) c = rc; }
+                if (c != null)
+                {
+                    c.AutoScrollPosition = new Point(0, c.AutoScrollMinSize.Height + 40);
+                    c.Refresh();
+                    Application.DoEvents();
+                }
+                using (Bitmap bmp = new Bitmap(f.Width, f.Height, PixelFormat.Format32bppArgb))
+                {
+                    f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                    bmp.Save(path, ImageFormat.Png);
+                }
+            }
+            finally { f.Close(); }
         }
     }
 
@@ -391,6 +698,20 @@ namespace QuantPivot
         readonly List<HitArea> hits = new List<HitArea>();
         float curW = 1240, curH = 820;
         bool curOffscreen = false;
+        // v3.1 cached frosted-glass ambient backdrop (logical pixels)
+        Bitmap backdropCache;
+        int backdropW, backdropH;
+        bool backdropDark;
+        // v3.2 live render scroll cache: chrome (backdrop+sidebar+topbar) + tall content layer
+        Bitmap liveChromeCache;
+        Bitmap liveContentCache;
+        int liveCacheW, liveCacheH, liveCachePage;
+        bool liveCacheDark;
+        float liveCacheDpi;
+        int livePageHitStart;
+        int liveContentLogicalH;
+        DateTime scrollBurstUntil = DateTime.MinValue;
+        System.Windows.Forms.Timer scrollSettleTimer;
 
         // fonts (logical pixels; Graphics transform handles DPI)
         Font f10, f11, f12, f13, f14, f15, f16, f18, f20, f22, f24, f26, f28, f30, f32, f36, f42;
@@ -421,8 +742,18 @@ namespace QuantPivot
         List<HistoryPoint> reviewPoints = new List<HistoryPoint>();
         bool reviewLoaded = false;
         bool reviewDirty = true;
+        // v3.1 rule forward-validation stats (plan ledger + proxy K-lines)
+        QpForwardStats forwardStats;
+        bool forwardLoading = false;
+        bool forwardLoaded = false;
+        int forwardSeq = 0;
+        string forwardError = "";
         string toast = "";
         DateTime toastUntil = DateTime.MinValue;
+        // v3.0 non-held fund recommendation
+        QpRecommendResult recommendAll;
+        bool recommendLoading = false;
+        int recommendSeq = 0;
 
         public MainForm(QuoteSnapshot initial, bool runWorker)
             : this(initial, runWorker, null, null, null)
@@ -516,6 +847,14 @@ namespace QuantPivot
             toastTimer = new System.Windows.Forms.Timer();
             toastTimer.Interval = 3200;
             toastTimer.Tick += delegate { toastTimer.Stop(); toast = ""; Invalidate(); };
+            scrollSettleTimer = new System.Windows.Forms.Timer();
+            scrollSettleTimer.Interval = 280;
+            scrollSettleTimer.Tick += delegate
+            {
+                scrollSettleTimer.Stop();
+                scrollBurstUntil = DateTime.MinValue;
+                Invalidate();
+            };
 
             suppressSearchEvent = false;
             startWorkerOnShow = runWorker;
@@ -620,6 +959,12 @@ namespace QuantPivot
             return "—";
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { UiTheme.ApplyTitleBar(this, palette != null && palette.dark); } catch { }
+        }
+
         void ApplyTheme()
         {
             palette = UiTheme.Resolve(config);
@@ -628,6 +973,7 @@ namespace QuantPivot
             {
                 searchBox.BackColor = palette.soft; searchBox.ForeColor = palette.ink;
             }
+            try { UiTheme.ApplyTitleBar(this, palette.dark); } catch { }
             Invalidate();
         }
 
@@ -846,6 +1192,7 @@ namespace QuantPivot
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+            CancelScrollBurst();
             PointF lp = LogicalPoint(e.Location);
             if (e.Button == MouseButtons.Right)
             {
@@ -864,13 +1211,7 @@ namespace QuantPivot
             if (V22HandleWheel(lp, e.Delta)) return;
             if (maxScroll <= 0) return;
             int delta = e.Delta > 0 ? -60 : 60;
-            int ny = Math.Max(0, Math.Min(maxScroll, scrollY + delta));
-            if (ny != scrollY)
-            {
-                scrollY = ny;
-                PositionSearchBox();
-                Invalidate();
-            }
+            ApplyScrollY(scrollY + delta);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -878,8 +1219,8 @@ namespace QuantPivot
             base.OnKeyDown(e);
             if (e.Control && e.KeyCode == Keys.K) { e.SuppressKeyPress = true; V22OpenCommandPalette(); return; }
             if (e.KeyCode == Keys.F5) { wake.Set(); ShowToast("已请求刷新"); }
-            else if (e.KeyCode == Keys.PageDown && maxScroll > 0) { scrollY = Math.Min(maxScroll, scrollY + 260); PositionSearchBox(); Invalidate(); }
-            else if (e.KeyCode == Keys.PageUp && maxScroll > 0) { scrollY = Math.Max(0, scrollY - 260); PositionSearchBox(); Invalidate(); }
+            else if (e.KeyCode == Keys.PageDown && maxScroll > 0) { ApplyScrollY(scrollY + 260); }
+            else if (e.KeyCode == Keys.PageUp && maxScroll > 0) { ApplyScrollY(scrollY - 260); }
             else if (e.Control && e.KeyCode == Keys.D1) GoPage(0);
             else if (e.Control && e.KeyCode == Keys.D2) GoPage(1);
             else if (e.Control && e.KeyCode == Keys.D3) GoPage(2);
@@ -935,6 +1276,7 @@ namespace QuantPivot
             PositionSearchBox();
             searchBox.Visible = (page == 1);
             if (startWorkerOnShow && worker == null) StartWorker();
+            if (startWorkerOnShow) V22EnsureRecommendAsync(false);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -950,7 +1292,8 @@ namespace QuantPivot
         {
             if (disposing)
             {
-                try { if (searchTimer != null) searchTimer.Dispose(); if (toastTimer != null) toastTimer.Dispose(); } catch { }
+                try { if (searchTimer != null) searchTimer.Dispose(); if (toastTimer != null) toastTimer.Dispose(); if (scrollSettleTimer != null) scrollSettleTimer.Dispose(); } catch { }
+                try { if (liveChromeCache != null) liveChromeCache.Dispose(); if (liveContentCache != null) liveContentCache.Dispose(); if (backdropCache != null) backdropCache.Dispose(); } catch { }
                 try { if (searchBox != null) searchBox.Dispose(); } catch { }
                 Font[] fs = new Font[] { f10, f11, f12, f13, f14, f15, f16, f18, f20, f22, f24, f26, f28, f30, f32, f36, f42, f11b, f12b, f13b, f14b, f15b, f16b, f18b, f20b, f22b, f24b, f26b, f28b, f30b, f32b, f36b, f42b };
                 foreach (Font f in fs) { try { if (f != null) f.Dispose(); } catch { } }
@@ -989,7 +1332,7 @@ namespace QuantPivot
             page = p;
             scrollY = 0;
             hoverKey = "";
-            if (p == 3) reviewDirty = true;
+            if (p == 3) { reviewDirty = true; forwardLoaded = false; if (!forwardLoading) V3EnsureForwardStats(false); }
             if (p == 2)
             {
                 if (riskSummary == null && !riskLoading) StartRiskBuild(false);
@@ -1230,6 +1573,24 @@ namespace QuantPivot
                 if (dates.Count > 0) { reviewDate = dates[0]; reviewLoaded = false; reviewDirty = true; Invalidate(); }
                 return;
             }
+            if (action == "review_stats")
+            {
+                V3EnsureForwardStats(true);
+                ShowToast(forwardLoading ? "正在重算规则前向统计…" : "正在刷新规则前向统计…");
+                return;
+            }
+            if (action == "set_backup")
+            {
+                try
+                {
+                    int n = 0;
+                    string dir = QpBackupService.CreateBackup(out n);
+                    ShowToast("备份完成 · " + n + " 个文件 · " + Path.GetFileName(dir));
+                }
+                catch (Exception ex) { ShowToast("备份失败：" + ex.Message); }
+                Invalidate();
+                return;
+            }
 
             if (action == "set_news")
             {
@@ -1371,9 +1732,19 @@ namespace QuantPivot
 
         public void RenderOffscreenTo(int pageIndex, int w, int h, string path, string variant)
         {
+            RenderShot(pageIndex, w, h, path, variant, -1, false);
+        }
+
+        public void RenderLiveShotTo(int pageIndex, int w, int h, string path, string variant, int scroll)
+        {
+            RenderShot(pageIndex, w, h, path, variant, scroll, true);
+        }
+
+        void RenderShot(int pageIndex, int w, int h, string path, string variant, int forcedScroll, bool live)
+        {
             page = pageIndex;
-            scrollY = 0;
-            if (page == 0 && variant == "scroll") scrollY = 220;
+            scrollY = forcedScroll >= 0 ? forcedScroll : 0;
+            if (forcedScroll < 0 && page == 0 && variant == "scroll") scrollY = 220;
             if (page == 2 && !string.IsNullOrEmpty(variant)) selectedFund = variant;
             if (page == 1)
             {
@@ -1429,30 +1800,264 @@ namespace QuantPivot
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                Render(g, w, h, true);
+                if (live)
+                {
+                    BuildLiveCaches(w, h, 1f, w, h);
+                    BlitLiveCaches(g, 1f, w, h);
+                }
+                else
+                {
+                    Render(g, w, h, true);
+                }
                 bmp.Save(path, ImageFormat.Png);
             }
+        }
+
+        void CancelScrollBurst()
+        {
+            scrollBurstUntil = DateTime.MinValue;
+            if (scrollSettleTimer != null) scrollSettleTimer.Stop();
+        }
+
+        void ApplyScrollY(int ny)
+        {
+            int old = scrollY;
+            if (ny < 0) ny = 0;
+            if (ny > maxScroll) ny = maxScroll;
+            if (ny == old) return;
+            scrollY = ny;
+            int dy = ny - old;
+            if (livePageHitStart > 0 && livePageHitStart <= hits.Count)
+            {
+                for (int i = livePageHitStart; i < hits.Count; i++)
+                {
+                    RectangleF r = hits[i].Rect;
+                    r.Y -= dy;
+                    hits[i].Rect = r;
+                }
+            }
+            PositionSearchBox();
+            scrollBurstUntil = DateTime.UtcNow.AddMilliseconds(650);
+            if (scrollSettleTimer != null) { scrollSettleTimer.Stop(); scrollSettleTimer.Start(); }
+            Invalidate();
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
             Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             float k = dpiScale;
-            g.ScaleTransform(k, k);
-            int w = (int)Math.Round(ClientSize.Width / k);
-            int h = (int)Math.Round(ClientSize.Height / k);
-            Render(g, w, h, false);
+            int bw = ClientSize.Width, bh = ClientSize.Height;
+            if (bw <= 0 || bh <= 0) return;
+            int W = (int)Math.Round(bw / k);
+            int H = (int)Math.Round(bh / k);
+            bool usable = liveChromeCache != null && liveContentCache != null
+                && liveCacheW == bw && liveCacheH == bh && liveCachePage == page
+                && liveCacheDark == palette.dark && Math.Abs(liveCacheDpi - k) < 0.0005f;
+            bool burst = DateTime.UtcNow <= scrollBurstUntil;
+            if (!usable || !burst) BuildLiveCaches(W, H, k, bw, bh);
+
+            if (liveChromeCache == null || liveContentCache == null) return;
+            BlitLiveCaches(g, k, bw, bh);
+            if (!string.IsNullOrEmpty(toast) && DateTime.Now <= toastUntil)
+            {
+                GraphicsState st = g.Save();
+                g.ScaleTransform(k, k);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                DrawToast(g, palette, W, H);
+                g.Restore(st);
+            }
+        }
+
+        void BlitLiveCaches(Graphics g, float k, int bw, int bh)
+        {
+            if (liveChromeCache == null || liveContentCache == null) return;
+            g.DrawImage(liveChromeCache, new Rectangle(0, 0, bw, bh), new Rectangle(0, 0, bw, bh), GraphicsUnit.Pixel);
+            int topPx = (int)Math.Round(TB * k);
+            int vpPx = bh - topPx;
+            if (vpPx > 0 && page >= 0 && page <= 6)
+            {
+                int sy = (int)Math.Round(scrollY * k);
+                if (sy < 0) sy = 0;
+                int maxSy = Math.Max(0, liveContentCache.Height - vpPx);
+                if (sy > maxSy) sy = maxSy;
+                int x0 = (int)Math.Round(SW * k);
+                if (x0 < 0 || x0 >= bw) x0 = 0;
+                int sw = bw - x0;
+                if (sw > 0)
+                    g.DrawImage(liveContentCache, new Rectangle(x0, topPx, sw, vpPx), new Rectangle(x0, sy, sw, vpPx), GraphicsUnit.Pixel);
+            }
+        }
+
+        internal bool SelfTestLiveCache(out string detail)
+        {
+            int w = 1240, h = 820;
+            BuildLiveCaches(w, h, 1f, w, h);
+            detail = "content=" + (liveContentCache == null ? 0 : liveContentCache.Height) + " maxScroll=" + maxScroll + " hits=" + hits.Count;
+            if (liveChromeCache == null || liveContentCache == null) return false;
+            if (liveContentCache.Width != w || liveContentCache.Height <= h) return false;
+            if (hits.Count <= livePageHitStart || maxScroll <= 8) { detail += " no-scroll-target"; return false; }
+            int idx = -1;
+            for (int i = hits.Count - 1; i >= livePageHitStart; i--)
+            {
+                HitArea a = hits[i];
+                if (a.Rect.Width < 30 || a.Rect.Height < 18) continue;
+                float cy = a.Rect.Y + a.Rect.Height / 2f;
+                if (cy < TB + 130 || cy > h - 40) continue;
+                HitArea top = HitTest(new PointF(a.Rect.X + a.Rect.Width / 2f, cy));
+                if (top != null && top.Action == a.Action && top.Tag == a.Tag) { idx = i; break; }
+            }
+            if (idx < 0) { detail += " no-top-hit"; return false; }
+            HitArea target = hits[idx];
+            string act = target.Action, tag = target.Tag;
+            float oldY = target.Rect.Y;
+            int want = Math.Min(maxScroll, 100);
+            ApplyScrollY(want);
+            int d = scrollY;
+            float newY = target.Rect.Y;
+            bool moved = d > 0 && Math.Abs((oldY - newY) - d) < 0.01f;
+            bool same = true;
+            float ncy = newY + target.Rect.Height / 2f;
+            if (ncy > TB + 2 && ncy < h - 2)
+            {
+                HitArea top2 = HitTest(new PointF(target.Rect.X + target.Rect.Width / 2f, ncy));
+                same = top2 != null && top2.Action == act && top2.Tag == tag;
+            }
+            detail += " d=" + d + " moved=" + moved + " same=" + same;
+            return moved && same;
+        }
+
+        // v3.2: live window renders once into two layers (chrome + tall page layer); wheel scrolling just blits a slice.
+        void BuildLiveCaches(int W, int H, float k, int bw, int bh)
+        {
+            Palette p = palette;
+            curW = W; curH = H; curOffscreen = false;
+            V22EnsureInit();
+
+            if (liveChromeCache == null || liveChromeCache.Width != bw || liveChromeCache.Height != bh)
+            {
+                if (liveChromeCache != null) { try { liveChromeCache.Dispose(); } catch { } }
+                liveChromeCache = new Bitmap(bw, bh, PixelFormat.Format32bppPArgb);
+            }
+            hits.Clear();
+            hitScrollOffset = 0;
+            using (Graphics cg = Graphics.FromImage(liveChromeCache))
+            {
+                cg.Clear(Color.Transparent);
+                cg.SmoothingMode = SmoothingMode.AntiAlias;
+                cg.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                cg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                cg.ScaleTransform(k, k);
+                DrawBackdrop(cg, p, W, H);
+                DrawSidebar(cg, p, W, H);
+                DrawTopbar(cg, p, W, H);
+            }
+            List<HitArea> fixedHits = new List<HitArea>(hits);
+
+            float cx = SW + 24f;
+            float cy = TB + 18f;
+            float cw = W - SW - 48f;
+            float ch = H - TB - 18f - 24f;
+            int topPx = (int)Math.Round(TB * k);
+            int vpPx = Math.Max(1, bh - topPx);
+            float vpLogical = (float)vpPx / k;
+            bool hasPage = cw > 200 && ch > 100 && page >= 0 && page <= 6;
+            int maxNew = 0;
+            List<HitArea> pageHits = new List<HitArea>();
+
+            if (hasPage)
+            {
+                int estLogical = Math.Max((int)Math.Ceiling(vpLogical) + 8, liveContentLogicalH > 0 ? liveContentLogicalH : 1400);
+                for (int pass = 0; pass < 3; pass++)
+                {
+                    int pxH = Math.Max(1, (int)Math.Ceiling(estLogical * k));
+                    if (liveContentCache == null || liveContentCache.Width != bw || liveContentCache.Height != pxH)
+                    {
+                        if (liveContentCache != null) { try { liveContentCache.Dispose(); } catch { } }
+                        liveContentCache = new Bitmap(Math.Max(1, bw), pxH, PixelFormat.Format32bppPArgb);
+                    }
+                    hits.Clear();
+                    float bottom = 0f;
+                    using (Graphics cg = Graphics.FromImage(liveContentCache))
+                    {
+                        cg.Clear(Color.Transparent);
+                        cg.SmoothingMode = SmoothingMode.AntiAlias;
+                        cg.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+                        cg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        cg.ScaleTransform(k, k);
+                        cg.TranslateTransform(0f, -TB);
+                        GraphicsState st = cg.Save();
+                        // Clip horizontally to the page column; vertically cover the whole tall cache (world y = TB + local).
+                        cg.SetClip(new RectangleF(SW, TB, W - SW, liveContentCache.Height / k + 2f));
+                        hitScrollOffset = TB;
+                        if (page == 0) bottom = DrawOverview(cg, p, cx, cy, cw, ch);
+                        else if (page == 1) bottom = V22DrawQuotes(cg, p, cx, cy, cw, ch, false);
+                        else if (page == 2) bottom = DrawHoldings(cg, p, cx, cy, cw, ch);
+                        else if (page == 3) bottom = DrawReview(cg, p, cx, cy, cw, ch);
+                        else if (page == 4) bottom = V22DrawPlan(cg, p, cx, cy, cw, ch);
+                        else if (page == 5) bottom = DrawNews(cg, p, cx, cy, cw, ch);
+                        else if (page == 6) bottom = DrawSettings(cg, p, cx, cy, cw, ch);
+                        hitScrollOffset = 0;
+                        cg.Restore(st);
+                    }
+                    float fmax = Math.Max(0f, bottom + 24f - ch);
+                    maxNew = (int)Math.Ceiling(fmax);
+                    int needPx = (int)Math.Ceiling((maxNew + 1) * k) + vpPx + 2;
+                    if (liveContentCache.Height >= needPx || pass == 2)
+                    {
+                        liveContentLogicalH = Math.Max((int)Math.Ceiling(needPx / k) + 1, (int)Math.Ceiling(vpLogical) + 4);
+                        break;
+                    }
+                    estLogical = Math.Max(estLogical, (int)Math.Ceiling(needPx / k) + 4);
+                }
+                pageHits = new List<HitArea>(hits);
+            }
+            else
+            {
+                if (liveContentCache == null || liveContentCache.Width != bw || liveContentCache.Height != bh)
+                {
+                    if (liveContentCache != null) { try { liveContentCache.Dispose(); } catch { } }
+                    liveContentCache = new Bitmap(Math.Max(1, bw), Math.Max(1, bh), PixelFormat.Format32bppPArgb);
+                }
+                hits.Clear();
+            }
+
+            maxScroll = maxNew;
+            if (scrollY > maxScroll) scrollY = maxScroll;
+            if (scrollY < 0) scrollY = 0;
+            livePageHitStart = fixedHits.Count;
+            hits.Clear();
+            hits.AddRange(fixedHits);
+            float yShift = TB - scrollY;
+            for (int i = 0; i < pageHits.Count; i++)
+            {
+                HitArea a = pageHits[i];
+                RectangleF rect = a.Rect;
+                rect.Y += yShift;
+                a.Rect = rect;
+                hits.Add(a);
+            }
+            liveCacheW = bw; liveCacheH = bh; liveCachePage = page;
+            liveCacheDark = p.dark; liveCacheDpi = k;
         }
 
         void Render(Graphics g, int W, int H, bool offscreen)
         {
+            // v2.4: live OnPaint now uses the same crisp text/vector pipeline as offscreen shots.
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             curW = W; curH = H; curOffscreen = offscreen;
             V22EnsureInit();
             hits.Clear();
             hitScrollOffset = 0;
             Palette p = palette;
-            using (SolidBrush b = new SolidBrush(p.page)) g.FillRectangle(b, 0, 0, W, H);
+            DrawBackdrop(g, p, W, H);
             DrawSidebar(g, p, W, H);
             DrawTopbar(g, p, W, H);
             float cx = SW + 24f;
@@ -1492,10 +2097,36 @@ namespace QuantPivot
             DrawKit.Center(g, toast, f13b, fg, x, y, tw, 42, false);
         }
 
+        void DrawBackdrop(Graphics g, Palette p, int W, int H)
+        {
+            if (W <= 1 || H <= 1) return;
+            if (backdropCache == null || backdropW != W || backdropH != H || backdropDark != p.dark)
+            {
+                if (backdropCache != null) { try { backdropCache.Dispose(); } catch { } }
+                backdropCache = new Bitmap(W, H, PixelFormat.Format32bppArgb);
+                using (Graphics bg = Graphics.FromImage(backdropCache))
+                {
+                    bg.SmoothingMode = SmoothingMode.AntiAlias;
+                    bg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    DrawKit.Ambient(bg, p, W, H);
+                }
+                backdropW = W; backdropH = H; backdropDark = p.dark;
+            }
+            g.DrawImageUnscaled(backdropCache, 0, 0);
+        }
+
         void DrawSidebar(Graphics g, Palette p, float W, float H)
         {
-            using (SolidBrush b = new SolidBrush(p.side)) g.FillRectangle(b, 0, 0, SW, H);
-            using (Pen pen = new Pen(p.line, 1f)) g.DrawLine(pen, SW - 0.5f, 0, SW - 0.5f, H);
+            // v3.1: frosted translucent glass rail over the ambient backdrop.
+            Color top = p.dark ? Color.FromArgb(196, 27, 28, 35) : Color.FromArgb(212, 255, 255, 255);
+            Color bot = p.dark ? Color.FromArgb(158, 13, 13, 18) : Color.FromArgb(170, 243, 246, 253);
+            using (LinearGradientBrush bg = new LinearGradientBrush(new RectangleF(0, 0, SW + 2, H), top, bot, LinearGradientMode.Vertical))
+                g.FillRectangle(bg, 0, 0, SW, H);
+            using (LinearGradientBrush rim = new LinearGradientBrush(new PointF(SW - 1.2f, 0), new PointF(SW - 1.2f, H),
+                Color.FromArgb(p.dark ? 72 : 235, 255, 255, 255), Color.FromArgb(p.dark ? 10 : 70, 255, 255, 255)))
+            using (Pen pen = new Pen(rim, 1.1f)) g.DrawLine(pen, SW - 1.2f, 0, SW - 1.2f, H);
+            using (Pen pen = new Pen(p.dark ? Color.FromArgb(44, 255, 255, 255) : Color.FromArgb(44, 60, 70, 100), 1f))
+                g.DrawLine(pen, SW - 0.5f, 0, SW - 0.5f, H);
 
             // logo
             RectangleF logo = new RectangleF(18, 16, 32, 32);
@@ -1525,7 +2156,7 @@ namespace QuantPivot
                 }
             }
             DrawKit.Left(g, "枢机", f15b, p.ink, 58, 14, 120, 22, false);
-            DrawKit.Left(g, "QuantPivot 2.3", f10, p.muted, 58, 35, 120, 16, false);
+            DrawKit.Left(g, "QuantPivot v3.4", f10, p.muted, 58, 35, 120, 16, false);
 
             string[] nav = { "总览", "行情", "持仓", "复盘", "操作", "资讯", "设置" };
             int[] navTargets = { 0, 1, 2, 3, 4, 5, 6 };
@@ -1536,9 +2167,13 @@ namespace QuantPivot
                 RectangleF r = new RectangleF(12, navY + i * 44, SW - 24, 40);
                 bool sel = page == target;
                 bool hov = hoverKey == ("nav|" + target);
-                if (sel) DrawKit.FillRound(g, r, 10, p.accentSoft);
-                else if (hov) DrawKit.FillRound(g, r, 10, p.soft);
-                if (sel) DrawKit.FillRound(g, new RectangleF(12, r.Y + 11, 3, 18), 1.5f, p.accent);
+                if (sel) DrawKit.FillRound(g, r, 10, p.dark ? UiTheme.A(p.accent, 46) : UiTheme.A(p.accent, 30));
+                else if (hov) DrawKit.FillRound(g, r, 10, p.dark ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(120, 255, 255, 255));
+                if (sel)
+                {
+                    DrawKit.FillRound(g, new RectangleF(12, r.Y + 11, 3, 18), 1.5f, p.accent);
+                    DrawKit.StrokeRound(g, new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1f, r.Height - 1f), 10, UiTheme.A(p.accent, 95), 1f);
+                }
                 Color ic = sel ? p.accent : p.ink2;
                 DrawNavIcon(g, target, 28, r.Y + 20, ic);
                 DrawKit.Left(g, nav[i], sel ? f14b : f14, sel ? p.accent : p.ink2, 52, r.Y, 112, 40, false);
@@ -1660,36 +2295,100 @@ namespace QuantPivot
         {
             string key = action + "|" + (tag ?? "");
             bool hov = hoverKey == key;
-            Color bg, fg, border;
-            if (style == "accent")
+            string st = (style ?? "").ToLowerInvariant();
+            bool primary = st == "accent" || st == "primary" || st == "p0";
+            bool secondary = st == "soft" || st == "secondary" || st == "p1";
+            bool danger = st == "danger";
+            bool warn = st == "warn";
+            // 按钮优先级：P0 主操作=橙色玻璃；P1 次操作=冷白磨砂胶囊；P2 辅助=描边幽灵；危险/提醒独立语义玻璃
+            Color fg, border;
+            fg = p.ink; border = p.line;
+            if (primary)
             {
-                bg = hov ? UiTheme.Mix(p.accent, Color.Black, 0.12f) : p.accent;
-                fg = Color.White; border = Color.Transparent;
+                fg = UiTheme.Hex("#1c1c1e"); border = Color.FromArgb(p.dark ? 84 : 150, 255, 255, 255);
             }
-            else if (style == "soft")
+            else if (secondary)
             {
-                bg = hov ? UiTheme.Mix(p.soft, p.ink, 0.08f) : p.soft;
-                fg = p.ink; border = Color.Transparent;
+                fg = p.ink;
+                border = p.dark ? Color.FromArgb(hov ? 84 : 52, 255, 255, 255) : Color.FromArgb(hov ? 150 : 95, 184, 197, 218);
             }
-            else if (style == "danger")
+            else if (danger)
             {
-                bg = hov ? UiTheme.Mix(p.fallSoft, p.fall, 0.14f) : p.fallSoft;
-                fg = p.fall; border = Color.Transparent;
+                fg = p.dark ? p.fall : UiTheme.Hex("#0b7a3c");
+                border = UiTheme.A(p.fall, hov ? 72 : 44);
             }
-            else if (style == "warn")
+            else if (warn)
             {
-                bg = hov ? UiTheme.Mix(p.warnSoft, p.warn, 0.12f) : p.warnSoft;
-                fg = p.warn; border = Color.Transparent;
+                fg = p.dark ? p.warn : UiTheme.Hex("#a85700");
+                border = UiTheme.A(p.warn, hov ? 78 : 48);
             }
             else
             {
-                bg = hov ? p.soft : Color.Transparent;
                 fg = hov ? p.ink : p.ink2;
                 border = hov ? p.strong : p.line;
             }
             RectangleF r = new RectangleF(x, y, w, h);
-            if (bg.A > 0) DrawKit.FillRound(g, r, Math.Min(10, h / 2f), bg);
-            if (border.A > 0) DrawKit.StrokeRound(g, new RectangleF(x + 0.5f, y + 0.5f, w - 1f, h - 1f), Math.Min(10, h / 2f), border, 1f);
+            float rad = Math.Min(13f, h / 2f);
+            using (GraphicsPath path = DrawKit.RoundRect(r, rad))
+            {
+                if (primary)
+                {
+                    DrawKit.FillRound(g, new RectangleF(x, y + 1.8f, w, h), rad, UiTheme.A(p.accent, hov ? 56 : 30));
+                    Color top = hov ? UiTheme.Mix(p.dark ? p.accent2 : UiTheme.Hex("#ffb340"), Color.White, 0.10f) : (p.dark ? p.accent2 : UiTheme.Hex("#ffb340"));
+                    Color bot = hov ? UiTheme.Mix(p.dark ? p.accent : UiTheme.Hex("#ff8a1f"), Color.White, 0.06f) : (p.dark ? p.accent : UiTheme.Hex("#ff8a1f"));
+                    using (LinearGradientBrush lgb = new LinearGradientBrush(
+                        new RectangleF(x, y - 1f, Math.Max(2, w), Math.Max(2, h + 2f)), top, bot, LinearGradientMode.Vertical))
+                        g.FillPath(lgb, path);
+                }
+                else if (secondary)
+                {
+                    Color top = p.dark ? Color.FromArgb(hov ? 96 : 72, 255, 255, 255) : Color.FromArgb(hov ? 232 : 204, 255, 255, 255);
+                    Color bot = p.dark ? Color.FromArgb(hov ? 70 : 48, 255, 255, 255) : Color.FromArgb(hov ? 220 : 180, 226, 235, 250);
+                    using (LinearGradientBrush lgb = new LinearGradientBrush(
+                        new RectangleF(x, y - 1f, Math.Max(2, w), Math.Max(2, h + 2f)), top, bot, LinearGradientMode.Vertical))
+                        g.FillPath(lgb, path);
+                }
+                else if (danger)
+                {
+                    Color top, bot;
+                    if (p.dark) { top = UiTheme.Mix(UiTheme.Mix(p.soft, p.fall, 0.26f), Color.White, hov ? 0.07f : 0f); bot = UiTheme.Mix(p.soft, p.fall, 0.20f); }
+                    else { top = hov ? UiTheme.Hex("#effaf3") : UiTheme.Hex("#e6f6ed"); bot = hov ? UiTheme.Hex("#dbf4e6") : UiTheme.Hex("#d2efdf"); }
+                    using (LinearGradientBrush lgb = new LinearGradientBrush(
+                        new RectangleF(x, y - 1f, Math.Max(2, w), Math.Max(2, h + 2f)), top, bot, LinearGradientMode.Vertical))
+                        g.FillPath(lgb, path);
+                }
+                else if (warn)
+                {
+                    Color top, bot;
+                    if (p.dark) { top = UiTheme.Mix(UiTheme.Mix(p.soft, p.warn, 0.24f), Color.White, hov ? 0.06f : 0f); bot = UiTheme.Mix(p.soft, p.warn, 0.18f); }
+                    else { top = hov ? UiTheme.Hex("#fff7e8") : UiTheme.Hex("#fff1d8"); bot = hov ? UiTheme.Hex("#ffedcd") : UiTheme.Hex("#ffe6be"); }
+                    using (LinearGradientBrush lgb = new LinearGradientBrush(
+                        new RectangleF(x, y - 1f, Math.Max(2, w), Math.Max(2, h + 2f)), top, bot, LinearGradientMode.Vertical))
+                        g.FillPath(lgb, path);
+                }
+                else if (hov)
+                {
+                    using (SolidBrush sb = new SolidBrush(p.dark ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(168, 255, 255, 255)))
+                        g.FillPath(sb, path);
+                }
+                // glass top sheen clipped to pill
+                if (primary || secondary || danger || warn || hov)
+                {
+                    GraphicsState gs = g.Save();
+                    g.SetClip(path, CombineMode.Intersect);
+                    float sh = Math.Max(2f, h * 0.56f);
+                    int sa = primary ? 120 : (secondary ? (p.dark ? 34 : 150) : (p.dark ? 30 : 95));
+                    using (LinearGradientBrush sheen = new LinearGradientBrush(
+                        new RectangleF(x, y, Math.Max(2, w), sh + 1f), Color.FromArgb(sa, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
+                        g.FillRectangle(sheen, x, y, w, sh);
+                    g.Restore(gs);
+                }
+            }
+            if (border.A > 0)
+            {
+                using (GraphicsPath bp = DrawKit.RoundRect(new RectangleF(x + 0.5f, y + 0.5f, Math.Max(1f, w - 1f), Math.Max(1f, h - 1f)), rad))
+                using (Pen pen = new Pen(border, 1f)) g.DrawPath(pen, bp);
+            }
             DrawKit.Center(g, label, f12b, fg, x, y, w, h, false);
             if (!string.IsNullOrEmpty(action)) AddHit(x, y, w, h, action, tag);
         }
@@ -2077,6 +2776,16 @@ namespace QuantPivot
             DrawKit.Right(g, bs, f11, p.muted, cx + leftW - 220, by + 16, 202, 22, true);
             DrawBoardsColumns(g, p, s, cx + 18, by + 44, leftW - 36);
 
+            // v3.0 non-held quantitative fund recommendations (short / long term, self-calculated)
+            float recY = by + bh + 12f;
+            float recH = 292f;
+            DrawRecommendCard(g, p, cx, recY, leftW, recH);
+
+            // v3.0 small-capital gradual recovery plan (rules only, no fund binding)
+            float recovY = recY + recH + 12f;
+            float recovH = 228f;
+            DrawRecoveryCard(g, p, cx, recovY, leftW, recovH);
+
             // right bottom: data + top5
             float dx = ax, dy = uy + uh + 12f, dw = rightW, dh = 380f;
             DrawKit.Card(g, p, dx, dy, dw, dh);
@@ -2124,7 +2833,116 @@ namespace QuantPivot
                     AddHit(dx + 10, ty + i * rh, dw - 20, rh - 4, "overview_fund", f.code);
                 }
             }
-            return Math.Max(by + bh, dy + dh);
+            return Math.Max(recovY + recovH, dy + dh);
+        }
+
+        void DrawRecoveryCard(Graphics g, Palette p, float x, float y, float w, float h)
+        {
+            DrawKit.Card(g, p, x, y, w, h);
+            if (hoverKey == "recovery_open|")
+                DrawKit.StrokeRound(g, new RectangleF(x + 0.5f, y + 0.5f, w - 1f, h - 1f), 16, p.accent, 1.2f);
+            DrawKit.Left(g, "小资金渐进回本计划", f15b, p.ink, x + 18, y + 12, 190, 24, false);
+            string pill = "不追加本金 · 不指定基金";
+            DrawPill(g, p, pill, p.accent, p.accentSoft, x + 200, y + 14, 22);
+            DrawBtn(g, p, "查看方案", x + w - 94, y + 10, 76, 28, "ghost", "recovery_open", "");
+            DrawKit.Left(g, "只定阶段仓位、止损止盈与冷静期；不绑定基金，不承诺收益", f11, p.muted, x + 18, y + 38, w - 36, 18, true);
+            DrawKit.HLine(g, p.line, x + 18, y + 60, x + w - 18);
+            RecoveryPlan rp = GetRecoveryPlan();
+            if (rp == null)
+            {
+                DrawKit.Center(g, "暂无可计算的回本计划数据", f12, p.muted, x, y + 100, w, 40, false);
+                AddHit(x, y, w, h, "recovery_open", "");
+                return;
+            }
+            string gapTxt = rp.gap > 0.005 ? ("¥" + rp.gap.ToString("N2", CultureInfo.InvariantCulture)) : "已回本";
+            DrawKit.Left(g, "待回本 " + gapTxt, f24b, rp.gap > 0.005 ? p.accent : p.rise, x + 18, y + 68, 320, 36, false);
+            DrawKit.Right(g, "目标总资产 ¥" + rp.targetTotal.ToString("N2", CultureInfo.InvariantCulture), f12b, p.ink, x + w - 278, y + 68, 260, 22, true);
+            string rightSub = "当前 ¥" + rp.currentTotal.ToString("N2", CultureInfo.InvariantCulture) + (rp.gap > 0.005 ? " · 还需 +" + rp.needReturnPct.ToString("F1", CultureInfo.InvariantCulture) + "%" : " · 已达成");
+            DrawKit.Right(g, rightSub, f11, p.muted, x + w - 278, y + 89, 260, 18, true);
+
+            float barX = x + 18f, barY = y + 112f, barW = w - 36f;
+            DrawKit.FillRound(g, new RectangleF(barX, barY, barW, 6f), 3, p.soft);
+            float frac = (float)Math.Max(0.0, Math.Min(1.0, rp.progressPct / 100.0));
+            if (frac > 0.001f) DrawKit.FillRound(g, new RectangleF(barX, barY, Math.Max(4f, barW * frac), 6f), 3, rp.gap > 0.005 ? p.accent : p.rise);
+            for (int mi = 1; mi <= 3; mi++)
+            {
+                float mx = barX + barW * (mi * 0.25f);
+                using (Pen pen = new Pen(p.card, 1.5f)) g.DrawLine(pen, mx, barY - 2, mx, barY + 8);
+            }
+            string stageName = rp.stage == 1 ? "试运行" : (rp.stage == 2 ? "稳定" : "滚动");
+            DrawKit.Left(g, "已回收 " + rp.progressPct.ToString("F1", CultureInfo.InvariantCulture) + "% · 阶段 " + rp.stage + " " + stageName + "（上限 " + rp.stagePct.ToString("0.#", CultureInfo.InvariantCulture) + "%）", f11, p.ink2, x + 18, y + 122, w - 36, 18, true);
+
+            string p1 = "阶段额度 ≤ ¥" + rp.sleeveCap.ToString("N2", CultureInfo.InvariantCulture);
+            string p2 = "单笔风险 ≤ ¥" + rp.perTradeRisk.ToString("N2", CultureInfo.InvariantCulture);
+            string p3 = rp.monthsBase > 0 ? ("基准约 " + rp.monthsBase + " 个月*") : "已达成目标";
+            float px = x + 18f, py = y + 145f;
+            float w1 = DrawKit.Measure(g, p1, f11b) + 18f;
+            DrawKit.FillRound(g, new RectangleF(px, py, w1, 23f), 9, p.soft);
+            DrawKit.Center(g, p1, f11b, p.accent, px, py, w1, 23f, false);
+            px += w1 + 8f;
+            float w2 = DrawKit.Measure(g, p2, f11b) + 18f;
+            DrawKit.FillRound(g, new RectangleF(px, py, w2, 23f), 9, p.soft);
+            DrawKit.Center(g, p2, f11b, p.ink2, px, py, w2, 23f, false);
+            px += w2 + 8f;
+            float w3 = DrawKit.Measure(g, p3, f11b) + 18f;
+            DrawKit.FillRound(g, new RectangleF(px, py, w3, 23f), 9, p.soft);
+            DrawKit.Center(g, p3, f11b, p.ink2, px, py, w3, 23f, false);
+
+            RectangleF st = new RectangleF(x + 18, y + 176, w - 36, 38);
+            bool okTone = rp.tone == "ok";
+            DrawKit.FillRound(g, st, 9, okTone ? p.riseSoft : p.warnSoft);
+            string stTxt;
+            if (rp.status == "等待" && rp.reasons.Count > 0) stTxt = "当前：等待（暂不开短线仓） — " + string.Join(" · ", rp.reasons.ToArray());
+            else if (okTone) stTxt = "当前：" + rp.status + " — 按计划规则执行，具体标的自行确认";
+            else stTxt = "当前：" + rp.status;
+            DrawKit.Left(g, stTxt, f11b, okTone ? p.rise : p.warn, st.X + 12, st.Y, st.Width - 24, st.Height, true);
+            AddHit(x, y, w, h, "recovery_open", "");
+        }
+
+        void DrawRecommendCard(Graphics g, Palette p, float x, float y, float w, float h)
+        {
+            DrawKit.Card(g, p, x, y, w, h);
+            DrawKit.Left(g, "量化推荐 · 非持仓基金", f15b, p.ink, x + 18, y + 12, 220, 24, false);
+            DrawPill(g, p, "短线 / 长线", p.accent, p.accentSoft, x + 18 + DrawKit.Measure(g, "量化推荐 · 非持仓基金", f15b) + 10, y + 14, 22);
+            string upd = "等待刷新";
+            if (recommendLoading) upd = "刷新中…";
+            else if (recommendAll != null && !string.IsNullOrEmpty(recommendAll.updatedAt))
+            {
+                DateTime rut;
+                upd = DateTime.TryParse(recommendAll.updatedAt, out rut) ? "更新 " + rut.ToString("HH:mm", CultureInfo.InvariantCulture) : "已更新";
+            }
+            DrawKit.Right(g, upd, f11, p.muted, x + w - 236, y + 15, 134, 22, true);
+            DrawBtn(g, p, "刷新", x + w - 94, y + 10, 76, 28, "ghost", "recommend_refresh", "");
+            DrawKit.Left(g, "软件按公开净值量化计算，非持仓清单；仅观察，不自动下单", f11, p.muted, x + 18, y + 38, w - 36, 18, true);
+            DrawKit.HLine(g, p.line, x + 18, y + 60, x + w - 18);
+            if (recommendAll == null || recommendAll.items == null || recommendAll.items.Count == 0)
+            {
+                DrawKit.Center(g, recommendLoading ? "正在拉取公开净值并计算短线/长线评分…" : "暂无推荐数据，点击右上角「刷新」生成", f13, p.muted, x, y + 116, w, 60, false);
+                return;
+            }
+            float rowH = 34f;
+            float startY = y + 68f;
+            int maxRows = Math.Min(6, recommendAll.items.Count);
+            for (int i = 0; i < maxRows; i++)
+            {
+                QpRecommendItem it = recommendAll.items[i];
+                if (it == null) continue;
+                float rowY = startY + i * rowH;
+                RectangleF rr = new RectangleF(x + 10, rowY, w - 20, rowH - 2);
+                bool hov = hoverKey == ("recommend_open|" + it.code + "|" + it.name);
+                if (hov) DrawKit.FillRound(g, rr, 10, p.soft);
+                bool isLong = it.horizon == "长线";
+                Color hfg = isLong ? p.ink2 : p.accent;
+                Color hbg = isLong ? p.soft : p.accentSoft;
+                DrawPill(g, p, isLong ? "长线" : "短线", hfg, hbg, x + 16, rowY + 5, 20);
+                DrawKit.Left(g, it.code + "  " + it.name, f13b, p.ink, x + 66, rowY, Math.Min(250, w * 0.43f), 18, true);
+                Color ac = it.action == "关注" || it.action == "长线配置" ? p.accent : (it.action == "回避" ? p.muted : p.ink2);
+                DrawKit.Left(g, it.action + " · " + it.reason, f10, ac, x + 66, rowY + 17, w - 236, 15, true);
+                float sw = 44f, aw = 70f;
+                DrawKit.Right(g, it.score.ToString("F1", CultureInfo.InvariantCulture), f15b, ac, x + w - 16 - aw - sw - 8, rowY + 4, sw, 24, false);
+                DrawPill(g, p, it.action, ac, it.action == "回避" ? p.soft : p.accentSoft, x + w - 16 - aw, rowY + 5, 20);
+                AddHit(rr.X, rr.Y, rr.Width, rr.Height, "recommend_open", it.code + "|" + it.name);
+            }
         }
 
         UsQuote FindUs(string code)
@@ -2690,9 +3508,211 @@ namespace QuantPivot
             reviewDirty = false;
         }
 
+        Dictionary<string, string[]> V3CollectProxies()
+        {
+            Dictionary<string, string[]> map = new Dictionary<string, string[]>();
+            List<PortfolioFund> all = new List<PortfolioFund>();
+            if (pstate != null)
+            {
+                if (pstate.ActiveFunds != null) all.AddRange(pstate.ActiveFunds);
+                if (pstate.ArchivedFunds != null) all.AddRange(pstate.ArchivedFunds);
+            }
+            foreach (PortfolioFund f in all)
+            {
+                if (f == null || string.IsNullOrEmpty(f.code) || map.ContainsKey(f.code)) continue;
+                string m, c, label;
+                if (KlineService.ResolveFundProxy(f, out m, out c, out label))
+                    map[f.code] = new string[] { m, c };
+            }
+            return map;
+        }
+
+        static QpForwardStats V3BuildForwardStats(Dictionary<string, string[]> proxies, bool offline)
+        {
+            List<QpLedgerRecord> recs = QpPlanLedger.LoadRecords();
+            HashSet<string> needed = new HashSet<string>();
+            foreach (QpLedgerRecord rec in recs)
+            {
+                if (rec == null) continue;
+                if (rec.orders != null) foreach (PlanOrder o in rec.orders) if (o != null && !string.IsNullOrEmpty(o.code)) needed.Add(o.code);
+                if (rec.blockedOrders != null) foreach (PlanOrder o in rec.blockedOrders) if (o != null && !string.IsNullOrEmpty(o.code)) needed.Add(o.code);
+            }
+            Dictionary<string, KlineSeries> series = new Dictionary<string, KlineSeries>();
+            foreach (string code in needed)
+            {
+                string[] px;
+                if (proxies == null || !proxies.TryGetValue(code, out px) || px == null || px.Length < 2) continue;
+                KlineSeries ks;
+                if (offline) ks = KlineService.LoadCached(px[0], px[1], "day");
+                else ks = KlineService.LoadOrFetch(px[0], px[1], "etf", "day", 160, false);
+                if (ks != null && ks.ok && ks.bars != null && ks.bars.Count > 0) series[code] = ks;
+            }
+            KlineSeries bench;
+            if (offline) bench = KlineService.LoadCached("sh", "000300", "day");
+            else bench = KlineService.LoadOrFetch("sh", "000300", "index", "day", 160, false);
+            return QpPlanLedger.BuildStats(recs, series, bench, DateTime.Now);
+        }
+
+        void V3BuildForwardStatsSync()
+        {
+            try
+            {
+                QpForwardStats st = V3BuildForwardStats(V3CollectProxies(), true);
+                if (st != null) { forwardStats = st; forwardLoaded = true; forwardError = ""; }
+            }
+            catch (Exception ex) { forwardError = ex.Message; forwardLoaded = true; }
+            forwardLoading = false;
+        }
+
+        void V3EnsureForwardStats(bool force)
+        {
+            if (forwardLoading) return;
+            if (!force && forwardLoaded) return;
+            if (curOffscreen)
+            {
+                V3BuildForwardStatsSync();
+                return;
+            }
+            forwardLoading = true;
+            forwardError = "";
+            int seq = ++forwardSeq;
+            Dictionary<string, string[]> proxies = V3CollectProxies();
+            Invalidate();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                QpForwardStats st = null;
+                string err = "";
+                try { st = V3BuildForwardStats(proxies, false); }
+                catch (Exception ex) { err = ex.Message; }
+                V22Post(delegate
+                {
+                    if (seq != forwardSeq || closing) return;
+                    forwardLoading = false;
+                    forwardLoaded = true;
+                    if (st != null) { forwardStats = st; forwardError = ""; }
+                    else forwardError = err;
+                    Invalidate();
+                });
+            });
+        }
+
+        static string V3SignedPct(double v, int dec)
+        {
+            if (double.IsNaN(v) || double.IsInfinity(v)) return "—";
+            return (v > 0 ? "+" : "") + v.ToString("F" + dec.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture) + "%";
+        }
+
+        float DrawVerificationCard(Graphics g, Palette p, float x, float y, float w)
+        {
+            float h = 236f;
+            DrawKit.Card(g, p, x, y, w, h);
+            DrawKit.Left(g, "规则验证 · 前向统计", f15b, p.ink, x + 16, y + 10, 180, 24, false);
+            string upd = forwardLoading ? "正在计算…"
+                : (forwardStats == null ? (string.IsNullOrEmpty(forwardError) ? "等待统计" : "统计失败")
+                : ("截至 " + forwardStats.updatedAt));
+            DrawKit.Left(g, upd, f10, p.muted, x + 174, y + 12, Math.Max(60, w - 174 - 120), 20, true);
+            DrawBtn(g, p, forwardLoading ? "计算中" : "重新计算", x + w - 16 - 78, y + 8, 78, 26, "ghost", "review_stats", "");
+
+            float innerX = x + 16f, innerW = w - 32f;
+            float leftW = innerW * 0.58f;
+            float rgap = 14f;
+            float rightW = innerW - leftW - rgap;
+            float rx = innerX + leftW + rgap;
+
+            int[] hs = { 1, 5, 20, 60 };
+            float tgap = 8f, tileW = (leftW - tgap * 3f) / 4f, tileY = y + 44f, tileH = 76f;
+            for (int i = 0; i < hs.Length; i++)
+            {
+                float tx = innerX + i * (tileW + tgap);
+                RectangleF tr = new RectangleF(tx, tileY, tileW, tileH);
+                DrawKit.FillRound(g, tr, 10, p.dark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(135, 255, 255, 255));
+                DrawKit.StrokeRound(g, tr, 10, p.line, 1f);
+                QpHorizonStat stx = null;
+                if (forwardStats != null && forwardStats.horizons != null)
+                {
+                    foreach (QpHorizonStat it in forwardStats.horizons)
+                        if (it != null && it.horizon == hs[i]) { stx = it; break; }
+                }
+                bool has = stx != null && stx.evaluated > 0;
+                DrawKit.Left(g, "T+" + hs[i], f11b, p.muted, tx + 10, tileY + 6, tileW - 20, 16, false);
+                DrawKit.Left(g, has ? (stx.winRate * 100.0).ToString("F0", CultureInfo.InvariantCulture) + "%" : "—",
+                    f20b, has ? p.ink : p.muted, tx + 10, tileY + 23, tileW - 20, 28, false);
+                DrawKit.Left(g, has ? ("n=" + stx.evaluated + " · 期望 " + V3SignedPct(stx.expectancy, 2))
+                    : "待评估", f10, p.muted, tx + 10, tileY + 53, tileW - 20, 16, true);
+            }
+
+            List<string> lines = new List<string>();
+            if (forwardLoading && forwardStats == null) lines.Add("正在读取操作单账本并计算代理 K 线前向收益…");
+            else if (forwardStats == null) lines.Add(string.IsNullOrEmpty(forwardError) ? "等待统计…" : ("统计不可用：" + forwardError));
+            else if (forwardStats.ledgerRecords <= 0)
+            {
+                lines.Add("暂无修订账本：在「操作」页生成操作单后自动开始前向跟踪。");
+                lines.Add("只统计有代理 K 线的基金；T+1 / T+5 / T+20 / T+60 需后续交易日 K 线确认。");
+            }
+            else
+            {
+                lines.Add("账本 " + forwardStats.ledgerRecords + " 条 · 规则信号 " + forwardStats.signals + " 个 · T+20 已评估 " + forwardStats.evaluated20 + " 条");
+                string fs = forwardStats.falseStopBase > 0
+                    ? (forwardStats.falseStopRate * 100.0).ToString("F1", CultureInfo.InvariantCulture) + "%（" + forwardStats.falseStopCount + "/" + forwardStats.falseStopBase + "）"
+                    : "—（0/0）";
+                string sh = forwardStats.blockedShadowCount > 0 ? V3SignedPct(forwardStats.blockedShadowAvgPct, 2) + "（n=" + forwardStats.blockedShadowCount + "）" : "—（n=0）";
+                lines.Add("假止损率 " + fs + " · 未通过买单影子 20 日 " + sh);
+                if (forwardStats.fundExcess != null && forwardStats.fundExcess.Count > 0)
+                {
+                    QpFundExcess lo = forwardStats.fundExcess[0];
+                    QpFundExcess hi = forwardStats.fundExcess[forwardStats.fundExcess.Count - 1];
+                    lines.Add("基金 20 日超额：最好 " + hi.code + " " + V3SignedPct(hi.avgExcessPct, 2)
+                        + " · 最差 " + lo.code + " " + V3SignedPct(lo.avgExcessPct, 2));
+                }
+                else if (forwardStats.deviations != null && forwardStats.deviations.Count > 0)
+                {
+                    lines.Add("最近修订偏差：" + forwardStats.deviations[forwardStats.deviations.Count - 1].text);
+                }
+                else lines.Add("规则偏差：暂无同日多次修订记录。");
+            }
+            lines.Add("口径：仅只读已落账修订；信号按方向计收益并扣 0.30% 双边费用，未满 N 个交易日暂不评估。");
+            for (int i = 0; i < lines.Count && i < 4; i++)
+                DrawKit.Left(g, lines[i], i == 0 ? f11b : f10, i == 0 ? p.ink2 : p.muted, innerX, y + 128 + i * 20f, leftW, 18, true);
+
+            float boxY = y + 44f, boxH = 178f;
+            DrawKit.FillRound(g, new RectangleF(rx, boxY, rightW, boxH), 12, p.dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(120, 255, 255, 255));
+            DrawKit.StrokeRound(g, new RectangleF(rx, boxY, rightW, boxH), 12, p.line, 1f);
+            DrawKit.Left(g, "压力测算 · 连续 10 笔止损", f12b, p.ink, rx + 12, boxY + 8, rightW - 24, 20, false);
+            double total = (pstate == null ? 0 : pstate.TotalAmount) + (planConfig == null ? 0 : planConfig.cash);
+            if (total <= 0) total = pstate == null ? 0 : pstate.TotalAmount;
+            DrawKit.Left(g, "总资产 " + Money(total) + " · 固定比例风险", f10, p.muted, rx + 12, boxY + 27, rightW - 24, 16, true);
+            float bx = rx + 12f, bw = rightW - 24f;
+            float rebW = 68f, remW = 82f;
+            float rebX = bx + bw - rebW;
+            float remX = rebX - 6f - remW;
+            DrawKit.Left(g, "每笔风险", f10, p.muted, bx, boxY + 48, Math.Max(40, remX - bx - 4), 16, false);
+            DrawKit.Right(g, "10笔后剩余", f10, p.muted, remX, boxY + 48, remW, 16, false);
+            DrawKit.Right(g, "回本需涨", f10, p.muted, rebX, boxY + 48, rebW, 16, false);
+            double curRisk = planConfig != null ? planConfig.riskPerTradePct * 100.0 : 0.75;
+            if (curRisk <= 0.0001) curRisk = 0.75;
+            double r2 = 1.0;
+            if (Math.Abs(curRisk - 1.0) < 0.05) r2 = 1.5;
+            double[] risks = new double[] { curRisk, r2, 5.0 };
+            string[] riskLabels = new string[] { curRisk.ToString("F2", CultureInfo.InvariantCulture) + "% 当前", r2.ToString("F2", CultureInfo.InvariantCulture) + "%", "5.00%" };
+            for (int i = 0; i < risks.Length; i++)
+            {
+                QpStressRow sr = QpStressMath.AfterLosses(total, risks[i], 10);
+                float ry = boxY + 68 + i * 25f;
+                Color rc = i == 0 ? p.ink : (risks[i] >= 5.0 ? p.rise : p.ink2);
+                DrawKit.Left(g, riskLabels[i], i == 0 ? f11b : f11, rc, bx, ry, Math.Max(40, remX - bx - 4), 20, true);
+                DrawKit.Right(g, total > 0 ? "¥" + sr.remaining.ToString("N2", CultureInfo.InvariantCulture) : "—", f11, p.ink, remX, ry, remW, 20, false);
+                Color nc = sr.needReboundPct >= 20.0 ? p.rise : (sr.needReboundPct >= 10.0 ? p.warn : p.ink2);
+                DrawKit.Right(g, total > 0 ? V3SignedPct(sr.needReboundPct, 1) : "—", f11b, nc, rebX, ry, rebW, 20, false);
+            }
+            DrawKit.Left(g, "每次止损后按剩余资产缩仓；仅作仓位纪律参考，不预测行情。", f10, p.muted, bx, boxY + boxH - 24, bw, 18, true);
+            return y + h;
+        }
+
         float DrawReview(Graphics g, Palette p, float cx, float cy, float cw, float ch)
         {
             EnsureReviewData();
+            if (curOffscreen) { if (!forwardLoaded) V3BuildForwardStatsSync(); }
+            else if (!forwardLoaded && !forwardLoading) V3EnsureForwardStats(false);
             float barH = 52f;
             DrawKit.Card(g, p, cx, cy, cw, barH);
             DrawBtn(g, p, "←", cx + 12, cy + 10, 32, 32, "ghost", "review_prev", "");
@@ -2714,7 +3734,7 @@ namespace QuantPivot
                 DrawKit.Card(g, p, cx, ey, cw, 300);
                 DrawKit.Center(g, "暂无历史复盘数据", f16b, p.ink2, cx, ey + 110, cw, 30, false);
                 DrawKit.Center(g, "程序刷新行情后会自动落盘当日快照", f12, p.muted, cx, ey + 146, cw, 24, false);
-                return ey + 300;
+                return DrawVerificationCard(g, p, cx, ey + 314f, cw);
             }
 
             QuoteSnapshot s = reviewSnap;
@@ -2858,7 +3878,7 @@ namespace QuantPivot
                 DrawKit.Left(g, svals[i], f11, vc, rx + 96, ly, rightW - 96 - 18, 20, true);
                 ly += 22;
             }
-            return leftBottom;
+            return DrawVerificationCard(g, p, cx, leftBottom + 14f, cw);
         }
 
         void DrawReviewChart(Graphics g, Palette p, float x, float y, float w, float h, List<HistoryPoint> pts)
@@ -2979,10 +3999,28 @@ namespace QuantPivot
             DrawSettingRow(g, p, x, ry, sw, "归档与清仓", pstate.ArchivedFunds.Count + " 只", "管理", "archive_manage", "");
 
             y += card4H + gap;
+            float cardHistH = 46f + rowH + 14f;
+            DrawKit.Card(g, p, x, y, sw, cardHistH);
+            DrawKit.Left(g, "操作单数据", f15b, p.ink, x + 20, y + 14, 160, 24, false);
+            ry = y + 46;
+            DrawKit.HLine(g, p.line, x + 20, ry, x + sw - 20);
+            DrawKit.Left(g, "历史操作单", f13, p.ink, x + 20, ry + 2, 150, 36, false);
+            string histText = PlanStore.HasPendingClear() ? "已清空 · 不会自动重算（保留规则与持仓）" : "操作单/修订账本/审计日志 · 仅保留你确认过的记录";
+            DrawKit.Left(g, histText, f12, PlanStore.HasPendingClear() ? p.muted : p.ink2, x + 176, ry + 2, Math.Max(60, sw - 176 - 20 - 96 - 22), 36, true);
+            DrawBtn(g, p, "清空历史", x + sw - 20 - 96, ry + 6, 96, 28, "warn", "plan_clear", "");
+
+            y += cardHistH + gap;
+            float cardBackupH = 46f + rowH + 14f;
+            DrawKit.Card(g, p, x, y, sw, cardBackupH);
+            DrawKit.Left(g, "数据安全", f15b, p.ink, x + 20, y + 14, 130, 24, false);
+            ry = y + 46;
+            DrawSettingRow(g, p, x, ry, sw, "本地备份", QpBackupService.LastBackupText() + " · 含持仓/自选/计划/账本", "备份", "set_backup", "");
+
+            y += cardBackupH + gap;
             float card5H = 46f + rowH + 14f;
             DrawKit.Card(g, p, x, y, sw, card5H);
             DrawKit.Left(g, "关于", f15b, p.ink, x + 20, y + 14, 100, 24, false);
-            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v2.3.0 · 行情/资讯/持仓/量化，不自动交易", "", "", "");
+            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v3.4.0 · 行情/资讯/持仓/量化，不自动交易", "", "", "");
             return y + card5H;
         }
 

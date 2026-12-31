@@ -1,0 +1,732 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+
+namespace QuantPivot
+{
+    // ======================= v3.0 native C# risk kernel =======================
+    // Pure calculation helpers only: no UI, no DateTime.Now, no network.
+
+    class QpDataAudit
+    {
+        public string level = "PASS";          // PASS / WARN / FAIL
+        public bool allowBuyExecutable = true;
+        public bool allowSellExecutable = true;
+        public bool stale = false;
+        public List<string> reasons = new List<string>();
+    }
+
+    class PlanRiskContext
+    {
+        public bool hasSnapshot = true;
+        public string snapshotDate = "";
+        public string snapshotTradeDate = "";
+        public int scTotal = 50;
+        public int dataComplete = 5;
+        public string dataMissing = "";
+        public string sourceSummary = "";
+        public string warnings = "";
+        public bool tradingDayHint = true;
+        public double drawdownPct = double.NaN;
+        public double dailyPnlPct = double.NaN;
+        public double weeklyPnlPct = double.NaN;
+        public double monthlyPnlPct = double.NaN;
+        public double highWater = double.NaN;
+        public List<string> historyWarnings = new List<string>();
+    }
+
+    static class QpTradeCalendar
+    {
+        public static bool IsWeekday(DateTime d)
+        {
+            return d.DayOfWeek != DayOfWeek.Saturday && d.DayOfWeek != DayOfWeek.Sunday;
+        }
+
+        public static DateTime AddTradingDays(DateTime d, int n)
+        {
+            if (n == 0) return d;
+            int step = n > 0 ? 1 : -1;
+            int left = Math.Abs(n);
+            DateTime cur = d;
+            while (left > 0)
+            {
+                cur = cur.AddDays(step);
+                if (IsWeekday(cur)) left--;
+            }
+            return cur;
+        }
+
+        public static bool IsTradingDay(DateTime d, PlanRiskContext ctx)
+        {
+            if (!IsWeekday(d)) return false;
+            if (ctx != null && ctx.hasSnapshot && ctx.tradingDayHint == false) return false;
+            return true;
+        }
+
+        public static string WindowStatus(DateTime now, PlanRiskContext ctx)
+        {
+            if (!IsTradingDay(now, ctx)) return "休市 · 仅供下一交易日预排";
+            TimeSpan t = now.TimeOfDay;
+            if (t < new TimeSpan(14, 40, 0) && t >= new TimeSpan(14, 30, 0)) return "14:30–14:45 · 决策窗口（可提交）";
+            if (t < new TimeSpan(14, 30, 0)) return "14:30 前 · 预演（未到决策窗口）";
+            if (t <= new TimeSpan(15, 0, 0)) return "14:45–15:00 · 最后确认窗口（可提交）";
+            return "15:00 后 · 今日已截止，仅供下一交易日预排";
+        }
+
+        public static bool IsActionableWindow(DateTime now, PlanRiskContext ctx)
+        {
+            if (!IsTradingDay(now, ctx)) return false;
+            TimeSpan t = now.TimeOfDay;
+            return t >= new TimeSpan(14, 30, 0) && t <= new TimeSpan(15, 0, 0);
+        }
+    }
+
+    static class QpDataGate
+    {
+        static bool ContainsCore(string missing)
+        {
+            if (string.IsNullOrEmpty(missing)) return false;
+            string[] keys = new string[] { "趋势", "量能", "赚钱", "情绪", "评分", "四线" };
+            for (int i = 0; i < keys.Length; i++) if (missing.IndexOf(keys[i]) >= 0) return true;
+            return false;
+        }
+
+        public static QpDataAudit Evaluate(PlanRiskContext ctx, DateTime asOf, Dictionary<string, KlineSeries> series, PortfolioState st)
+        {
+            QpDataAudit a = new QpDataAudit();
+            if (ctx == null)
+            {
+                // Pure engine call without market context (unit tests / legacy callers): keep explicit band.
+                a.level = "PASS";
+                return a;
+            }
+            if (!ctx.hasSnapshot)
+            {
+                a.level = "FAIL"; a.allowBuyExecutable = false; a.allowSellExecutable = false; a.stale = true;
+                a.reasons.Add("无行情快照，按防守档处理并暂停可执行买单");
+                return a;
+            }
+            string today = asOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (!string.IsNullOrEmpty(ctx.snapshotTradeDate))
+            {
+                if (string.CompareOrdinal(ctx.snapshotTradeDate, today) > 0)
+                {
+                    a.level = "FAIL"; a.allowBuyExecutable = false; a.allowSellExecutable = false; a.stale = true;
+                    a.reasons.Add("行情快照日期晚于当前日期，PIT 防未来数据校验失败");
+                }
+                else if (ctx.snapshotTradeDate != today)
+                {
+                    a.stale = true;
+                    if (asOf.TimeOfDay >= new TimeSpan(14, 30, 0))
+                    {
+                        a.level = "FAIL"; a.allowBuyExecutable = false; a.allowSellExecutable = false;
+                        a.reasons.Add("行情快照日期 " + ctx.snapshotTradeDate + " 不是今日 " + today + "，14:30 后未刷新，按数据过期处理");
+                    }
+                    else
+                    {
+                        a.level = "WARN"; a.allowBuyExecutable = false;
+                        a.reasons.Add("盘前旧快照（" + ctx.snapshotTradeDate + "），仅预演，14:30 后刷新再生成可执行单");
+                    }
+                }
+            }
+            if (ctx.scTotal < 0)
+            {
+                a.level = "FAIL"; a.allowBuyExecutable = false; a.allowSellExecutable = false;
+                a.reasons.Add("市场总评分缺失（scTotal<0）");
+            }
+            if (ctx.dataComplete <= 2)
+            {
+                a.level = "FAIL"; a.allowBuyExecutable = false; a.allowSellExecutable = false;
+                a.reasons.Add("核心数据完整度仅 " + ctx.dataComplete + "/5");
+            }
+            else if (!string.IsNullOrEmpty(ctx.dataMissing))
+            {
+                if (ContainsCore(ctx.dataMissing))
+                {
+                    a.level = "FAIL"; a.allowBuyExecutable = false; a.allowSellExecutable = false;
+                    a.reasons.Add("核心数据缺失：" + ctx.dataMissing);
+                }
+                else if (a.level == "PASS")
+                {
+                    a.level = "WARN"; a.allowBuyExecutable = false;
+                    a.reasons.Add("非核心数据缺失：" + ctx.dataMissing + "（仅允许卖出/风控单）");
+                }
+            }
+            if (ctx.dataComplete < 5 && a.level == "PASS")
+            {
+                a.level = "WARN"; a.allowBuyExecutable = false;
+                a.reasons.Add("数据完整度 " + ctx.dataComplete + "/5，买入仅可预演");
+            }
+            if (!string.IsNullOrEmpty(ctx.warnings))
+            {
+                string w = ctx.warnings;
+                if (w.IndexOf("失败", StringComparison.Ordinal) >= 0 || w.IndexOf("降级", StringComparison.Ordinal) >= 0 || w.IndexOf("限流", StringComparison.Ordinal) >= 0)
+                {
+                    if (a.level == "PASS" || a.level == "WARN")
+                    {
+                        a.level = "WARN"; a.allowBuyExecutable = false;
+                        a.reasons.Add("数据源降级/告警：" + w);
+                    }
+                }
+            }
+            if (st != null && st.ActiveFunds != null && series != null)
+            {
+                int covered = 0;
+                foreach (PortfolioFund f in st.ActiveFunds)
+                {
+                    KlineSeries ks;
+                    if (series.TryGetValue(f.code, out ks) && ks != null && ks.ok && ks.bars != null && ks.bars.Count >= 60) covered++;
+                }
+                if (st.ActiveFunds.Count > 0 && covered == 0 && a.level == "PASS")
+                {
+                    a.level = "WARN"; a.allowBuyExecutable = false;
+                    a.reasons.Add("持仓代理K线历史不足60根或不完整，买入仅可预演");
+                }
+            }
+            if (a.level == "FAIL") { a.allowBuyExecutable = false; a.allowSellExecutable = false; }
+            if (a.level == "WARN") { a.allowBuyExecutable = false; }
+            if (a.reasons.Count == 0) a.reasons.Add("数据审计通过");
+            return a;
+        }
+    }
+
+    class QpFeeCheck
+    {
+        public decimal totalHeld;
+        public decimal eligible;
+        public decimal requested;
+        public double heldDays = double.NaN;
+        public double feeRate;
+        public decimal feeAmount;
+        public bool locked;
+        public bool snapshotHeld; // 全部持仓 lot 均来自期初快照（无真实买入日），按已满 7 天确认
+        public string lockReason = "";
+        public string feeNote = "";
+        public int settlementDays = 2;
+    }
+
+    static class QpFeeGuard
+    {
+        public static string ShareClass(PortfolioFund f)
+        {
+            string n = (f == null ? "" : (f.name ?? "")).Trim();
+            if (n.EndsWith("A", StringComparison.OrdinalIgnoreCase)) return "A";
+            if (n.EndsWith("C", StringComparison.OrdinalIgnoreCase)) return "C";
+            return "U";
+        }
+
+        public static bool IsQdii(PortfolioFund f)
+        {
+            if (f == null) return false;
+            string all = (f.name ?? "") + " " + (f.indexName ?? "") + " " + (f.etfName ?? "");
+            return f.code == "016452" || all.IndexOf("QDII", StringComparison.OrdinalIgnoreCase) >= 0 || all.IndexOf("纳斯达克") >= 0 || all.IndexOf("纳指") >= 0 || all.IndexOf("标普") >= 0;
+        }
+
+        public static double BuyFeeRate(PortfolioFund f)
+        {
+            string cls = ShareClass(f);
+            if (cls == "A") return 0.0015; // 常见 1.5% 打 1 折，保守预估
+            return 0.0005;
+        }
+
+        public static double RedemptionFeeRateForAge(double ageDays)
+        {
+            if (ageDays < 7) return 0.015;
+            if (ageDays < 30) return 0.01;
+            if (ageDays < 180) return 0.005;
+            return 0.0;
+        }
+
+        public static int SettlementDays(PortfolioFund f)
+        {
+            return IsQdii(f) ? 8 : 2;
+        }
+
+        class Lot { public DateTime date; public decimal amount; public bool snapshot; }
+
+        static bool IsSnapshotOpening(OpeningPosition o)
+        {
+            if (o == null) return false;
+            if (o.snapshot) return true;
+            return !string.IsNullOrEmpty(o.note) && o.note.IndexOf("期初快照", StringComparison.Ordinal) >= 0;
+        }
+
+        // 期初快照（支付宝建账导入）没有真实买入日：date 只是快照基准日，绝不能当成买入日算成“持有 1 天”。
+        // 用户确认这类存量持仓均已满 7 天，按最低 7 天计（若保护期设得更高则按保护期计），费率仍按 7–30 天档保守估算。
+        static double LotAge(Lot l, DateTime asOf, int guardDays, bool qdii)
+        {
+            if (l.snapshot) return (double)Math.Max(7, guardDays);
+            double age = (asOf.Date - l.date.Date).TotalDays - (qdii ? 2 : 0); // QDII T+2 确认，持有天数保守后移
+            return age < 0 ? 0 : age;
+        }
+
+        public static QpFeeCheck Evaluate(PortfolioData data, PortfolioState st, PortfolioFund f, decimal requested, DateTime asOf, int guardDays, bool qdii)
+        {
+            QpFeeCheck c = new QpFeeCheck();
+            c.requested = requested;
+            c.settlementDays = SettlementDays(f);
+            if (data == null || st == null || f == null) return c;
+            FundPosition pos = PortfolioStore.GetPosition(st, f.code);
+            decimal current = pos == null ? 0m : decimal.Round((decimal)pos.amount, 2, MidpointRounding.AwayFromZero);
+            c.totalHeld = current;
+            if (current <= 0) return c;
+            List<Lot> lots = new List<Lot>();
+            DateTime openDate = asOf.Date;
+            try { if (!string.IsNullOrEmpty(data.openingDate)) openDate = DateTime.ParseExact(data.openingDate, "yyyy-MM-dd", CultureInfo.InvariantCulture); } catch { }
+            if (data.openings != null)
+            {
+                foreach (OpeningPosition o in data.openings)
+                {
+                    if (o == null || o.code != f.code) continue;
+                    DateTime d = openDate;
+                    try { if (!string.IsNullOrEmpty(o.date)) d = DateTime.ParseExact(o.date, "yyyy-MM-dd", CultureInfo.InvariantCulture); } catch { }
+                    decimal a = decimal.Round((decimal)o.amount, 2, MidpointRounding.AwayFromZero);
+                    if (a > 0) lots.Add(new Lot { date = d, amount = a, snapshot = IsSnapshotOpening(o) });
+                }
+            }
+            List<TradeRecord> trades = new List<TradeRecord>();
+            if (data.trades != null)
+                foreach (TradeRecord t in data.trades)
+                {
+                    if (t == null || t.code != f.code) continue;
+                    DateTime td = asOf.Date;
+                    try { if (!string.IsNullOrEmpty(t.date)) td = DateTime.ParseExact(t.date, "yyyy-MM-dd", CultureInfo.InvariantCulture); } catch { }
+                    if (td.Date > asOf.Date) continue; // PIT: ignore future trades
+                    trades.Add(t);
+                }
+            trades.Sort(delegate(TradeRecord a, TradeRecord b)
+            {
+                int cmp = string.CompareOrdinal(a.date ?? "", b.date ?? "");
+                if (cmp != 0) return cmp;
+                return a.createdAt.CompareTo(b.createdAt);
+            });
+            foreach (TradeRecord t in trades)
+            {
+                DateTime d = asOf.Date;
+                try { if (!string.IsNullOrEmpty(t.date)) d = DateTime.ParseExact(t.date, "yyyy-MM-dd", CultureInfo.InvariantCulture); } catch { }
+                decimal a = decimal.Round((decimal)t.amount, 2, MidpointRounding.AwayFromZero);
+                if (t.type == "buy" || t.type == "dividend")
+                {
+                    if (a > 0) lots.Add(new Lot { date = d, amount = a });
+                }
+                else if (t.type == "sell")
+                {
+                    decimal remain = a;
+                    for (int i = 0; i < lots.Count && remain > 0; i++)
+                    {
+                        decimal take = Math.Min(lots[i].amount, remain);
+                        lots[i].amount -= take; remain -= take;
+                    }
+                }
+            }
+            decimal sum = 0m;
+            foreach (Lot l in lots) sum += l.amount;
+            if (Math.Abs(sum - current) > 0.01m)
+            {
+                decimal diff = current - sum;
+                if (lots.Count == 0) lots.Add(new Lot { date = openDate, amount = current, snapshot = true });
+                else { lots[0].amount += diff; if (lots[0].amount < 0) lots[0].amount = 0; }
+            }
+            lots.Sort(delegate(Lot a, Lot b) { return a.date.CompareTo(b.date); });
+            bool hasLot = false, allSnapshot = true;
+            foreach (Lot l in lots) { if (l.amount <= 0) continue; hasLot = true; if (!l.snapshot) allSnapshot = false; }
+            c.snapshotHeld = hasLot && allSnapshot;
+
+            decimal eligible = 0m; double ageSum = 0; decimal ageW = 0m;
+            foreach (Lot l in lots)
+            {
+                if (l.amount <= 0) continue;
+                double age = LotAge(l, asOf, guardDays, qdii);
+                ageSum += age * (double)l.amount; ageW += l.amount;
+                if (guardDays <= 0 || age >= guardDays) eligible += l.amount;
+            }
+            if (ageW > 0) c.heldDays = ageSum / (double)ageW;
+            if (eligible > current) eligible = current;
+            c.eligible = eligible;
+
+            decimal toCheck = requested > eligible ? eligible : requested;
+            decimal remainCheck = toCheck;
+            decimal feeBase = 0m; double feeSum = 0;
+            for (int i = 0; i < lots.Count && remainCheck > 0; i++)
+            {
+                Lot l = lots[i];
+                if (l.amount <= 0) continue;
+                double age = LotAge(l, asOf, guardDays, qdii);
+                if (guardDays > 0 && age < guardDays) continue;
+                decimal take = Math.Min(l.amount, remainCheck);
+                double rate = RedemptionFeeRateForAge(age);
+                feeSum += rate * (double)take;
+                feeBase += take;
+                remainCheck -= take;
+            }
+            c.feeRate = feeBase > 0 ? feeSum / (double)feeBase : RedemptionFeeRateForAge(Math.Max(0, double.IsNaN(c.heldDays) ? 0 : c.heldDays));
+            c.feeAmount = decimal.Round((toCheck > 0 ? toCheck : requested) * (decimal)c.feeRate, 2, MidpointRounding.AwayFromZero);
+            if (guardDays > 0 && eligible < Math.Min(requested, current))
+            {
+                c.locked = true;
+                string cls = ShareClass(f);
+                string clsLabel = cls == "A" ? "A类" : (cls == "C" ? "C类" : "未识别份额");
+                c.lockReason = "持有约 " + (double.IsNaN(c.heldDays) ? 0 : Math.Round(c.heldDays)).ToString("F0", CultureInfo.InvariantCulture) + " 天 < " + guardDays + " 天（" + clsLabel + "同样适用 " + guardDays + " 天保护；QDII 按 T+2 确认后移），预计赎回费 1.50%（约 ¥" + c.feeAmount.ToString("N2", CultureInfo.InvariantCulture) + "）";
+            }
+            string settle = qdii ? "QDII 赎回 T+2 确认，预计 T+7–T+10 到账（按 T+8 估算）" : "普通基金预计 T+1–T+3 到账（按 T+2 估算）";
+            string cls2 = ShareClass(f);
+            string feeRatePct = (c.feeRate * 100.0).ToString("F2", CultureInfo.InvariantCulture) + "%";
+            if (c.snapshotHeld)
+                c.feeNote = "期初快照持仓已确认满 " + Math.Max(7, guardDays) + " 天（未录入实际买入日，费率按 7–30 天档保守估算 " + feeRatePct + "，约 ¥" + c.feeAmount.ToString("N2", CultureInfo.InvariantCulture) + "；实际持有超 30 天以支付宝为准）；" + cls2 + "类费率以支付宝公告为准；" + settle;
+            else if (c.feeRate > 0)
+            {
+                string guardTxt = guardDays <= 0 ? "（未开启持有期冻结，仅提示费用，不拦卖单）" : "";
+                c.feeNote = "持有约 " + (double.IsNaN(c.heldDays) ? 0 : Math.Round(c.heldDays)).ToString("F0", CultureInfo.InvariantCulture) + " 天，预估赎回费 " + feeRatePct + "（约 ¥" + c.feeAmount.ToString("N2", CultureInfo.InvariantCulture) + "）" + guardTxt + "；" + cls2 + "类费率以支付宝公告为准；" + settle;
+            }
+            else
+                c.feeNote = "持有满 " + Math.Max(0, guardDays) + " 天，预估赎回费 ¥0.00；" + cls2 + "类费率以支付宝公告为准；" + settle;
+            return c;
+        }
+    }
+
+    class QpStopDecision
+    {
+        public string action = "hold";       // hold / sell / review
+        public string kind = "";             // stop / takeProfit / trailing / timeStop / logic / atrStop
+        public double sellRatio;
+        public string reason = "";
+        public string strategyType = "trend";
+        public double stopDistPct = 10.0;
+        public string invalidationRule = "";
+        public string profitTargetRule = "";
+        public double confidence = 0.5;
+    }
+
+    static class QpStopMatrix
+    {
+        static double MaAt(List<Bar> bars, int period, int offsetFromEnd)
+        {
+            if (bars == null) return double.NaN;
+            int idx = bars.Count - 1 - offsetFromEnd;
+            if (idx < period - 1) return double.NaN;
+            double sum = 0;
+            for (int i = idx - period + 1; i <= idx; i++) sum += bars[i].close;
+            return sum / period;
+        }
+
+        static double LowOfLast(List<Bar> bars, int n)
+        {
+            if (bars == null || bars.Count == 0) return double.NaN;
+            double lo = double.MaxValue;
+            int start = Math.Max(0, bars.Count - n);
+            for (int i = start; i < bars.Count; i++) if (bars[i].low < lo) lo = bars[i].low;
+            return lo;
+        }
+
+        static double Ret(List<Bar> bars, int n)
+        {
+            if (bars == null || bars.Count <= n) return double.NaN;
+            double a = bars[bars.Count - 1 - n].close, b = bars[bars.Count - 1].close;
+            return a > 0 ? (b / a - 1.0) * 100.0 : double.NaN;
+        }
+
+        public static string NormalizeRole(string s)
+        {
+            string v = (s ?? "").Trim().ToLowerInvariant();
+            if (v == "reversal" || v == "core" || v == "value" || v == "trend") return v;
+            return "trend";
+        }
+
+        public static string RoleLabel(string role)
+        {
+            role = NormalizeRole(role);
+            if (role == "reversal") return "反转";
+            if (role == "core") return "核心";
+            if (role == "value") return "价值";
+            return "趋势";
+        }
+
+        public static string InvalidationRule(string role)
+        {
+            role = NormalizeRole(role);
+            if (role == "reversal") return "ATR 3×宽止损；跌破前60日低点或20日动量转负退出";
+            if (role == "core") return "指数规则/跟踪误差/规模/汇率等逻辑失效才处理；不做价格硬止损";
+            if (role == "value") return "风格漂移、连续两季明显跑输基准、经理变更、规模异常等逻辑失效才处理；不做窄幅价格止损";
+            return "收盘跌破MA20且MACD走弱，或自成本回撤10%，或突破后跌回突破点下方8%（取先触发者）";
+        }
+
+        public static string ProfitRule(string role)
+        {
+            role = NormalizeRole(role);
+            if (role == "reversal") return "反弹回到MA20上方后按趋势规则管理；+1R卖1/3";
+            if (role == "core") return "按目标权重与档位再平衡；不做短期止盈";
+            if (role == "value") return "达到目标估值/目标收益或再平衡卖出";
+            return "+1R卖1/3并把止损移到成本；+2R再卖1/3；剩余跟MA10或高点回撤8%移动止盈";
+        }
+
+        public static QpStopDecision Evaluate(string role, List<Bar> bars, double gainPct, double holdingTradingDays, PlanConfig cfg)
+        {
+            role = NormalizeRole(role);
+            QpStopDecision d = new QpStopDecision();
+            d.strategyType = role;
+            d.invalidationRule = InvalidationRule(role);
+            d.profitTargetRule = ProfitRule(role);
+            if (cfg == null) cfg = new PlanConfig();
+            if (bars == null || bars.Count < 20)
+            {
+                d.action = "review";
+                d.reason = "代理K线不足20根，无法执行类型化止损，转人工复核";
+                return d;
+            }
+            TechSnapshot t = Quant.Analyze(bars, null);
+            if (!t.ok)
+            {
+                d.action = "review";
+                d.reason = "技术指标计算失败：" + t.error;
+                return d;
+            }
+            d.confidence = Math.Max(0.0, Math.Min(1.0, t.score / 100.0));
+            double c = t.close;
+            double ma10Prev = MaAt(bars, 10, 1), ma20Prev = MaAt(bars, 20, 5), ma60Prev = MaAt(bars, 60, 5);
+            bool qdii = false;
+            if (role == "trend")
+            {
+                d.stopDistPct = 10.0;
+                bool trendBreak = !double.IsNaN(t.ma20) && c < t.ma20 && (t.macdHist < 0 || t.macdDif < t.macdDea);
+                if (trendBreak)
+                {
+                    d.action = "sell"; d.kind = "stop"; d.sellRatio = 1.0;
+                    d.reason = "趋势硬止损：收盘跌破MA20且MACD走弱（收盘 " + c.ToString("F2", CultureInfo.InvariantCulture) + " / MA20 " + t.ma20.ToString("F2", CultureInfo.InvariantCulture) + "）";
+                    return d;
+                }
+                if (gainPct <= -10.0)
+                {
+                    d.action = "sell"; d.kind = "stop"; d.sellRatio = 1.0;
+                    d.reason = "趋势硬止损：自成本回撤 " + gainPct.ToString("F1", CultureInfo.InvariantCulture) + "%（阈值 -10%）";
+                    return d;
+                }
+                if (cfg.takeProfitEnabled && gainPct > 0)
+                {
+                    if (!double.IsNaN(t.drawFromHigh20) && t.drawFromHigh20 <= -8.0 && gainPct < 10.0)
+                    {
+                        d.action = "sell"; d.kind = "stop"; d.sellRatio = 1.0;
+                        d.reason = "突破失败：较20日高点回撤 " + Math.Abs(t.drawFromHigh20).ToString("F1", CultureInfo.InvariantCulture) + "%（≥8%）";
+                        return d;
+                    }
+                    if (gainPct >= 20.0)
+                    {
+                        d.action = "sell"; d.kind = "takeProfit"; d.sellRatio = 2.0 / 3.0;
+                        d.reason = "+2R 分批止盈：浮盈 " + gainPct.ToString("F1", CultureInfo.InvariantCulture) + "%，累计卖 2/3（+1R 已卖 1/3）";
+                        return d;
+                    }
+                    if (gainPct >= 10.0)
+                    {
+                        d.action = "sell"; d.kind = "takeProfit"; d.sellRatio = 1.0 / 3.0;
+                        d.reason = "+1R 分批止盈：浮盈 " + gainPct.ToString("F1", CultureInfo.InvariantCulture) + "%，卖 1/3 并把止损上移成本";
+                        return d;
+                    }
+                    if (!double.IsNaN(t.ma10) && (c < t.ma10 || (!double.IsNaN(t.drawFromHigh20) && t.drawFromHigh20 <= -8.0)))
+                    {
+                        d.action = "sell"; d.kind = "trailing"; d.sellRatio = 1.0;
+                        d.reason = "移动止盈：跌破MA10或自20日高点回撤≥8%";
+                        return d;
+                    }
+                }
+                if (holdingTradingDays >= 20 && gainPct < 3.0)
+                {
+                    d.action = "sell"; d.kind = "timeStop"; d.sellRatio = 1.0;
+                    d.reason = "时间止损：持有约 " + Math.Round(holdingTradingDays).ToString("F0", CultureInfo.InvariantCulture) + " 个交易日未达 +3%";
+                    return d;
+                }
+            }
+            else if (role == "reversal")
+            {
+                double atrPct = double.IsNaN(t.atrPct) ? 3.0 : t.atrPct;
+                d.stopDistPct = Math.Max(6.0, 3.0 * atrPct);
+                double costRatio = gainPct <= -99.9 ? 0.01 : (1.0 + gainPct / 100.0);
+                double stopPrice = c * costRatio * (1.0 - d.stopDistPct / 100.0);
+                double low60 = LowOfLast(bars, 60);
+                double mom20 = Ret(bars, 20);
+                if (c < stopPrice)
+                {
+                    d.action = "sell"; d.kind = "atrStop"; d.sellRatio = 1.0;
+                    d.reason = "反转仓 ATR 3×宽止损（约 " + d.stopDistPct.ToString("F1", CultureInfo.InvariantCulture) + "%）";
+                    return d;
+                }
+                if ((!double.IsNaN(low60) && c <= low60 * 1.005) || (!double.IsNaN(mom20) && mom20 < 0))
+                {
+                    d.action = "sell"; d.kind = "stop"; d.sellRatio = 1.0;
+                    d.reason = "反转逻辑失效：跌破前60日低点或20日动量转负";
+                    return d;
+                }
+                if (holdingTradingDays >= 15 && gainPct < 3.0)
+                {
+                    d.action = "sell"; d.kind = "timeStop"; d.sellRatio = 1.0;
+                    d.reason = "反转仓时间止损：持有约 " + Math.Round(holdingTradingDays).ToString("F0", CultureInfo.InvariantCulture) + " 个交易日未达 +3%";
+                    return d;
+                }
+                if (cfg.takeProfitEnabled && gainPct >= 10.0)
+                {
+                    d.action = "sell"; d.kind = "takeProfit"; d.sellRatio = 1.0 / 3.0;
+                    d.reason = "+1R 分批止盈：浮盈 " + gainPct.ToString("F1", CultureInfo.InvariantCulture) + "%，卖 1/3";
+                    return d;
+                }
+            }
+            else if (role == "core")
+            {
+                d.stopDistPct = 10.0;
+                if (gainPct <= -20.0)
+                {
+                    d.action = "review";
+                    d.reason = "核心仓自成本回撤 " + gainPct.ToString("F1", CultureInfo.InvariantCulture) + "%（≥20%），仅提示人工复核，不自动割肉";
+                    return d;
+                }
+            }
+            else // value
+            {
+                d.stopDistPct = 12.0;
+                if (gainPct <= -15.0)
+                {
+                    d.action = "review";
+                    d.reason = "价值/主动仓自成本回撤 " + gainPct.ToString("F1", CultureInfo.InvariantCulture) + "%（≥15%），仅提示人工复核，不做窄幅价格止损";
+                    return d;
+                }
+                if (holdingTradingDays >= 120 && gainPct < 3.0)
+                {
+                    d.action = "review";
+                    d.reason = "价值/主动仓持有约6个月未兑现逻辑，检查风格漂移/经理变更/规模/连续跑输基准";
+                    return d;
+                }
+            }
+            d.action = "hold";
+            d.reason = "未触发" + RoleLabel(role) + "仓止损/止盈纪律";
+            return d;
+        }
+    }
+
+    class QpBuyEvaluation
+    {
+        public bool pass;
+        public string gate = "PASS";
+        public string message = "";
+        public double amount;
+        public double riskAmount;
+        public double riskPct;
+        public double rr;
+    }
+
+    class QpBuyContext
+    {
+        public string code = "", name = "", group = "", role = "trend";
+        public double cur, curProfit, groupExposure, totalAssets, cashLeft, equityGapLeft, targetEquity;
+        public double riskUsed, targetAmount;
+        public bool hasSellConflict;
+        public int daysSinceLastSell = -1;
+        public bool defense;
+        public bool auditAllowBuy;
+        public string auditReason = "";
+        public bool entryOk;
+        public string entryReason = "";
+        public double stopDistPct = 10.0;
+        public double rr = double.NaN;
+        public bool rrRequired = true;
+        public double confidence = 0.5;
+        public double buyFeeRate = 0.0015;
+        public double redemptionFeeRate = 0.015;
+        public double gapBuffer = 0.015;
+        public double minTrade = 100;
+        public PlanConfig cfg;
+    }
+
+    static class QpRiskGate
+    {
+        public const double GapBuffer = 0.015; // 1.5% 跳空/净值滞后缓冲
+
+        public static double BuildBuyBudget(double cash, double holdings, double targetEquity, PlanConfig cfg, double drawdownPct, double dailyPnlPct, double weeklyPnlPct, double monthlyPnlPct)
+        {
+            if (cfg == null) cfg = new PlanConfig();
+            if (cash < 0) cash = 0;
+            double gap = Math.Max(0, targetEquity - holdings);
+            double b = Math.Min(cash, gap);
+            if (!double.IsNaN(drawdownPct))
+            {
+                if (drawdownPct >= 10.0) b = 0;
+                else if (drawdownPct >= 5.0) b *= 0.5;
+            }
+            if (!double.IsNaN(dailyPnlPct) && dailyPnlPct <= -cfg.dailyLossLimitPct * 100.0) b = 0;
+            if (!double.IsNaN(weeklyPnlPct) && weeklyPnlPct <= -cfg.weeklyLossLimitPct * 100.0) b *= 0.5;
+            if (!double.IsNaN(monthlyPnlPct) && monthlyPnlPct <= -cfg.monthlyLossLimitPct * 100.0) b = 0;
+            if (b < 0) b = 0;
+            return Math.Round(b, 2);
+        }
+
+        public static QpBuyEvaluation EvaluateBuy(QpBuyContext c)
+        {
+            QpBuyEvaluation e = new QpBuyEvaluation();
+            if (c == null) { e.gate = "RISK"; e.message = "缺少买入上下文"; return e; }
+            PlanConfig cfg = c.cfg ?? new PlanConfig();
+            if (!c.auditAllowBuy)
+            {
+                e.gate = "DATA"; e.message = string.IsNullOrEmpty(c.auditReason) ? "数据审计未通过，禁止可执行买单" : c.auditReason; return e;
+            }
+            if (c.defense && cfg.defenseNoBuy)
+            {
+                e.gate = "DEFENSE"; e.message = "防守档禁止主动买入（含低配补齐）"; return e;
+            }
+            if (c.hasSellConflict)
+            {
+                e.gate = "CONFLICT"; e.message = "同基金当日存在卖出/冻结卖单，禁止反向买入"; return e;
+            }
+            if (c.daysSinceLastSell >= 0 && c.daysSinceLastSell < Math.Max(1, cfg.feeGuardDays))
+            {
+                e.gate = "FEE"; e.message = "该基金 " + Math.Max(1, cfg.feeGuardDays) + " 个自然日内有卖出记录（距今 " + c.daysSinceLastSell + " 天），防来回申赎费禁止再买"; return e;
+            }
+            if (c.cur > 0.005 && c.curProfit < -0.01)
+            {
+                e.gate = "ENTRY"; e.message = "亏损仓禁止补仓摊低成本（持仓收益 -¥" + Math.Abs(c.curProfit).ToString("N2", CultureInfo.InvariantCulture) + "）"; return e;
+            }
+            if (!c.entryOk)
+            {
+                e.gate = "ENTRY"; e.message = string.IsNullOrEmpty(c.entryReason) ? "买入逻辑未通过" : c.entryReason; return e;
+            }
+            double stopFrac = Math.Max(0.01, c.stopDistPct / 100.0);
+            double perDollarRisk = stopFrac + c.buyFeeRate + c.redemptionFeeRate + c.gapBuffer;
+            double potentialPct = c.rr; // caller passes R:R in c.rr for entry, or NaN
+            if (c.rrRequired && (double.IsNaN(c.rr) || c.rr < 2.0))
+            {
+                e.gate = "RR"; e.message = "含费盈亏比 R:R " + (double.IsNaN(c.rr) ? "—" : c.rr.ToString("F2", CultureInfo.InvariantCulture)) + " < 2.0（止损 " + c.stopDistPct.ToString("F1", CultureInfo.InvariantCulture) + "% + 费用/跳空缓冲）"; return e;
+            }
+            double maxFundAdd = c.totalAssets * cfg.maxFundPct / 100.0 - c.cur;
+            double maxClusterAdd = c.totalAssets * cfg.maxClusterPct / 100.0 - c.groupExposure;
+            double need = Math.Max(0, c.targetAmount - c.cur);
+            double maxRiskAmt = Math.Min(c.totalAssets * cfg.riskPerTradePct, Math.Max(0, c.totalAssets * cfg.maxDailyRiskPct - c.riskUsed));
+            double riskCapAmount = perDollarRisk > 0 ? maxRiskAmt / perDollarRisk : 0;
+            double[] caps = new double[] { need, c.cashLeft, c.equityGapLeft, maxFundAdd, maxClusterAdd, riskCapAmount };
+            string[] gates = new string[] { "ENTRY", "BUDGET", "BUDGET", "CAP", "CAP", "RISK" };
+            int lim = 0;
+            for (int i = 1; i < caps.Length; i++) if (caps[i] < caps[lim]) lim = i;
+            double amt = caps[lim];
+            if (amt < c.minTrade)
+            {
+                e.gate = gates[lim];
+                if (e.gate == "CAP") e.message = lim == 3 ? "单只基金 25% 上限（或配置上限）已满，禁止加仓" : "同行业簇 35% 上限已满，禁止加仓";
+                else if (e.gate == "RISK") e.message = "单笔风险≤" + (cfg.riskPerTradePct * 100).ToString("F2", CultureInfo.InvariantCulture) + "% / 日风险≤" + (cfg.maxDailyRiskPct * 100).ToString("F2", CultureInfo.InvariantCulture) + "% 预算不足，按风险倒推可买金额低于最低 ¥" + c.minTrade.ToString("F0", CultureInfo.InvariantCulture);
+                else if (e.gate == "BUDGET") e.message = "当日买入预算不足：可用已结算现金 ¥" + c.cashLeft.ToString("N2", CultureInfo.InvariantCulture) + " / 目标权益余量 ¥" + c.equityGapLeft.ToString("N2", CultureInfo.InvariantCulture) + "，低于单笔最低 ¥" + c.minTrade.ToString("F0", CultureInfo.InvariantCulture);
+                else e.message = "目标差额不足最低交易金额";
+                return e;
+            }
+            amt = Math.Round(amt, 2);
+            e.pass = true; e.gate = "PASS"; e.amount = amt;
+            e.riskAmount = Math.Round(amt * perDollarRisk, 2);
+            e.riskPct = c.totalAssets > 0 ? e.riskAmount / c.totalAssets * 100.0 : 0;
+            e.message = "通过全部 Gate";
+            return e;
+        }
+
+        public static string EntryRuleText(string role)
+        {
+            role = QpStopMatrix.NormalizeRole(role);
+            if (role == "reversal") return "MA60走平/向上，不再创新低且回到MA20×0.95以上";
+            if (role == "core") return "仅做目标权重再平衡；代理指数收盘≥MA60";
+            if (role == "value") return "仅做目标权重再平衡；代理指数收盘≥MA60，不追涨";
+            return "收盘站上MA20且MA20走平/上行，20日动量>0，RSI≤75，MACD未死叉";
+        }
+    }
+}

@@ -38,6 +38,7 @@ namespace QuantPivot
         public double yesterdayPnl { get; set; }
         public string date { get; set; }
         public string note { get; set; }
+        public bool snapshot { get; set; } // true = 期初建账快照（date 是快照日，不是实际买入日）
         public OpeningPosition() { code = ""; date = ""; note = ""; }
     }
 
@@ -125,7 +126,7 @@ namespace QuantPivot
                         data.funds.Add(f);
                         OpeningPosition op = new OpeningPosition();
                         op.code = h.code; op.amount = h.amount; op.holdingProfit = h.holdingProfit;
-                        op.yesterdayPnl = h.yesterdayPnl; op.date = baseDate; op.note = "期初快照（支付宝）";
+                        op.yesterdayPnl = h.yesterdayPnl; op.date = baseDate; op.note = "期初快照（支付宝）"; op.snapshot = true;
                         data.openings.Add(op);
                     }
                 }
@@ -154,6 +155,15 @@ namespace QuantPivot
                 if (f.etfName == null) f.etfName = "";
                 if (f.indexName == null) f.indexName = "";
                 if (f.addedDate == null) f.addedDate = data.openingDate;
+            }
+            foreach (OpeningPosition op in data.openings)
+            {
+                if (op == null) continue;
+                if (op.code == null) op.code = "";
+                if (op.date == null) op.date = "";
+                if (op.note == null) op.note = "";
+                // 兼容旧账本：来自支付宝的期初快照从未记录真实买入日，date 只是建账基准日
+                if (!string.IsNullOrEmpty(op.note) && op.note.IndexOf("期初快照", StringComparison.Ordinal) >= 0) op.snapshot = true;
             }
             foreach (TradeRecord t in data.trades)
             {

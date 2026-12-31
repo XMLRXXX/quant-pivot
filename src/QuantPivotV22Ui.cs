@@ -53,6 +53,22 @@ namespace QuantPivot
         RiskSummary riskSummary;
         bool riskLoading;
         int riskSeq;
+        RecoveryConfig recoveryConfig;
+
+        RecoveryPlan GetRecoveryPlan()
+        {
+            if (planConfig == null) { try { planConfig = PlanStore.LoadConfig(portfolio); } catch { planConfig = new PlanConfig(); } }
+            double cash = planConfig == null ? 0 : planConfig.cash;
+            if (recoveryConfig == null) recoveryConfig = RecoveryService.LoadOrInit(pstate, cash);
+            string band = planResult != null && !string.IsNullOrEmpty(planResult.band) ? planResult.band : (snapshot != null && !string.IsNullOrEmpty(snapshot.band) ? snapshot.band : "");
+            string dataStatus = planResult != null ? planResult.dataStatus : "WAIT";
+            bool hasShortSignal = false;
+            if (recommendAll != null && recommendAll.items != null)
+                foreach (QpRecommendItem it in recommendAll.items)
+                    if (it != null && it.horizon == "短线" && it.action == "关注" && it.score >= 70) hasShortSignal = true;
+            bool actionable = planResult != null && planResult.actionable;
+            return RecoveryService.Build(recoveryConfig, pstate, cash, band, dataStatus, hasShortSignal, actionable);
+        }
 
         void V22Post(Action a)
         {
@@ -85,6 +101,36 @@ namespace QuantPivot
                 }
             }
             catch { }
+            try
+            {
+                QpRecommendResult rc = QpRecommendService.LoadCache();
+                if (rc != null) recommendAll = QpRecommendService.TopMixed(rc, 3);
+            }
+            catch { }
+            try { recoveryConfig = RecoveryService.LoadOrInit(pstate, planConfig == null ? 0 : planConfig.cash); }
+            catch { recoveryConfig = null; }
+        }
+
+        void V22EnsureRecommendAsync(bool force)
+        {
+            if (recommendLoading) return;
+            recommendLoading = true;
+            int seq = ++recommendSeq;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                QpRecommendResult res = null;
+                try { res = QpRecommendService.Refresh(portfolio, force); } catch { }
+                V22Post(delegate
+                {
+                    if (seq != recommendSeq || closing) return;
+                    recommendLoading = false;
+                    if (res != null)
+                    {
+                        recommendAll = QpRecommendService.TopMixed(res, 3);
+                        Invalidate();
+                    }
+                });
+            });
         }
 
         void V22PrepareShot(string variant)
@@ -457,6 +503,47 @@ namespace QuantPivot
             if (action == "quote_goto_news") { GoPage(5); return true; }
             if (action == "quote_goto_plan") { GoPage(4); return true; }
             if (action == "risk_refresh") { StartRiskBuild(true); return true; }
+            if (action == "recommend_refresh") { V22EnsureRecommendAsync(true); ShowToast("正在刷新非持仓量化推荐…"); return true; }
+            if (action == "recommend_open")
+            {
+                string[] rp = (tag ?? "").Split('|');
+                if (rp.Length >= 2) OpenSecurity("jj", rp[0], rp[1], "fund", "场外基金", 0);
+                return true;
+            }
+            if (action == "recovery_open")
+            {
+                if (recoveryConfig == null) recoveryConfig = RecoveryService.LoadOrInit(pstate, planConfig == null ? 0 : planConfig.cash);
+                RecoveryPlan rp = GetRecoveryPlan();
+                using (RecoveryPlanDialog dlg = new RecoveryPlanDialog(recoveryConfig, rp, palette))
+                {
+                    if (dlg.ShowDialog(this) == DialogResult.Retry)
+                    {
+                        recoveryConfig = RecoveryService.Reset(pstate, planConfig == null ? 0 : planConfig.cash);
+                        Invalidate();
+                        ShowToast("已按当前资产与可用现金重置回本起点");
+                    }
+                }
+                return true;
+            }
+            if (action == "plan_clear")
+            {
+                bool confirmed = ConfirmDialog.Ask(this, config, "清空历史操作订单",
+                    "将清空本软件全部历史操作单、修订账本、勾选/提交状态与审计日志。\n不会修改 plan.json 规则配置、portfolio.json 持仓或行情缓存。\n清空后不会自动重算，需你手动点击「重新计算」。\n\n确认清空？",
+                    "确认清空", true);
+                if (confirmed)
+                {
+                    int n = PlanStore.ClearHistory();
+                    planResult = null;
+                    planChecked.Clear();
+                    planLoading = false;
+                    forwardStats = null;
+                    forwardLoaded = false;
+                    forwardError = "";
+                    ShowToast("已清空历史操作单数据（删除 " + n + " 个文件）");
+                    Invalidate();
+                }
+                return true;
+            }
 
             if (action == "plan_tab")
             {
@@ -468,6 +555,11 @@ namespace QuantPivot
                     else if (tag == "backtest") { if (backtestResult == null && !backtestLoading) StartBacktest(false); }
                     Invalidate();
                 }
+                return true;
+            }
+            if (action == "plan_history")
+            {
+                using (PlanHistoryDialog dlg = new PlanHistoryDialog(config)) dlg.ShowDialog(this);
                 return true;
             }
             if (action == "plan_recalc") { StartPlanBuild(true); ShowToast("正在重算今日操作单…"); return true; }
@@ -533,9 +625,14 @@ namespace QuantPivot
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
                     planChecked.Add(o.id); o._checked = true;
-                    if (planResult != null) PlanStore.SaveChecked(planResult.date, planChecked);
+                    if (planResult != null)
+                    {
+                        PlanStore.SaveChecked(planResult.date, planChecked);
+                        PlanStore.MarkSubmitted(planResult.date, o.id);
+                        planResult.submittedAt = PlanStore.SubmittedAt(planResult.date);
+                    }
                     AfterPortfolioChange();
-                    ShowToast("交易已记录，已勾选核对并重算");
+                    ShowToast("交易已记录；已提交订单锁定，今日自动重算不覆盖");
                     StartPlanBuild(false);
                 }
             }
