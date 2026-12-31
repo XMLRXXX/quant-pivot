@@ -2,6 +2,7 @@
 
 Windows 纯窗口桌面盯盘与量化辅助软件（附 Android 独立账本 App，同一 Wi-Fi 局域网双向同步）：A 股大盘打分 + 涨跌停池/涨跌分布 + 美股指数与个股（报价/资料/K 线）+ 支付宝场外基金持仓与穿透估算 + 股票/ETF/基金/美股搜索与自选 + 可交互 K 线 + 量化指标/信号扫描/策略回测/风险与穿透分析 + 回测样本外验证 + 数据质量中心 + 成本看板 + 组合回撤熔断 + v3 风控闸门操作单 + 非持仓量化推荐 + 小资金渐进回本计划 + 规则前向验证/修订账本/压力测算 + 公开资讯中心 + Tushare 收盘日线备份校验 + 手机局域网同步（合并 / 直接覆盖开关）+ v3.7 数据层（来源注册表/TTL、原始与标准化快照、质量报告驱动数据闸门、PIT 历史）+ 交易内核全盘修正 + v3.7.1 申赎公告/独立定投/跨日分批/交易日历与 QDII 结算/默认费率补全 + v3.7.2 全盘账本/操作单口径修正。
 
+- 下载：[最新版 Release](https://github.com/XMLRXXX/quant-pivot/releases/latest) · [Windows 直链](https://github.com/XMLRXXX/quant-pivot/releases/latest/download/QuantPivot.exe) · [Android APK 直链](https://github.com/XMLRXXX/quant-pivot/releases/latest/download/QuantPivot-Android-v1.3.8.apk) · [SHA256SUMS](https://github.com/XMLRXXX/quant-pivot/releases/latest/download/SHA256SUMS.txt)
 - 程序：`dist\QuantPivot.exe`（.NET Framework 4.x WinForms，单文件，免安装，约 825 KB，内嵌「K线脉冲」图标，版本 3.7.2）
 - 安卓端：`android/`（WebView 独立账本 App，v1.3.8，包名 `com.xmlrxxx.quantpivot`；Release 提供 `QuantPivot-Android-v1.3.8.apk`）
 - 运行目录：`dist\`（配置、账本、缓存都在此目录，可整体拷贝迁移）
@@ -255,7 +256,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 
-**Android 端（`android/`，v1.2.0）**
+**Android 端（`android/`，v1.3.8）**
 
 - 构建环境：JDK 17、Android SDK（build-tools 35.0.0、platform android-35），无需 Gradle；`tools\build_apk.sh` 用 aapt2/javac/d8/apksigner 打包。
 - 主要文件：`app/src/main/assets/www/`（`index.html`、`style.css`、`core.js`、`ledger.js`、`app.js`、`research.js`）；`assets/seed/` 为公开演示种子（3 只示例基金）；`LanSyncServer.java`（HTTP+UDP 39527 同步服务）；`MainActivity.java`（WebView、同步桥接、亮屏保活）。
@@ -278,4 +279,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 - `docs\v2.3_更新说明.md`：v2.3 新增功能、放置位置与用法
 - `docs\v2_ui_design.md`：v2 视觉设计规范（历史，部分内容延续）
 
-> 免责声明：软件仅提供公开数据聚合与规则计算，不构成投资建议；历史回测不代表未来收益；场外基金有 15:00 截止、T+1/QDII T+2 确认与赎回费约束，交易请在支付宝由本人确认。
+## 免责声明
+
+软件仅提供公开数据聚合与规则计算，不构成投资建议；历史回测不代表未来收益；场外基金有 15:00 截止、T+1/QDII T+2 确认与赎回费约束，交易请在支付宝由本人确认。
