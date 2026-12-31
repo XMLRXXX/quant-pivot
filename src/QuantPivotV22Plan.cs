@@ -17,9 +17,22 @@ namespace QuantPivot
         public PlanTarget() { code = ""; strategyType = ""; benchmark = ""; }
     }
 
+    class AssetPoint
+    {
+        public string date { get; set; }
+        public double totalAssets { get; set; }
+        public AssetPoint() { date = ""; }
+    }
+
     class PlanConfig
     {
         public double cash { get; set; }
+        // 最低保留现金：不参与目标权益和买入预算；默认 0 保持旧口径
+        public double minCashReserve { get; set; }
+        // 风控历史只记录“当时持仓+当时现金”，避免同步/清理演示数据被误算成盈亏
+        public List<AssetPoint> assetHistory { get; set; }
+        // 分批止盈已执行档位：bit1=+1R 已卖，bit2=+2R 已卖
+        public Dictionary<string, int> takeProfitDone { get; set; }
         public double band { get; set; }
         public double minDiff { get; set; }
         public double minTrade { get; set; }
@@ -48,6 +61,9 @@ namespace QuantPivot
         public PlanConfig()
         {
             cash = 0;
+            minCashReserve = 0;
+            assetHistory = new List<AssetPoint>();
+            takeProfitDone = new Dictionary<string, int>();
             band = 3.0;
             minDiff = 200;
             minTrade = 100;
@@ -102,12 +118,14 @@ namespace QuantPivot
         public string profitTargetRule = "";
         public string gate = "";
         public string blockReason = "";
+        public string stopKind = "";
+        public int takeProfitTier;
         public bool executable;
     }
 
     class PlanResult
     {
-        public string ruleVersion = "3.0";
+        public string ruleVersion = "3.6";
         public string date = "";
         public string generatedAt = "";
         public string band = "中性";
@@ -143,6 +161,9 @@ namespace QuantPivot
         public double monthlyPnlPct = double.NaN;
         public double highWater = double.NaN;
         public string pendingProceedsNote = "";
+        public string configError = "";
+        public double targetWeightSum;
+        public double minCashReserve;
 
         public PlanResult()
         {
@@ -208,6 +229,23 @@ namespace QuantPivot
         {
             if (cfg == null) return;
             if (cfg.targets == null) cfg.targets = new List<PlanTarget>();
+            if (cfg.minCashReserve < 0) cfg.minCashReserve = 0;
+            if (cfg.assetHistory == null) cfg.assetHistory = new List<AssetPoint>();
+            if (cfg.takeProfitDone == null) cfg.takeProfitDone = new Dictionary<string, int>();
+            // 只保留合法日期且每天一个点，按日期排序；最多保留 500 个交易日
+            Dictionary<string, AssetPoint> byDate = new Dictionary<string, AssetPoint>();
+            foreach (AssetPoint ap in cfg.assetHistory)
+            {
+                if (ap == null || string.IsNullOrEmpty(ap.date)) continue;
+                DateTime d;
+                if (!DateTime.TryParseExact(ap.date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d)) continue;
+                if (double.IsNaN(ap.totalAssets) || double.IsInfinity(ap.totalAssets) || ap.totalAssets <= 0) continue;
+                AssetPoint x = new AssetPoint(); x.date = d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); x.totalAssets = ap.totalAssets;
+                byDate[x.date] = x;
+            }
+            cfg.assetHistory = new List<AssetPoint>(byDate.Values);
+            cfg.assetHistory.Sort(delegate(AssetPoint a, AssetPoint b) { return string.CompareOrdinal(a.date, b.date); });
+            if (cfg.assetHistory.Count > 500) cfg.assetHistory.RemoveRange(0, cfg.assetHistory.Count - 500);
             if (cfg.minTrade <= 0) cfg.minTrade = 100;
             if (cfg.maxOrders <= 0) cfg.maxOrders = 4;
             if (cfg.feeGuardDays < 0) cfg.feeGuardDays = 0;
@@ -286,6 +324,68 @@ namespace QuantPivot
                 if (cfg != null) cfg.isDefault = false;
                 NormalizeConfig(cfg);
                 File.WriteAllText(ConfigPath, Api.Serialize(cfg), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        public static double TargetWeightSum(PlanConfig cfg)
+        {
+            double sum = 0;
+            if (cfg != null && cfg.targets != null)
+                foreach (PlanTarget t in cfg.targets) if (t != null) sum += t.weight;
+            return sum;
+        }
+
+        // 操作单生成前的配置闸门：重复目标、孤立目标、权重合计不等于 100 都不允许生成加仓建议
+        public static string ValidateConfig(PlanConfig cfg, PortfolioState st)
+        {
+            if (cfg == null || cfg.targets == null) return "目标配置为空";
+            HashSet<string> seen = new HashSet<string>();
+            HashSet<string> active = new HashSet<string>();
+            if (st != null && st.ActiveFunds != null)
+                foreach (PortfolioFund f in st.ActiveFunds) if (f != null && !string.IsNullOrEmpty(f.code)) active.Add(f.code);
+            double sum = 0;
+            foreach (PlanTarget t in cfg.targets)
+            {
+                if (t == null) continue;
+                string c = (t.code ?? "").Trim();
+                if (c.Length == 0) return "存在空代码的目标配置";
+                if (!seen.Add(c)) return "目标配置存在重复基金 " + c;
+                if (t.weight < 0 || double.IsNaN(t.weight) || double.IsInfinity(t.weight)) return "基金 " + c + " 目标权重非法";
+                if (active.Count > 0 && !active.Contains(c)) return "目标配置包含非当前持仓基金 " + c + "（请先清理孤立目标）";
+                sum += t.weight;
+            }
+            foreach (string c in active)
+                if (!seen.Contains(c)) return "持仓 " + c + " 缺少目标权重";
+            if (Math.Abs(sum - 100.0) > 0.05)
+                return "目标权重合计 " + sum.ToString("0.##", CultureInfo.InvariantCulture) + "%，必须等于 100%";
+            return "";
+        }
+
+        // 记录每日风控基准点（持仓+当时现金），同日覆盖；ComputeRiskMetrics 计算时只读取今天之前的历史
+        public static void RecordAssetPoint(PlanConfig cfg, string date, double totalAssets)
+        {
+            if (cfg == null || string.IsNullOrEmpty(date) || double.IsNaN(totalAssets) || totalAssets <= 0) return;
+            try
+            {
+                if (cfg.assetHistory == null) cfg.assetHistory = new List<AssetPoint>();
+                bool changed = false;
+                AssetPoint found = null;
+                foreach (AssetPoint ap in cfg.assetHistory) if (ap != null && ap.date == date) { found = ap; break; }
+                if (found == null)
+                {
+                    AssetPoint np = new AssetPoint(); np.date = date; np.totalAssets = totalAssets;
+                    cfg.assetHistory.Add(np); changed = true;
+                }
+                else if (Math.Abs(found.totalAssets - totalAssets) > 0.005)
+                {
+                    found.totalAssets = totalAssets; changed = true;
+                }
+                if (changed)
+                {
+                    NormalizeConfig(cfg);
+                    SaveConfig(cfg);
+                }
             }
             catch { }
         }
@@ -465,7 +565,7 @@ namespace QuantPivot
                 if (r == null || string.IsNullOrEmpty(r.date) || r.loadedFromLock) return;
                 Directory.CreateDirectory(StateDir);
                 File.WriteAllText(ResultPath(r.date), Api.Serialize(r), new UTF8Encoding(false));
-                if (r.ruleVersion == "3.0")
+                if (!string.IsNullOrEmpty(r.ruleVersion))
                 {
                     QpPlanLedger.SaveSnapshot(r);
                     MarkGenerated();
@@ -545,21 +645,16 @@ namespace QuantPivot
             return (int)Math.Max(0, (now.Date - last.Date).TotalDays);
         }
 
-        static double HoldingTradingDays(PortfolioData data, string code, DateTime now)
+        internal static double HoldingTradingDays(PortfolioData data, string code, DateTime now)
         {
+            // 期初快照日期不是实际买入日；时间止损只对建账后真实买入的份额生效。
+            // 仅存在期初快照时返回 0，表示“持有期未知，不触发时间止损”。
             DateTime earliest = now.Date;
             bool found = false;
-            if (data != null && data.openings != null)
-                foreach (OpeningPosition o in data.openings)
-                {
-                    if (o == null || o.code != code) continue;
-                    DateTime d;
-                    if (DateTime.TryParseExact(o.date ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d) && d.Date <= now.Date) { if (!found || d < earliest) earliest = d; found = true; }
-                }
             if (data != null && data.trades != null)
                 foreach (TradeRecord t in data.trades)
                 {
-                    if (t == null || t.code != code || (t.type != "buy" && t.type != "dividend")) continue;
+                    if (t == null || t.code != code || t.type != "buy") continue;
                     DateTime d;
                     if (DateTime.TryParseExact(t.date ?? "", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d) && d.Date <= now.Date) { if (!found || d < earliest) earliest = d; found = true; }
                 }
@@ -650,7 +745,15 @@ namespace QuantPivot
             r.date = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             r.generatedAt = now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             if (st == null || st.ActiveFunds.Count == 0) { r.ok = false; r.error = "暂无持仓，无法生成操作单"; return r; }
-            r.ruleVersion = "3.0";
+            r.ruleVersion = "3.6";
+            r.targetWeightSum = PlanStore.TargetWeightSum(cfg);
+            string configErr = PlanStore.ValidateConfig(cfg, st);
+            if (!string.IsNullOrEmpty(configErr))
+            {
+                r.ok = false; r.configError = configErr;
+                r.error = "目标配置异常：" + configErr + "。请先修正目标权重/清理孤立目标后再生成操作单";
+                return r;
+            }
 
             // 0) Data audit Gate. Empty snapshot => defense & fail, never default neutral 85%.
             QpDataAudit audit = QpDataGate.Evaluate(ctx, now, series, st);
@@ -671,7 +774,11 @@ namespace QuantPivot
             double totalAssets = st.TotalAmount + (double)cash;
             r.totalAssets = totalAssets;
             if (totalAssets <= 0.01) { r.ok = false; r.error = "总资产为0，无法计算目标金额"; return r; }
-            double targetEquity = Math.Round(totalAssets * r.targetRatio, 2);
+            double reserve = Math.Max(0, cfg.minCashReserve);
+            r.minCashReserve = reserve;
+            double investableAssets = Math.Max(0, totalAssets - reserve);
+            if (reserve > totalAssets + 0.01) r.notices.Add("最低保留现金 ¥" + reserve.ToString("N2", CultureInfo.InvariantCulture) + " 高于总资产 ¥" + totalAssets.ToString("N2", CultureInfo.InvariantCulture) + "：目标权益按 0 处理");
+            double targetEquity = Math.Round(investableAssets * r.targetRatio, 2);
             r.targetEquity = targetEquity;
             double drawdownPct = ctx == null ? double.NaN : ctx.drawdownPct;
             double dailyPnlPct = ctx == null ? double.NaN : ctx.dailyPnlPct;
@@ -680,9 +787,24 @@ namespace QuantPivot
             r.drawdownPct = drawdownPct; r.dailyPnlPct = dailyPnlPct; r.weeklyPnlPct = weeklyPnlPct; r.monthlyPnlPct = monthlyPnlPct;
             r.highWater = ctx == null ? double.NaN : ctx.highWater;
             r.submittedAt = PlanStore.SubmittedAt(r.date);
-            r.buyBudget = QpRiskGate.BuildBuyBudget((double)cash, st.TotalAmount, targetEquity, cfg, drawdownPct, dailyPnlPct, weeklyPnlPct, monthlyPnlPct);
+            r.buyBudget = QpRiskGate.BuildBuyBudget((double)cash, st.TotalAmount, targetEquity, cfg, drawdownPct, dailyPnlPct, weeklyPnlPct, monthlyPnlPct, now);
             r.pendingProceedsNote = "卖出回款未到账前不计入可用现金：普通基金按 T+2 估算（T+1–T+3），QDII 按 T+8 估算（T+7–T+10）";
-            r.bandReason = "档位=" + r.band + " · 目标权益比例 " + (r.targetRatio * 100).ToString("F0", CultureInfo.InvariantCulture) + "%（进攻100% / 中性85% / 防守70%） · 数据审计 " + audit.level + "（" + FirstReason(audit) + "）";
+            r.bandReason = "档位=" + r.band + " · 目标权益比例 " + (r.targetRatio * 100).ToString("F0", CultureInfo.InvariantCulture) + "%（进攻100% / 中性85% / 防守70%）" + (reserve > 0.005 ? " · 最低保留现金 ¥" + reserve.ToString("N2", CultureInfo.InvariantCulture) : "") + " · 数据审计 " + audit.level + "（" + FirstReason(audit) + "）";
+            string budgetBlockReason = "";
+            bool budgetReduced = false;
+            string cbNow = QpCircuitBreaker.ActiveText(now);
+            if (!string.IsNullOrEmpty(cbNow)) budgetBlockReason = cbNow;
+            if (!double.IsNaN(drawdownPct))
+            {
+                if (drawdownPct >= 15.0) budgetBlockReason = "组合自高点回撤 " + drawdownPct.ToString("F1", CultureInfo.InvariantCulture) + "% ≥15%，熔断冷静期禁止新增买入";
+                else if (drawdownPct >= 10.0 && budgetBlockReason.Length == 0) budgetBlockReason = "组合自高点回撤 " + drawdownPct.ToString("F1", CultureInfo.InvariantCulture) + "% ≥10%，暂停新增买入";
+                else if (drawdownPct >= 5.0) budgetReduced = true;
+            }
+            if (!double.IsNaN(dailyPnlPct) && dailyPnlPct <= -cfg.dailyLossLimitPct * 100.0 && budgetBlockReason.Length == 0)
+                budgetBlockReason = "单日亏损 " + dailyPnlPct.ToString("F2", CultureInfo.InvariantCulture) + "% 触及 -" + (cfg.dailyLossLimitPct * 100).ToString("F0", CultureInfo.InvariantCulture) + "% 限额，今日暂停新增买入";
+            if (!double.IsNaN(monthlyPnlPct) && monthlyPnlPct <= -cfg.monthlyLossLimitPct * 100.0 && budgetBlockReason.Length == 0)
+                budgetBlockReason = "本月亏损 " + monthlyPnlPct.ToString("F2", CultureInfo.InvariantCulture) + "% 触及 -" + (cfg.monthlyLossLimitPct * 100).ToString("F0", CultureInfo.InvariantCulture) + "% 限额，暂停新增买入";
+            if (!double.IsNaN(weeklyPnlPct) && weeklyPnlPct <= -cfg.weeklyLossLimitPct * 100.0) budgetReduced = true;
 
             // 1) Decision window / QDII weekly window.
             r.actionable = QpTradeCalendar.IsActionableWindow(now, ctx);
@@ -735,7 +857,9 @@ namespace QuantPivot
                 // 2.1) StopMatrix typed sell
                 if (cfg.enableShortTerm && cur > 0.005)
                 {
-                    QpStopDecision sd = QpStopMatrix.Evaluate(role, bars, gain, hDays, cfg);
+                    int tpMask = 0;
+                    if (cfg.takeProfitDone != null) cfg.takeProfitDone.TryGetValue(f.code, out tpMask);
+                    QpStopDecision sd = QpStopMatrix.Evaluate(role, bars, gain, hDays, cfg, tpMask);
                     if (sd.action == "review")
                     {
                         r.notices.Add(f.code + " " + f.name + "：人工复核——" + sd.reason);
@@ -751,7 +875,8 @@ namespace QuantPivot
                             o.currentWeight = curW; o.targetWeight = targetW; o.configuredWeight = w;
                             o.strategyType = role; o.confidence = sd.confidence;
                             o.invalidationRule = sd.invalidationRule; o.profitTargetRule = sd.profitTargetRule;
-                            o.reason = sd.reason + "（" + (sd.kind == "takeProfit" ? "止盈" : (sd.kind == "timeStop" ? "时间止损" : (sd.kind == "trailing" ? "移动止盈" : (sd.kind == "atrStop" ? "ATR止损" : "止损")))) + "，卖" + (sd.sellRatio >= 0.999 ? "100%" : (sd.sellRatio >= 0.66 ? "2/3" : "1/3")) + "）";
+                            o.reason = sd.reason + "（" + (sd.kind == "takeProfit" ? "止盈" : (sd.kind == "timeStop" ? "时间止损" : (sd.kind == "trailing" ? "移动止盈" : (sd.kind == "atrStop" ? "ATR止损" : "止损")))) + "，卖" + (sd.sellRatio >= 0.999 ? "100%" : (sd.sellRatio >= 0.66 ? "2/3" : (sd.sellRatio >= 0.49 ? "剩余仓位1/2" : "1/3"))) + "）";
+                            o.stopKind = sd.kind; o.takeProfitTier = sd.tier;
                             o.detail = "触发规则：" + sd.reason + "；类型化 StopMatrix(" + QpStopMatrix.RoleLabel(role) + ")；当前 " + M(Money2(cur)) + "，本次卖出 " + M(stAmt);
                             sells[f.code] = o;
                         }
@@ -846,7 +971,8 @@ namespace QuantPivot
             // 4) Buy candidates through unified Risk Gate (budget / defense / conflict / fee / entry / RR / risk / caps).
             List<PlanOrder> buys = new List<PlanOrder>();
             buyWants.Sort(delegate(KeyValuePair<PortfolioFund, double> x, KeyValuePair<PortfolioFund, double> y) { return y.Value.CompareTo(x.Value); });
-            decimal cashLeft = cash;
+            decimal cashLeft = (decimal)Math.Min((double)cash, Math.Max(0, r.buyBudget));
+            decimal buyBudgetLeft = cashLeft;
             double equityGapLeft = Math.Max(0, targetEquity - st.TotalAmount);
             double riskUsed = 0;
             foreach (KeyValuePair<PortfolioFund, double> kv in buyWants)
@@ -875,6 +1001,8 @@ namespace QuantPivot
                 bc.code = f.code; bc.name = f.name; bc.group = group; bc.role = role;
                 bc.cur = cur; bc.curProfit = profit; bc.groupExposure = groupExposure.ContainsKey(group) ? groupExposure[group] : 0;
                 bc.totalAssets = totalAssets; bc.cashLeft = (double)cashLeft; bc.equityGapLeft = equityGapLeft;
+                bc.buyBudget = r.buyBudget; bc.buyBudgetLeft = (double)buyBudgetLeft;
+                bc.budgetBlockReason = budgetBlockReason; bc.budgetReduced = budgetReduced;
                 bc.targetEquity = targetEquity; bc.riskUsed = riskUsed; bc.targetAmount = targetAmt;
                 bc.hasSellConflict = sellConflict.Contains(f.code);
                 bc.daysSinceLastSell = LastSellDaysAgo(data, f.code, now);
@@ -903,6 +1031,7 @@ namespace QuantPivot
                     o.status = "ok";
                     buys.Add(o);
                     cashLeft -= o.amount;
+                    buyBudgetLeft -= o.amount;
                     equityGapLeft -= ev.amount;
                     if (equityGapLeft < 0) equityGapLeft = 0;
                     riskUsed += ev.riskAmount;
@@ -912,8 +1041,9 @@ namespace QuantPivot
                 {
                     PlanOrder bo = new PlanOrder();
                     bo.code = f.code; bo.name = f.name; bo.side = "buy"; bo.type = "rebalance";
-                    bo.amount = Money2(Math.Min(diff, Math.Max(0, (double)cashLeft)));
-                    if (bo.amount <= 0) bo.amount = Money2(diff);
+                    bo.amount = Money2(Math.Min(diff, Math.Max(0, (double)buyBudgetLeft)));
+                    if (bo.amount <= 0) bo.amount = 0;
+                    bo.stopKind = ""; bo.takeProfitTier = 0;
                     bo.currentAmount = cur; bo.targetAmount = targetAmt;
                     bo.currentWeight = curW; bo.targetWeight = targetW; bo.configuredWeight = w;
                     bo.strategyType = role; bo.confidence = conf; bo.status = "blocked";
@@ -1049,9 +1179,11 @@ namespace QuantPivot
             if (ctx != null && ctx.historyWarnings != null)
                 foreach (string w in ctx.historyWarnings) if (!string.IsNullOrEmpty(w) && !r.notices.Contains(w)) r.notices.Add(w);
             if (!double.IsNaN(drawdownPct) && drawdownPct >= 5.0)
-                r.notices.Add("组合自高点回撤 " + drawdownPct.ToString("F1", CultureInfo.InvariantCulture) + "%：" + (drawdownPct >= 15 ? "熔断，禁止新增买入并冷静 5 个交易日" : (drawdownPct >= 10 ? "暂停新增买入" : "次日买入预算减半，降杠杆预警")));
-            string cbn = QpCircuitBreaker.ActiveText();
+                r.notices.Add("组合自高点回撤 " + drawdownPct.ToString("F1", CultureInfo.InvariantCulture) + "%：" + (drawdownPct >= 15 ? "熔断，禁止新增买入并冷静 5 个交易日" : (drawdownPct >= 10 ? "暂停新增买入" : "买入预算减半，降杠杆预警")));
+            string cbn = QpCircuitBreaker.ActiveText(now);
             if (!string.IsNullOrEmpty(cbn) && (double.IsNaN(drawdownPct) || drawdownPct < 15)) r.notices.Add(cbn);
+            if (budgetReduced && string.IsNullOrEmpty(budgetBlockReason))
+                r.notices.Add("风控预警：回撤/周亏损触发限额，今日买入预算已减半（未折减前上限 " + M(Money2((double)cash)) + "，当前 " + M(Money2(r.buyBudget)) + "）");
             if (!double.IsNaN(dailyPnlPct) && dailyPnlPct <= -cfg.dailyLossLimitPct * 100)
                 r.notices.Add("单日亏损 " + dailyPnlPct.ToString("F2", CultureInfo.InvariantCulture) + "% 触及 -" + (cfg.dailyLossLimitPct * 100).ToString("F0", CultureInfo.InvariantCulture) + "% 限额：今日暂停新增风险");
             if (!double.IsNaN(weeklyPnlPct) && weeklyPnlPct <= -cfg.weeklyLossLimitPct * 100)
@@ -1064,6 +1196,7 @@ namespace QuantPivot
         static int GateRank(string gate)
         {
             string g = gate ?? "";
+            if (g == "CONFIG") return -1;
             if (g == "DATA") return 0;
             if (g == "DEFENSE") return 1;
             if (g == "CONFLICT") return 2;
@@ -1080,65 +1213,49 @@ namespace QuantPivot
 
     static class PlanService
     {
-        static void ComputeRiskMetrics(PlanRiskContext ctx, PortfolioState st, double cash, DateTime now)
+        static void ComputeRiskMetrics(PlanRiskContext ctx, PlanConfig cfg, PortfolioState st, double cash, DateTime now)
         {
             try
             {
                 double current = st.TotalAmount + cash;
                 double high = current;
-                List<HistoryPoint> pts = HistoryStore.LoadPoints();
-                if (pts != null && pts.Count > 0)
+                string today = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                List<AssetPoint> pts = new List<AssetPoint>();
+                if (cfg != null && cfg.assetHistory != null)
+                    foreach (AssetPoint p in cfg.assetHistory)
+                    {
+                        if (p == null || string.IsNullOrEmpty(p.date) || double.IsNaN(p.totalAssets) || p.totalAssets <= 0) continue;
+                        // 只使用“今天之前”的历史点；今天盘中反复刷新不参与盈亏分母
+                        if (string.CompareOrdinal(p.date, today) >= 0) continue;
+                        pts.Add(p);
+                    }
+                pts.Sort(delegate(AssetPoint a, AssetPoint b) { return string.CompareOrdinal(a.date, b.date); });
+                if (pts.Count == 0)
                 {
-                    List<HistoryPoint> valid = new List<HistoryPoint>();
-                    foreach (HistoryPoint p in pts)
-                    {
-                        if (p == null || string.IsNullOrEmpty(p.date) || double.IsNaN(p.fundsTotal) || p.fundsTotal <= 0) continue;
-                        if (string.CompareOrdinal(p.date, now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) > 0) continue;
-                        valid.Add(p);
-                    }
-                    valid.Sort(delegate(HistoryPoint a, HistoryPoint b) { return string.CompareOrdinal(a.date, b.date); });
-                    for (int i = 0; i < valid.Count; i++)
-                    {
-                        double v = valid[i].fundsTotal + cash;
-                        if (v > high) high = v;
-                    }
-                    if (high > 0.01) ctx.drawdownPct = Math.Max(0, (high - current) / high * 100.0);
-                    string today = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                    double prevDay = double.NaN, prevWeek = double.NaN, prevMonth = double.NaN;
-                    for (int i = valid.Count - 1; i >= 0; i--)
-                    {
-                        if (valid[i].date == today) continue;
-                        if (double.IsNaN(prevDay)) prevDay = valid[i].fundsTotal + cash;
-                        break;
-                    }
-                    int distinctBack = 0; string lastDate = "";
-                    for (int i = valid.Count - 1; i >= 0 && (double.IsNaN(prevMonth) || double.IsNaN(prevWeek)); i--)
-                    {
-                        if (valid[i].date == today) continue;
-                        if (valid[i].date == lastDate) continue;
-                        lastDate = valid[i].date; distinctBack++;
-                        if (distinctBack == 5 && double.IsNaN(prevWeek)) prevWeek = valid[i].fundsTotal + cash;
-                        if (distinctBack == 20 && double.IsNaN(prevMonth)) prevMonth = valid[i].fundsTotal + cash;
-                    }
-                    if (!double.IsNaN(prevDay) && prevDay > 0) ctx.dailyPnlPct = (current / prevDay - 1.0) * 100.0;
-                    if (!double.IsNaN(prevWeek) && prevWeek > 0) ctx.weeklyPnlPct = (current / prevWeek - 1.0) * 100.0;
-                    if (!double.IsNaN(prevMonth) && prevMonth > 0) ctx.monthlyPnlPct = (current / prevMonth - 1.0) * 100.0;
-                    if (valid.Count > 0)
-                    {
-                        DateTime last;
-                        if (DateTime.TryParseExact(valid[valid.Count - 1].date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out last))
-                            if ((now.Date - last.Date).TotalDays > 10) ctx.historyWarnings.Add("历史基准日 " + valid[valid.Count - 1].date + " 距今超过10天，回撤/损益指标可能过期");
-                    }
+                    ctx.highWater = high;
+                    ctx.drawdownPct = 0;
+                    ctx.historyWarnings.Add("风控历史为空：回撤/日周月亏损从本次起按每日总资产（持仓+当时现金）记录");
+                    return;
                 }
-                List<QpLedgerRecord> recs = QpPlanLedger.LoadRecords();
-                foreach (QpLedgerRecord rec in recs)
-                {
-                    if (rec == null || string.IsNullOrEmpty(rec.date)) continue;
-                    if (string.CompareOrdinal(rec.date, now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) > 0) continue;
-                    if (rec.totalAssets > high) high = rec.totalAssets;
-                }
+                foreach (AssetPoint p in pts) if (p.totalAssets > high) high = p.totalAssets;
                 ctx.highWater = high;
-                if (double.IsNaN(ctx.drawdownPct) && high > 0) ctx.drawdownPct = Math.Max(0, (high - current) / high * 100.0);
+                ctx.drawdownPct = high > 0.01 ? Math.Max(0, (high - current) / high * 100.0) : 0;
+                double prevDay = double.NaN, prevWeek = double.NaN, prevMonth = double.NaN;
+                for (int i = pts.Count - 1; i >= 0; i--) { prevDay = pts[i].totalAssets; break; }
+                int distinctBack = 0;
+                for (int i = pts.Count - 1; i >= 0 && (double.IsNaN(prevMonth) || double.IsNaN(prevWeek)); i--)
+                {
+                    distinctBack++;
+                    if (distinctBack == 5 && double.IsNaN(prevWeek)) prevWeek = pts[i].totalAssets;
+                    if (distinctBack == 20 && double.IsNaN(prevMonth)) prevMonth = pts[i].totalAssets;
+                }
+                if (!double.IsNaN(prevDay) && prevDay > 0) ctx.dailyPnlPct = (current / prevDay - 1.0) * 100.0;
+                if (!double.IsNaN(prevWeek) && prevWeek > 0) ctx.weeklyPnlPct = (current / prevWeek - 1.0) * 100.0;
+                if (!double.IsNaN(prevMonth) && prevMonth > 0) ctx.monthlyPnlPct = (current / prevMonth - 1.0) * 100.0;
+                DateTime last;
+                if (DateTime.TryParseExact(pts[pts.Count - 1].date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out last))
+                    if ((now.Date - last.Date).TotalDays > 10)
+                        ctx.historyWarnings.Add("风控历史最后记录日 " + pts[pts.Count - 1].date + " 距今超过 10 天：回撤/周月亏损按旧基数计算，请核对持仓与现金");
             }
             catch { }
         }
@@ -1176,6 +1293,18 @@ namespace QuantPivot
             PlanRiskContext ctx = new PlanRiskContext();
             if (cfg == null) cfg = new PlanConfig();
             PlanStore.NormalizeConfig(cfg);
+            bool prunedTp = false;
+            if (st != null && cfg.takeProfitDone != null && cfg.takeProfitDone.Count > 0)
+            {
+                List<string> dead = new List<string>();
+                foreach (string code in cfg.takeProfitDone.Keys)
+                {
+                    FundPosition tpPos = PortfolioStore.GetPosition(st, code);
+                    if (tpPos == null || tpPos.amount <= 0.005) dead.Add(code);
+                }
+                foreach (string code in dead) { cfg.takeProfitDone.Remove(code); prunedTp = true; }
+                if (prunedTp) PlanStore.SaveConfig(cfg);
+            }
             ctx.hasSnapshot = snap != null;
             if (snap != null)
             {
@@ -1187,8 +1316,9 @@ namespace QuantPivot
                 ctx.sourceSummary = snap.sourceSummary ?? "";
                 ctx.warnings = snap.warnings ?? "";
                 ctx.tradingDayHint = snap.tradingDay;
+                ctx.quality = snap.quality;
             }
-            ComputeRiskMetrics(ctx, st, (double)PlanEngine.GetCash(cfg), now);
+            ComputeRiskMetrics(ctx, cfg, st, (double)PlanEngine.GetCash(cfg), now);
             // cash / holdings base date stale check
             string cashBase = cfg.cashUpdatedAt;
             if (string.IsNullOrEmpty(cashBase) && data != null) cashBase = data.openingDate ?? "";
@@ -1201,6 +1331,11 @@ namespace QuantPivot
             }
             string band = snap == null ? "防守" : (string.IsNullOrEmpty(snap.band) ? "中性" : snap.band);
             PlanResult r = PlanEngine.Build(cfg, st, data, band, series, now, false, ctx);
+            if (r.ok && st != null)
+            {
+                // 计划生成成功后才写入“今日基准点”；同日刷新只覆盖今天，不改变今天之前的历史分母
+                PlanStore.RecordAssetPoint(cfg, today, st.TotalAmount + (double)PlanEngine.GetCash(cfg));
+            }
             if (snap == null)
                 r.bandReason = "无行情快照 → 强制防守档（不再默认中性 85%） · " + r.bandReason;
             else
@@ -1220,7 +1355,7 @@ namespace QuantPivot
             string when = r.generatedAt ?? "";
             if (string.IsNullOrEmpty(when)) when = r.date;
             else if (!when.StartsWith(r.date)) when = r.date + " " + when;
-            string ver = string.IsNullOrEmpty(r.ruleVersion) ? "3.0" : r.ruleVersion;
+            string ver = string.IsNullOrEmpty(r.ruleVersion) ? "3.6" : r.ruleVersion;
             sb.AppendLine("枢机 QuantPivot v" + ver + " · 今日操作单（" + when + "）");
             sb.AppendLine("档位：" + r.band + " · 目标权益 " + (r.targetRatio * 100).ToString("F0", CultureInfo.InvariantCulture) + "% · 依据：" + r.bandReason);
             sb.AppendLine("总资产 ¥" + r.totalAssets.ToString("N2", CultureInfo.InvariantCulture) + " · 现金 ¥" + r.cash.ToString("N2", CultureInfo.InvariantCulture) + " · 目标权益 ¥" + r.targetEquity.ToString("N2", CultureInfo.InvariantCulture) + " · 当日买入预算 ¥" + r.buyBudget.ToString("N2", CultureInfo.InvariantCulture));
@@ -1228,7 +1363,7 @@ namespace QuantPivot
             sb.AppendLine("窗口：" + r.windowStatus + (r.actionable ? "（可执行）" : "（不标注可执行）"));
             sb.AppendLine("可执行 " + r.executableCount + " 笔 · 预排 " + r.prescheduleCount + " 笔（买 ¥" + r.buyTotal.ToString("N2", CultureInfo.InvariantCulture) + " / 卖 ¥" + r.sellTotal.ToString("N2", CultureInfo.InvariantCulture) + "） · 冻结 " + r.lockedCount + " 笔 · 待复核 " + r.reviewCount + " 笔 · 未通过买单 " + (r.blockedOrders == null ? 0 : r.blockedOrders.Count) + " 笔 · 单笔风险累计 " + r.riskUsedPct.ToString("F2", CultureInfo.InvariantCulture) + "%");
             if (!string.IsNullOrEmpty(r.noTradeReason)) sb.AppendLine("当前结论：" + r.noTradeReason);
-            sb.AppendLine("说明：场外基金 15:00 截止；14:30–14:45 决策，14:45–14:50 重算，14:50–15:00 最后确认；15:00 后为下一交易日预排。买入预算=min(可用已结算现金, max(0, 目标权益−当前持仓))；卖出回款未到账前不计入现金。");
+            sb.AppendLine("说明：场外基金 15:00 截止；14:30–14:45 决策，14:45–14:50 重算，14:50–15:00 最后确认；15:00 后为下一交易日预排。目标权益=(总资产−最低保留现金)×档位比例；买入预算=min(可用已结算现金, max(0, 目标权益−当前持仓))，再按回撤/亏损限额折减（≥5% 或周亏损限额减半，≥10% 或日/月亏损限额归零，≥15% 熔断）；卖出回款未到账前不计入现金。");
             sb.AppendLine();
             if (r.orders.Count == 0) sb.AppendLine("（无订单）");
             foreach (PlanOrder o in r.orders)
@@ -1252,7 +1387,7 @@ namespace QuantPivot
                 sb.AppendLine();
                 sb.AppendLine("未通过 Gate 的买单（未通过区，不执行）：");
                 foreach (PlanOrder o in r.blockedOrders)
-                    sb.AppendLine(" × " + o.code + " " + o.name + " 目标差额 ¥" + o.amount.ToString("N2", CultureInfo.InvariantCulture) + " [" + o.gate + "] " + o.blockReason);
+                    sb.AppendLine(" × " + o.code + " " + o.name + " 低配差额 ¥" + Math.Max(0, o.targetAmount - o.currentAmount).ToString("N2", CultureInfo.InvariantCulture) + "（未生成可执行买单） [" + o.gate + "] " + o.blockReason);
             }
             if (r.notices.Count > 0)
             {

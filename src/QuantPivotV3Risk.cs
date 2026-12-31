@@ -35,6 +35,7 @@ namespace QuantPivot
         public double monthlyPnlPct = double.NaN;
         public double highWater = double.NaN;
         public List<string> historyWarnings = new List<string>();
+        public QpQualityReport quality;
     }
 
     static class QpTradeCalendar
@@ -61,6 +62,8 @@ namespace QuantPivot
         public static bool IsTradingDay(DateTime d, PlanRiskContext ctx)
         {
             if (!IsWeekday(d)) return false;
+            // 有同花顺交易日历缓存时优先按真实节假日判断；否则退回工作日 + 快照交易日提示。
+            if (QpDataCalendar.HasYear(d.Year)) return QpDataCalendar.IsTradingDay(d);
             if (ctx != null && ctx.hasSnapshot && ctx.tradingDayHint == false) return false;
             return true;
         }
@@ -90,6 +93,14 @@ namespace QuantPivot
             if (string.IsNullOrEmpty(missing)) return false;
             string[] keys = new string[] { "趋势", "量能", "赚钱", "情绪", "评分", "四线" };
             for (int i = 0; i < keys.Length; i++) if (missing.IndexOf(keys[i]) >= 0) return true;
+            return false;
+        }
+
+        static bool HasQualityReason(QpDataAudit a)
+        {
+            if (a == null || a.reasons == null) return false;
+            for (int i = 0; i < a.reasons.Count; i++)
+                if (!string.IsNullOrEmpty(a.reasons[i]) && a.reasons[i].StartsWith("数据质量报告", StringComparison.Ordinal)) return true;
             return false;
         }
 
@@ -159,7 +170,7 @@ namespace QuantPivot
                 a.level = "WARN"; a.allowBuyExecutable = false;
                 a.reasons.Add("数据完整度 " + ctx.dataComplete + "/5，买入仅可预演");
             }
-            if (!string.IsNullOrEmpty(ctx.warnings))
+            if (!string.IsNullOrEmpty(ctx.warnings) && ctx.quality == null)
             {
                 string w = ctx.warnings;
                 if (w.IndexOf("失败", StringComparison.Ordinal) >= 0 || w.IndexOf("降级", StringComparison.Ordinal) >= 0 || w.IndexOf("限流", StringComparison.Ordinal) >= 0)
@@ -183,6 +194,27 @@ namespace QuantPivot
                 {
                     a.level = "WARN"; a.allowBuyExecutable = false;
                     a.reasons.Add("持仓代理K线历史不足60根或不完整，买入仅可预演");
+                }
+            }
+            if (ctx.quality != null)
+            {
+                QpQualityReport q = ctx.quality;
+                if (q.stale) a.stale = true;
+                if (q.level == "FAIL")
+                {
+                    a.level = "FAIL"; a.allowBuyExecutable = false; a.allowSellExecutable = false;
+                    if (!HasQualityReason(a)) a.reasons.Insert(0, "数据质量报告 FAIL：" + q.summary);
+                }
+                else if (q.level == "WARN")
+                {
+                    if (a.level == "PASS") a.level = "WARN";
+                    a.allowBuyExecutable = false;
+                    if (!HasQualityReason(a) && a.level != "FAIL") a.reasons.Insert(0, "数据质量报告 WARN：" + q.summary);
+                }
+                if (!q.allowSellExecutable)
+                {
+                    a.allowSellExecutable = false;
+                    if (!HasQualityReason(a)) a.reasons.Add("数据质量报告要求卖单转人工复核");
                 }
             }
             if (a.level == "FAIL") { a.allowBuyExecutable = false; a.allowSellExecutable = false; }
@@ -391,6 +423,7 @@ namespace QuantPivot
         public string action = "hold";       // hold / sell / review
         public string kind = "";             // stop / takeProfit / trailing / timeStop / logic / atrStop
         public double sellRatio;
+        public int tier;                     // 分批止盈：1=+1R 已卖1/3；2=+2R 再卖剩余1/2；3=跳档一次卖2/3（记两档）
         public string reason = "";
         public string strategyType = "trend";
         public double stopDistPct = 10.0;
@@ -458,10 +491,18 @@ namespace QuantPivot
             if (role == "reversal") return "反弹回到MA20上方后按趋势规则管理；+1R卖1/3";
             if (role == "core") return "按目标权重与档位再平衡；不做短期止盈";
             if (role == "value") return "达到目标估值/目标收益或再平衡卖出";
-            return "+1R卖1/3并把止损移到成本；+2R再卖1/3；剩余跟MA10或高点回撤8%移动止盈";
+            return "+1R卖当前仓1/3并记档（止损上移成本）；+2R再卖剩余仓1/2（累计约原仓2/3）；剩余跟MA10或高点回撤8%移动止盈";
         }
 
-        public static QpStopDecision Evaluate(string role, List<Bar> bars, double gainPct, double holdingTradingDays, PlanConfig cfg)
+        public static double ReversalStopPrice(double currentPrice, double gainPct, double stopDistPct)
+        {
+            // 反转仓 ATR 3× 宽止损 = 持仓成本 × (1 − stopDist%)，跌破才止损（亏损超过 stopDist 即触发）。
+            // 成本100、现价110、浮盈10%、stopDist=10% => 成本100 × 0.9 = 90（原公式 110×1.1×0.9=108.9 错误）。
+            double cost = gainPct <= -99.9 ? currentPrice * 100.0 : currentPrice / (1.0 + gainPct / 100.0);
+            return cost * (1.0 - stopDistPct / 100.0);
+        }
+
+        public static QpStopDecision Evaluate(string role, List<Bar> bars, double gainPct, double holdingTradingDays, PlanConfig cfg, int tpDoneMask = 0)
         {
             role = NormalizeRole(role);
             QpStopDecision d = new QpStopDecision();
@@ -510,16 +551,27 @@ namespace QuantPivot
                         d.reason = "突破失败：较20日高点回撤 " + Math.Abs(t.drawFromHigh20).ToString("F1", CultureInfo.InvariantCulture) + "%（≥8%）";
                         return d;
                     }
-                    if (gainPct >= 20.0)
+                    bool tp1Done = (tpDoneMask & 1) != 0;
+                    bool tp2Done = (tpDoneMask & 2) != 0;
+                    if (gainPct >= 20.0 && !tp2Done)
                     {
-                        d.action = "sell"; d.kind = "takeProfit"; d.sellRatio = 2.0 / 3.0;
-                        d.reason = "+2R 分批止盈：浮盈 " + gainPct.ToString("F1", CultureInfo.InvariantCulture) + "%，累计卖 2/3（+1R 已卖 1/3）";
+                        d.action = "sell"; d.kind = "takeProfit";
+                        if (!tp1Done)
+                        {
+                            d.sellRatio = 2.0 / 3.0; d.tier = 3;
+                            d.reason = "跳档 +2R 分批止盈：浮盈 " + gainPct.ToString("F1", CultureInfo.InvariantCulture) + "%，尚未执行 +1R，本次卖当前仓位 2/3 后两档均记已执行";
+                        }
+                        else
+                        {
+                            d.sellRatio = 0.5; d.tier = 2;
+                            d.reason = "+2R 分批止盈：浮盈 " + gainPct.ToString("F1", CultureInfo.InvariantCulture) + "%，+1R 已执行，本次再卖剩余仓位 1/2（累计约原仓 2/3）";
+                        }
                         return d;
                     }
-                    if (gainPct >= 10.0)
+                    if (gainPct >= 10.0 && !tp1Done)
                     {
-                        d.action = "sell"; d.kind = "takeProfit"; d.sellRatio = 1.0 / 3.0;
-                        d.reason = "+1R 分批止盈：浮盈 " + gainPct.ToString("F1", CultureInfo.InvariantCulture) + "%，卖 1/3 并把止损上移成本";
+                        d.action = "sell"; d.kind = "takeProfit"; d.sellRatio = 1.0 / 3.0; d.tier = 1;
+                        d.reason = "+1R 分批止盈：浮盈 " + gainPct.ToString("F1", CultureInfo.InvariantCulture) + "%，卖当前仓位 1/3 并把止损上移成本（已记档，次日不重复触发）";
                         return d;
                     }
                     if (!double.IsNaN(t.ma10) && (c < t.ma10 || (!double.IsNaN(t.drawFromHigh20) && t.drawFromHigh20 <= -8.0)))
@@ -540,8 +592,7 @@ namespace QuantPivot
             {
                 double atrPct = double.IsNaN(t.atrPct) ? 3.0 : t.atrPct;
                 d.stopDistPct = Math.Max(6.0, 3.0 * atrPct);
-                double costRatio = gainPct <= -99.9 ? 0.01 : (1.0 + gainPct / 100.0);
-                double stopPrice = c * costRatio * (1.0 - d.stopDistPct / 100.0);
+                double stopPrice = ReversalStopPrice(c, gainPct, d.stopDistPct);
                 double low60 = LowOfLast(bars, 60);
                 double mom20 = Ret(bars, 20);
                 if (c < stopPrice)
@@ -562,10 +613,11 @@ namespace QuantPivot
                     d.reason = "反转仓时间止损：持有约 " + Math.Round(holdingTradingDays).ToString("F0", CultureInfo.InvariantCulture) + " 个交易日未达 +3%";
                     return d;
                 }
-                if (cfg.takeProfitEnabled && gainPct >= 10.0)
+                bool revTpDone = (tpDoneMask & 1) != 0;
+                if (cfg.takeProfitEnabled && gainPct >= 10.0 && !revTpDone)
                 {
-                    d.action = "sell"; d.kind = "takeProfit"; d.sellRatio = 1.0 / 3.0;
-                    d.reason = "+1R 分批止盈：浮盈 " + gainPct.ToString("F1", CultureInfo.InvariantCulture) + "%，卖 1/3";
+                    d.action = "sell"; d.kind = "takeProfit"; d.sellRatio = 1.0 / 3.0; d.tier = 1;
+                    d.reason = "反转仓 +1R 分批止盈：浮盈 " + gainPct.ToString("F1", CultureInfo.InvariantCulture) + "%，卖当前仓位 1/3（已记档，不重复触发）";
                     return d;
                 }
             }
@@ -632,6 +684,9 @@ namespace QuantPivot
         public double redemptionFeeRate = 0.015;
         public double gapBuffer = 0.015;
         public double minTrade = 100;
+        public double buyBudget, buyBudgetLeft;
+        public string budgetBlockReason = "";
+        public bool budgetReduced;
         public PlanConfig cfg;
     }
 
@@ -654,26 +709,25 @@ namespace QuantPivot
             catch { return ""; }
         }
 
-        public static bool IsActive()
+        public static bool IsActive(DateTime asOf)
         {
-            string u = UntilText();
             DateTime until;
-            if (!DateTime.TryParseExact(u, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out until)) return false;
-            return DateTime.Today <= until.Date;
+            if (!DateTime.TryParseExact(UntilText(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out until)) return false;
+            return asOf.Date <= until.Date;
         }
 
-        public static string ActiveText()
+        public static string ActiveText(DateTime asOf)
         {
-            if (!IsActive()) return "";
+            if (!IsActive(asOf)) return "";
             return "组合回撤 ≥15% 熔断冷静期中：禁止新增买入，冷静至 " + UntilText() + "（触发后 5 个交易日）";
         }
 
-        public static void TripIfNeeded(double drawdownPct)
+        public static void TripIfNeeded(double drawdownPct, DateTime asOf)
         {
-            if (drawdownPct < 15.0 || IsActive()) return;
+            if (drawdownPct < 15.0 || IsActive(asOf)) return;
             try
             {
-                DateTime d = DateTime.Today.AddDays(1);
+                DateTime d = asOf.Date.AddDays(1);
                 int added = 0;
                 while (added < CooldownTradingDays)
                 {
@@ -681,7 +735,7 @@ namespace QuantPivot
                     if (added < CooldownTradingDays) d = d.AddDays(1);
                 }
                 Directory.CreateDirectory(Store.DataRoot);
-                File.WriteAllText(FilePath, "trigger=" + DateTime.Today.ToString("yyyy-MM-dd") + "\nuntil=" + d.ToString("yyyy-MM-dd") + "\nreason=drawdown>=15%\n", Encoding.UTF8);
+                File.WriteAllText(FilePath, "trigger=" + asOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "\nuntil=" + d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "\nreason=drawdown>=15%\n", Encoding.UTF8);
             }
             catch { }
         }
@@ -691,7 +745,7 @@ namespace QuantPivot
     {
         public const double GapBuffer = 0.015; // 1.5% 跳空/净值滞后缓冲
 
-        public static double BuildBuyBudget(double cash, double holdings, double targetEquity, PlanConfig cfg, double drawdownPct, double dailyPnlPct, double weeklyPnlPct, double monthlyPnlPct)
+        public static double BuildBuyBudget(double cash, double holdings, double targetEquity, PlanConfig cfg, double drawdownPct, double dailyPnlPct, double weeklyPnlPct, double monthlyPnlPct, DateTime now)
         {
             if (cfg == null) cfg = new PlanConfig();
             if (cash < 0) cash = 0;
@@ -700,11 +754,11 @@ namespace QuantPivot
             if (!double.IsNaN(drawdownPct))
             {
                 // v3.6 三级回撤风控：≥5% 预算减半；≥10% 暂停新增；≥15% 熔断并冷静 5 个交易日
-                if (drawdownPct >= 15.0) { QpCircuitBreaker.TripIfNeeded(drawdownPct); b = 0; }
+                if (drawdownPct >= 15.0) { QpCircuitBreaker.TripIfNeeded(drawdownPct, now); b = 0; }
                 else if (drawdownPct >= 10.0) b = 0;
                 else if (drawdownPct >= 5.0) b *= 0.5;
             }
-            if (QpCircuitBreaker.IsActive()) b = 0;
+            if (QpCircuitBreaker.IsActive(now)) b = 0;
             if (!double.IsNaN(dailyPnlPct) && dailyPnlPct <= -cfg.dailyLossLimitPct * 100.0) b = 0;
             if (!double.IsNaN(weeklyPnlPct) && weeklyPnlPct <= -cfg.weeklyLossLimitPct * 100.0) b *= 0.5;
             if (!double.IsNaN(monthlyPnlPct) && monthlyPnlPct <= -cfg.monthlyLossLimitPct * 100.0) b = 0;
@@ -732,6 +786,10 @@ namespace QuantPivot
             if (c.daysSinceLastSell >= 0 && c.daysSinceLastSell < Math.Max(1, cfg.feeGuardDays))
             {
                 e.gate = "FEE"; e.message = "该基金 " + Math.Max(1, cfg.feeGuardDays) + " 个自然日内有卖出记录（距今 " + c.daysSinceLastSell + " 天），防来回申赎费禁止再买"; return e;
+            }
+            if (!string.IsNullOrEmpty(c.budgetBlockReason))
+            {
+                e.gate = "RISK"; e.message = c.budgetBlockReason + "；当日买入预算 ¥" + Math.Max(0, c.buyBudget).ToString("N2", CultureInfo.InvariantCulture) + "，未生成可执行买单"; return e;
             }
             if (c.cur > 0.005 && c.curProfit < -0.01)
             {
@@ -761,10 +819,10 @@ namespace QuantPivot
             if (amt < c.minTrade)
             {
                 e.gate = gates[lim];
-                if (e.gate == "CAP") e.message = lim == 3 ? "单只基金 25% 上限（或配置上限）已满，禁止加仓" : "同行业簇 35% 上限已满，禁止加仓";
+                if (e.gate == "CAP") e.message = lim == 3 ? "单只基金 " + cfg.maxFundPct.ToString("0.##", CultureInfo.InvariantCulture) + "% 上限已满，禁止加仓" : "同行业簇 " + cfg.maxClusterPct.ToString("0.##", CultureInfo.InvariantCulture) + "% 上限已满，禁止加仓";
                 else if (e.gate == "RISK") e.message = "单笔风险≤" + (cfg.riskPerTradePct * 100).ToString("F2", CultureInfo.InvariantCulture) + "% / 日风险≤" + (cfg.maxDailyRiskPct * 100).ToString("F2", CultureInfo.InvariantCulture) + "% 预算不足，按风险倒推可买金额低于最低 ¥" + c.minTrade.ToString("F0", CultureInfo.InvariantCulture);
-                else if (e.gate == "BUDGET") e.message = "当日买入预算不足：可用已结算现金 ¥" + c.cashLeft.ToString("N2", CultureInfo.InvariantCulture) + " / 目标权益余量 ¥" + c.equityGapLeft.ToString("N2", CultureInfo.InvariantCulture) + "，低于单笔最低 ¥" + c.minTrade.ToString("F0", CultureInfo.InvariantCulture);
-                else e.message = "目标差额不足最低交易金额";
+                else if (e.gate == "BUDGET") e.message = "当日买入预算" + (c.budgetReduced ? "（已按回撤/周亏损限额减半）" : "") + "不足：可用预算 ¥" + c.cashLeft.ToString("N2", CultureInfo.InvariantCulture) + " / 目标权益余量 ¥" + c.equityGapLeft.ToString("N2", CultureInfo.InvariantCulture) + "，低于单笔最低 ¥" + c.minTrade.ToString("F0", CultureInfo.InvariantCulture);
+                else e.message = "低配差额不足最低交易金额";
                 return e;
             }
             amt = Math.Round(amt, 2);

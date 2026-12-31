@@ -282,7 +282,7 @@ namespace QuantPivot
             shortScore += t.macdHist > 0 ? 6 : 0;
             shortScore += (!double.IsNaN(t.rsi14) && t.rsi14 >= 45 && t.rsi14 <= 70) ? 4 : 0;
             shortScore = Clamp(shortScore, 0, 100);
-            if (t.action == "止损减仓") { shortScore = Math.Min(shortScore, 45); }
+            if (t.action == "技术转弱" || t.action == "回撤提示") { shortScore = Math.Min(shortScore, 45); }
             if (!double.IsNaN(t.rsi14) && t.rsi14 > 78) { shortScore = Math.Min(shortScore, 58); }
 
             double longScore = 20.0;

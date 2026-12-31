@@ -96,7 +96,7 @@ namespace QuantPivot
         public static string BuildQuality(AppConfig cfg, QuoteSnapshot s, PortfolioState st, PortfolioData pf, List<WatchItem> watch, PlanResult pr)
         {
             StringBuilder b = new StringBuilder();
-            b.AppendLine("枢机 · 数据质量中心（v3.6）");
+            b.AppendLine("枢机 · 数据质量中心（v3.7）");
             b.AppendLine("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             b.AppendLine();
             b.AppendLine("【一、行情快照】");
@@ -106,10 +106,60 @@ namespace QuantPivot
                 b.AppendLine("  快照时间：" + (string.IsNullOrEmpty(s.time) ? "—" : s.time) + "　交易日：" + (s.tradingDay ? "是" : "否") + "　阶段：" + (string.IsNullOrEmpty(s.phase) ? "—" : s.phase));
                 b.AppendLine("  完整度：" + s.dataComplete + " / 5" + (string.IsNullOrEmpty(s.dataMissing) ? "（五项齐全）" : "　缺失：" + s.dataMissing));
                 b.AppendLine("  来源摘要：" + (string.IsNullOrEmpty(s.sourceSummary) ? "—" : s.sourceSummary));
+                b.AppendLine("  Schema：" + (string.IsNullOrEmpty(s.schemaVersion) ? "旧版快照（无 schema）" : s.schemaVersion) + "　采集时间：" + (string.IsNullOrEmpty(s.fetchedAt) ? "—" : s.fetchedAt));
                 b.AppendLine("  同花顺：" + (string.IsNullOrEmpty(s.thsStatus) ? "未配置" : s.thsStatus) + (string.IsNullOrEmpty(s.thsDetail) ? "" : " · " + s.thsDetail));
                 b.AppendLine("  告警：" + (string.IsNullOrEmpty(s.warnings) ? "无" : s.warnings.Replace("\r", " ").Replace("\n", "；")));
                 b.AppendLine("  指数：上证 " + D(s.shPrice, 2) + "（" + D(s.shPct, 2) + "%）　沪深300 " + D(s.hs300Price, 2) + "（" + D(s.hs300Pct, 2) + "%）　MA20 " + D(s.ma20, 2));
-                b.AppendLine("  量能：成交 " + D(s.amount / 100000000.0, 2) + " 万亿　预估 " + D(s.estAmount / 100000000.0, 2) + " 万亿　5日均 " + D(s.avg5Amount / 100000000.0, 2) + " 万亿");
+                b.AppendLine("  量能：成交 " + D(s.amount, 2) + " 亿　预估 " + D(s.estAmount, 2) + " 亿　5日均 " + D(s.avg5Amount, 2) + " 亿");
+                b.AppendLine();
+                b.AppendLine("【一之二、数据质量报告】");
+                if (s.quality == null) b.AppendLine("  无质量报告（旧版快照或离线缓存）；操作单按完整度与告警兜底判定。");
+                else
+                {
+                    b.AppendLine("  质量分：" + s.quality.score + " / 100　等级：" + s.quality.level + "　可执行买单：" + (s.quality.allowBuyExecutable ? "允许" : "禁止") + "　可执行卖单：" + (s.quality.allowSellExecutable ? "允许" : "禁止"));
+                    b.AppendLine("  陈旧：" + (s.quality.stale ? "是" : "否") + "　交易日历：" + (QpDataCalendar.HasYear(DateTime.Now.Year) ? ("同花顺缓存 " + QpDataCalendar.Count() + " 天") : "周末兜底（未配置同花顺日历）"));
+                    b.AppendLine("  结论：" + (string.IsNullOrEmpty(s.quality.summary) ? "—" : s.quality.summary));
+                    if (s.quality.reasons != null && s.quality.reasons.Count > 0)
+                    {
+                        b.AppendLine("  质量原因：");
+                        foreach (string r in s.quality.reasons) if (!string.IsNullOrEmpty(r)) b.AppendLine("    · " + r);
+                    }
+                    if (s.quality.cleanNotes != null && s.quality.cleanNotes.Count > 0)
+                    {
+                        b.AppendLine("  清洗记录（" + s.quality.cleanNotes.Count + " 条）：");
+                        foreach (string n in s.quality.cleanNotes) if (!string.IsNullOrEmpty(n)) b.AppendLine("    · " + n);
+                    }
+                    b.AppendLine("  来源矩阵（主源 / 实际使用 / TTL / 状态）：");
+                    if (s.dataSources != null)
+                    {
+                        foreach (QpSourceTrace tr in s.dataSources)
+                        {
+                            if (tr == null) continue;
+                            b.AppendLine("    · " + tr.metric + "：" + tr.primary + " → " + tr.used + " · TTL " + QpDataSourceRegistry.TtlText(tr.ttlSec) + " · " + tr.status + (tr.fallback ? " · 已降级" : "") + (string.IsNullOrEmpty(tr.note) ? "" : " · " + tr.note));
+                        }
+                    }
+                    b.AppendLine("  分项质量卡：");
+                    if (s.quality.items != null)
+                    {
+                        foreach (QpQualityItem it in s.quality.items)
+                        {
+                            if (it == null) continue;
+                            b.AppendLine("    · " + it.metric + "：" + it.status + " · 来源 " + it.source + (it.fallback ? " · 兜底" : "") + " · " + it.message);
+                        }
+                    }
+                }
+                List<QpPitRecord> pit = QpPitStore.LoadHistory();
+                b.AppendLine("  原始快照：" + QpPitStore.RawCount() + " 份（data\\raw\\日期，采集后清洗前，按 45 秒节流）");
+                b.AppendLine("  PIT 历史：" + pit.Count + " 个交易日（data\\pit\\history.json，按 as-of 只能读取 <= 指定日的快照）");
+                if (pit.Count > 0)
+                {
+                    QpPitRecord last = pit[pit.Count - 1];
+                    if (last != null) b.AppendLine("  最近 PIT：" + last.date + " · " + last.qualityLevel + " " + last.qualityScore + " 分 · " + last.schemaVersion + " · " + last.source);
+                }
+                b.AppendLine();
+                b.AppendLine("【一之三、来源注册表 / 兜底链】");
+                foreach (QpSourceSpec sp in QpDataSourceRegistry.All)
+                    b.AppendLine("  · " + sp.name + "（" + sp.kind + "，优先级 " + sp.priority + "，TTL " + QpDataSourceRegistry.TtlText(sp.ttlSec) + "）：" + sp.metrics + "；兜底：" + sp.fallback);
             }
             b.AppendLine();
             b.AppendLine("【二、规则数据审计】");
@@ -187,7 +237,7 @@ namespace QuantPivot
         public static string BuildCost(AppConfig cfg, PlanConfig pcfg, PortfolioData pf, PlanResult pr)
         {
             StringBuilder b = new StringBuilder();
-            b.AppendLine("枢机 · 成本看板（v3.6）");
+            b.AppendLine("枢机 · 成本看板（v3.7）");
             b.AppendLine("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             b.AppendLine();
             b.AppendLine("【一、今日操作单预估费用】");

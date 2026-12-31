@@ -106,6 +106,25 @@
       if (t.strategyType) x.strategyType = String(t.strategyType);
       return x;
     });
+    p.minCashReserve = Math.max(0, num(p.minCashReserve) || 0);
+    const hist = [];
+    const seen = {};
+    if (Array.isArray(p.assetHistory)) {
+      p.assetHistory.forEach(function (pt) {
+        if (!pt) return;
+        const d = String(pt.date || ''); const v = num(pt.totalAssets);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !isFinite(v) || v <= 0 || seen[d]) return;
+        seen[d] = true; hist.push({ date: d, totalAssets: Math.round(v * 100) / 100 });
+      });
+    }
+    hist.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+    p.assetHistory = hist.slice(-500);
+    const tp = {};
+    if (p.takeProfitDone && typeof p.takeProfitDone === 'object' && !Array.isArray(p.takeProfitDone)) {
+      Object.keys(p.takeProfitDone).forEach(function (c) { const m = Math.floor(num(p.takeProfitDone[c])) & 3; if (c && m > 0) tp[String(c)] = m; });
+    }
+    p.takeProfitDone = tp;
+    if (p.circuitBreakerUntil && !/^\d{4}-\d{2}-\d{2}$/.test(String(p.circuitBreakerUntil))) delete p.circuitBreakerUntil;
     return p;
   }
   function normalizeWatchlist(w) {
@@ -225,6 +244,7 @@
       attackRatio: 1, neutralRatio: 0.85, defenseRatio: 0.7, defenseNoBuy: true, takeProfitEnabled: true,
       riskPerTradePct: 0.0075, maxDailyRiskPct: 0.02, maxFundPct: 25, maxClusterPct: 35,
       dailyLossLimitPct: 0.02, weeklyLossLimitPct: 0.05, monthlyLossLimitPct: 0.10,
+      minCashReserve: 0, assetHistory: [], takeProfitDone: {},
       targets: [], isDefault: true
     };
   }

@@ -624,6 +624,18 @@ namespace QuantPivot
             {
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
+                    bool tpChanged = false;
+                    if (planConfig != null && o.takeProfitTier > 0)
+                    {
+                        if (planConfig.takeProfitDone == null) planConfig.takeProfitDone = new Dictionary<string, int>();
+                        int mask;
+                        planConfig.takeProfitDone.TryGetValue(o.code, out mask);
+                        if (o.takeProfitTier == 1) mask |= 1;
+                        else if (o.takeProfitTier == 2) mask |= 2;
+                        else if (o.takeProfitTier == 3) mask |= 3;
+                        planConfig.takeProfitDone[o.code] = mask;
+                        tpChanged = true;
+                    }
                     planChecked.Add(o.id); o._checked = true;
                     if (planResult != null)
                     {
@@ -632,6 +644,12 @@ namespace QuantPivot
                         planResult.submittedAt = PlanStore.SubmittedAt(planResult.date);
                     }
                     AfterPortfolioChange();
+                    if (planConfig != null)
+                    {
+                        FundPosition tpAfter = PortfolioStore.GetPosition(pstate, o.code);
+                        if ((tpAfter == null || tpAfter.amount <= 0.005) && planConfig.takeProfitDone != null && planConfig.takeProfitDone.Remove(o.code)) tpChanged = true;
+                        if (tpChanged) PlanStore.SaveConfig(planConfig);
+                    }
                     ShowToast("交易已记录；已提交订单锁定，今日自动重算不覆盖");
                     StartPlanBuild(false);
                 }

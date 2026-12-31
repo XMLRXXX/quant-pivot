@@ -19,8 +19,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("枢机 QuantPivot")]
 [assembly: System.Reflection.AssemblyProduct("枢机 QuantPivot")]
 [assembly: System.Reflection.AssemblyDescription("A股/美股/基金盯盘与量化辅助桌面看板")]
-[assembly: System.Reflection.AssemblyVersion("3.6.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("3.6.1.0")]
+[assembly: System.Reflection.AssemblyVersion("3.7.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("3.7.0.0")]
 
 namespace QuantPivot
 {
@@ -717,6 +717,12 @@ namespace QuantPivot
         public double fundsProfit { get; set; }
         public double fundsYesterdayPnl { get; set; }
         public string holdingsBaseDate { get; set; }
+        // v3.7 数据层：schema 版本 / 采集时间 / 原始与标准化快照来源矩阵 / 质量报告
+        public string schemaVersion { get; set; }
+        public string fetchedAt { get; set; }
+        public string snapshotSource { get; set; }
+        public List<QpSourceTrace> dataSources { get; set; }
+        public QpQualityReport quality { get; set; }
 
         public QuoteSnapshot()
         {
@@ -733,6 +739,11 @@ namespace QuantPivot
             sourceSummary = "";
             fundsTotal = 0; fundsTodayPnl = 0; fundsProfit = 0; fundsYesterdayPnl = 0;
             holdingsBaseDate = "";
+            schemaVersion = "";
+            fetchedAt = "";
+            snapshotSource = "";
+            dataSources = new List<QpSourceTrace>();
+            quality = null;
             indices = new List<IndexRow>();
             indTop = new List<BoardRow>();
             indBot = new List<BoardRow>();
@@ -791,6 +802,7 @@ class Collector
 
         DateTime poolAt = DateTime.MinValue;
         string poolDay = "";
+        string poolSourceUsed = "";
         double ztCache = double.NaN, dtCache = double.NaN;
         string fbDay = "";
         double fbUpCache = double.NaN, fbDownCache = double.NaN, fbZtCache = double.NaN, fbDtCache = double.NaN;
@@ -897,6 +909,7 @@ class Collector
                         thsCalendarDay = todayStr;
                         thsCalendarAt = now;
                         thsState = "正常";
+                        QpDataCalendar.SaveThsDays(days, todayStr);
                     }
                     else
                     {
@@ -984,6 +997,7 @@ class Collector
             bool degraded = !coreOk;
             bool thsFallbackUsed = false;
             bool tencentFallbackUsed = false;
+            string indexUsed = "东方财富指数";
             if (degraded)
             {
                 if (!wasDegraded) degradedUntil = now.AddSeconds(90);
@@ -991,6 +1005,7 @@ class Collector
                 if (TryTencentIndices(s))
                 {
                     tencentFallbackUsed = true;
+                    indexUsed = "腾讯行情";
                     thsDetail = "指数=腾讯兜底";
                 }
                 else if (thsIndexOk && thsKey.Length > 0)
@@ -1016,6 +1031,7 @@ class Collector
                         if (shAmt > 0 && szCompAmt > 0) s.amount = shAmt + szCompAmt;
                         else if (shAmt > 0 && szIdxAmt > 0) s.amount = shAmt + szIdxAmt;
                         thsFallbackUsed = true;
+                        indexUsed = "同花顺行情";
                         thsDetail = "指数兜底";
                     }
                 }
@@ -1030,14 +1046,17 @@ class Collector
                             c.warnings = "行情接口限流/异常（自动重试），当前显示 " + lastGood.time + " 的快照";
                             c.thsStatus = thsState;
                             c.thsDetail = thsDetail;
+                            c.quality = null;   // 回退到旧快照时强制 DataGate 按原始告警重新判定
                             return c;
                         }
                         s.phase = "无数据";
                         s.warnings = warns.ToString();
                         s.thsStatus = thsState;
                         s.thsDetail = thsDetail;
+                        QpDataQuality.FinalizeSnapshot(s, now, "无数据", "", "");
                         return s;
                     }
+                    indexUsed = "新浪行情";
                 }
                 if (lastGood != null && (lastGood.tradeDate == todayStr || lastGood.tradeDate == s.tradeDate))
                 {
@@ -1271,7 +1290,9 @@ class Collector
                     if (ok2) dtCache = d;
                     if ((ok1 || fbOk) && (ok2 || fbOk))
                     {
-                        if (ok1 && ok2) { poolAt = now; poolDay = s.tradeDate; }
+                        if (ok1 && ok2) { poolAt = now; poolDay = s.tradeDate; poolSourceUsed = "东方财富涨跌停池"; }
+                        else if (fbOk) poolSourceUsed = "东财涨跌分布(兜底)";
+                        else poolSourceUsed = "东方财富(部分)";
                     }
                 }
                 s.zt = ztCache;
@@ -1453,6 +1474,8 @@ class Collector
             }
             s.thsStatus = thsState;
             s.thsDetail = thsDetail;
+            QpPitStore.SaveRaw(s, now);
+            QpDataQuality.FinalizeSnapshot(s, now, indexUsed, klineSrc, poolSourceUsed);
             lastGood = Clone(s);
             return s;
         }
@@ -2386,6 +2409,7 @@ class Collector
                 json = Regex.Replace(json, @"(?<=[:,\[])\s*(?:NaN|-?Infinity)(?=\s*[,}\]])", "null");
                 File.WriteAllText(Path.Combine(dir, "latest.json"), json, new UTF8Encoding(false));
                 AppendSourceLog(s, dir);
+                QpPitStore.SaveIndex(s, dir);
             }
             catch { }
         }

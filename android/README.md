@@ -1,4 +1,4 @@
-# 枢机 QuantPivot · Android 端 v1.1.0
+# 枢机 QuantPivot · Android 端 v1.2.0
 
 独立运行的安卓 WebView 基金账本与决策台：总览、行情、持仓、操作、研究、设置六个 Tab；持仓、期初快照、流水、目标权重、操作单规则、现金与自选均保存在手机本机（`localStorage` 键前缀 `qp_file_`），只计算、不自动下单。
 
@@ -26,6 +26,13 @@ bash tools/build_apk.sh
 
 输出：`build/QuantPivot-Android-<versionName>.apk`。请使用自己的签名 keystore；不要将 keystore、密码或真实持仓提交到仓库。
 
+
+## v1.2.0 新增（与桌面端 v3.7.0 同口径，规则 v3.6）
+
+- 交易内核对齐桌面端：目标配置校验（重复/空代码/非持仓/缺目标/权重合计≠100±0.05 阻断）、最低保留现金 `minCashReserve`、基于 `assetHistory` 的回撤/日周月亏损风险闸门与 15% 熔断冷却、买入预算硬约束、+1R/+2R 分批止盈位图记档、持有天数只统计真实买入、反转仓 ATR 止损成本口径、中性技术观察信号。
+- 操作页：数据 WARN 去重，告警只拼接一次；目标配置对照改为中性状态（仅可执行订单高亮，未通过显示 Gate 原因，预算类显示低配差额）；规则卡新增最低保留现金、风控历史、回撤/日周月亏损、熔断与亏损限额说明；设置页可编辑最低保留现金。
+- 同步：桌面端 v3.7.0 支持「合并同步 / 直接覆盖（桌面→手机 / 手机→桌面）」三选一，直接覆盖不做字段合并；手机端接收/写回包含 `minCashReserve`、`assetHistory`、`takeProfitDone`、`circuitBreakerUntil` 等新字段，并保留同步前回滚点。
+- 版本：`versionCode=4` / `versionName=1.2.0`；本版不包含 Android 通知栏/定时提醒。
 
 ## v1.1.0 新增
 

@@ -326,7 +326,7 @@ namespace QuantPivot
             catch { }
         }
         QpCardPanel cardBasic, cardShort, cardRisk, cardWeight;
-        QpText tbCash, tbBand, tbMinDiff, tbMinTrade, tbMaxOrders, tbGuard;
+        QpText tbCash, tbMinCash, tbBand, tbMinDiff, tbMinTrade, tbMaxOrders, tbGuard;
         QpText[] basicFields;
         Label[] basicLabels;
         QpText tbRiskTrade, tbRiskDaily, tbFundMax, tbClusterMax, tbTrail, tbDayLoss, tbWeekLoss, tbMonthLoss;
@@ -426,14 +426,16 @@ namespace QuantPivot
             cardBasic.Controls.Add(tBasic);
 
             tbCash = AddField(cardBasic, Fmt(src.cash));
+            tbMinCash = AddField(cardBasic, Fmt(Math.Max(0, src.minCashReserve)));
             tbBand = AddField(cardBasic, src.band.ToString("F1", CultureInfo.InvariantCulture));
             tbMinDiff = AddField(cardBasic, src.minDiff.ToString("F0", CultureInfo.InvariantCulture));
             tbMinTrade = AddField(cardBasic, src.minTrade.ToString("F0", CultureInfo.InvariantCulture));
             tbMaxOrders = AddField(cardBasic, src.maxOrders.ToString(CultureInfo.InvariantCulture));
             tbGuard = AddField(cardBasic, src.feeGuardDays.ToString(CultureInfo.InvariantCulture));
-            basicFields = new QpText[] { tbCash, tbBand, tbMinDiff, tbMinTrade, tbMaxOrders, tbGuard };
+            basicFields = new QpText[] { tbCash, tbMinCash, tbBand, tbMinDiff, tbMinTrade, tbMaxOrders, tbGuard };
             string[] names = new string[] {
                 "可用现金（元）",
+                "最低保留现金（元，不参与目标权益/买入预算；0=不保留）",
                 "再平衡带宽（百分点，|偏离|≥此值）",
                 "单只最小差额（元）",
                 "单笔最低金额（元）",
@@ -459,7 +461,7 @@ namespace QuantPivot
             cbShort.BackColor = P.card; cbShort.ForeColor = P.ink;
             cardShort.Controls.Add(cbShort);
             shortHint = new Label();
-            shortHint.Text = "跌破 MA20 + MACD 走弱卖 50%；RSI > 75 或 回撤 > 5% 且破 MA10 止盈 50%";
+            shortHint.Text = "启用后按类型化 StopMatrix：趋势破MA20/MACD或-10%止损；+1R卖1/3、+2R再卖剩余1/2（记档，不重复）；时间止损仅对真实买入份额生效";
             shortHint.Font = fHint; shortHint.ForeColor = P.muted; shortHint.BackColor = P.card;
             shortHint.AutoSize = false; shortHint.TextAlign = ContentAlignment.MiddleLeft; shortHint.AutoEllipsis = true;
             cardShort.Controls.Add(shortHint);
@@ -483,7 +485,7 @@ namespace QuantPivot
                 "单基金权重上限（%）",
                 "行业簇权重上限（%）",
                 "移动止盈回撤（%，从浮盈高点）",
-                "日亏损限额（%，次日禁加仓）",
+                "日亏损限额（%，当日暂停新增买入）",
                 "周亏损限额（%）",
                 "月亏损限额（%）"
             };
@@ -802,7 +804,7 @@ namespace QuantPivot
         {
             ClearErrors();
             PlanConfig d = new PlanConfig();
-            tbCash.Box.Text = Fmt(d.cash); tbBand.Box.Text = Fmt(d.band); tbMinDiff.Box.Text = Fmt(d.minDiff); tbMinTrade.Box.Text = Fmt(d.minTrade);
+            tbCash.Box.Text = Fmt(d.cash); tbMinCash.Box.Text = Fmt(d.minCashReserve); tbBand.Box.Text = Fmt(d.band); tbMinDiff.Box.Text = Fmt(d.minDiff); tbMinTrade.Box.Text = Fmt(d.minTrade);
             tbMaxOrders.Box.Text = d.maxOrders.ToString(CultureInfo.InvariantCulture); tbGuard.Box.Text = d.feeGuardDays.ToString(CultureInfo.InvariantCulture);
             cbShort.Checked = d.enableShortTerm;
             tbRiskTrade.Box.Text = (d.riskPerTradePct * 100).ToString("0.###", CultureInfo.InvariantCulture);
@@ -823,8 +825,10 @@ namespace QuantPivot
         bool Collect()
         {
             ClearErrors();
-            double cash, band, minDiff, minTrade, guard; int maxOrders;
+            double cash, minCash, band, minDiff, minTrade, guard; int maxOrders;
             if (!ParseNum(tbCash.Box.Text, out cash) || cash < 0) return Fail("可用现金需为不小于 0 的数字", tbCash);
+            if (!ParseNum(tbMinCash.Box.Text, out minCash) || minCash < 0) return Fail("最低保留现金需为不小于 0 的数字", tbMinCash);
+            if (minCash > cash + 0.005) return Fail("最低保留现金不能高于可用现金（否则目标权益为 0）", tbMinCash);
             if (!ParseNum(tbBand.Box.Text, out band) || band < 0 || band > 100) return Fail("再平衡带宽需在 0–100 之间", tbBand);
             if (!ParseNum(tbMinDiff.Box.Text, out minDiff) || minDiff < 0) return Fail("最小差额需为不小于 0 的数字", tbMinDiff);
             if (!ParseNum(tbMinTrade.Box.Text, out minTrade) || minTrade <= 0) return Fail("单笔最低金额需大于 0", tbMinTrade);
@@ -849,7 +853,9 @@ namespace QuantPivot
             if (Math.Abs(sum - 100.0) > 0.05)
                 return Fail("目标权重合计必须等于 100%（当前 " + sum.ToString("0.##", CultureInfo.InvariantCulture) + "%）", null);
             PlanConfig c = new PlanConfig();
-            c.cash = cash; c.band = band; c.minDiff = minDiff; c.minTrade = minTrade; c.maxOrders = maxOrders;
+            c.cash = cash; c.minCashReserve = minCash; c.band = band; c.minDiff = minDiff; c.minTrade = minTrade; c.maxOrders = maxOrders;
+            c.assetHistory = src.assetHistory ?? new List<AssetPoint>();
+            c.takeProfitDone = src.takeProfitDone ?? new Dictionary<string, int>();
             c.enableShortTerm = cbShort.Checked; c.feeGuardDays = (int)Math.Round(guard);
             c.riskPerTradePct = rTrade / 100.0; c.maxDailyRiskPct = rDaily / 100.0;
             c.maxFundPct = fMax; c.maxClusterPct = cMax; c.trailingDrawdownPct = trail;
@@ -868,11 +874,7 @@ namespace QuantPivot
                 t.benchmark = old == null ? "" : (old.benchmark ?? "");
                 c.targets.Add(t); done.Add(funds[i].code);
             }
-            if (src.targets != null)
-            {
-                foreach (PlanTarget t in src.targets)
-                    if (t != null && !done.Contains(t.code)) { PlanTarget nt = new PlanTarget(); nt.code = t.code; nt.weight = t.weight; nt.strategyType = t.strategyType ?? ""; nt.benchmark = t.benchmark ?? ""; c.targets.Add(nt); }
-            }
+            // 只保存当前持仓基金的目标；孤立/已归档目标不再自动复制保留
             c.isDefault = false;
             Config = c;
             return true;

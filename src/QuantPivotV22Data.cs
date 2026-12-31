@@ -871,28 +871,28 @@ namespace QuantPivot
             t.score = Math.Max(0, Math.Min(100, sc));
             t.rating = t.score >= 70 ? "偏多" : (t.score <= 40 ? "偏空" : "中性");
 
-            t.action = "持有";
+            t.action = "观察";
             double pctLast = bars[n - 1].pct;
             if (c[n - 1] < ma20[n - 1] && hist[n - 1] < 0)
             {
-                t.action = "止损减仓";
+                t.action = "技术转弱";
                 t.signals.Add("跌破MA20且MACD走弱");
-                t.summary = "收盘 " + c[n - 1].ToString("F2", CultureInfo.InvariantCulture) + " < MA20 " + ma20[n - 1].ToString("F2", CultureInfo.InvariantCulture) + "，DIF " + dif[n - 1].ToString("F3", CultureInfo.InvariantCulture) + " < DEA " + dea[n - 1].ToString("F3", CultureInfo.InvariantCulture);
+                t.summary = "技术转弱：收盘 " + c[n - 1].ToString("F2", CultureInfo.InvariantCulture) + " < MA20 " + ma20[n - 1].ToString("F2", CultureInfo.InvariantCulture) + "，DIF " + dif[n - 1].ToString("F3", CultureInfo.InvariantCulture) + " < DEA " + dea[n - 1].ToString("F3", CultureInfo.InvariantCulture) + "（技术观察，是否减仓以操作单类型化止损为准）";
             }
             else if (!double.IsNaN(t.rsi14) && t.rsi14 > 75)
             {
-                t.action = "止盈减仓"; t.signals.Add("RSI14 超买（>75）");
-                t.summary = "RSI14 " + t.rsi14.ToString("F1", CultureInfo.InvariantCulture) + " 超买，按纪律止盈 50%";
+                t.action = "过热提示"; t.signals.Add("RSI14 超买（>75）");
+                t.summary = "RSI14 " + t.rsi14.ToString("F1", CultureInfo.InvariantCulture) + " 超买，短期偏热，不追高（技术观察，不构成止盈指令）";
             }
             else if (!double.IsNaN(t.drawFromHigh20) && t.drawFromHigh20 < -5 && c[n - 1] < ma10[n - 1])
             {
-                t.action = "止盈减仓"; t.signals.Add("较20日高点回撤>5%且跌破MA10");
-                t.summary = "较20日高点回撤 " + t.drawFromHigh20.ToString("F1", CultureInfo.InvariantCulture) + "%，收盘跌破 MA10 " + ma10[n - 1].ToString("F2", CultureInfo.InvariantCulture);
+                t.action = "回撤提示"; t.signals.Add("较20日高点回撤>5%且跌破MA10");
+                t.summary = "较20日高点回撤 " + t.drawFromHigh20.ToString("F1", CultureInfo.InvariantCulture) + "%，收盘跌破 MA10 " + ma10[n - 1].ToString("F2", CultureInfo.InvariantCulture) + "（技术观察，移动止盈以操作单矩阵为准）";
             }
             else if (c[n - 1] > ma20[n - 1] && hist[n - 1] > 0)
             {
-                t.action = "持有"; t.signals.Add("站上MA20且MACD多头");
-                t.summary = "趋势向上：收盘 " + c[n - 1].ToString("F2", CultureInfo.InvariantCulture) + " > MA20 " + ma20[n - 1].ToString("F2", CultureInfo.InvariantCulture) + "，MACD 红柱";
+                t.action = "趋势偏多"; t.signals.Add("站上MA20且MACD多头");
+                t.summary = "趋势偏多：收盘 " + c[n - 1].ToString("F2", CultureInfo.InvariantCulture) + " > MA20 " + ma20[n - 1].ToString("F2", CultureInfo.InvariantCulture) + "，MACD 红柱（技术观察）";
             }
             else
             {

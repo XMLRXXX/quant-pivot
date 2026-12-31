@@ -956,7 +956,6 @@
       if (Array.isArray(fbRes) && fbRes.length >= 3) {
         indices = fbRes;
         coreOk = true;
-        warn(tencentFallback ? '东财限流：指数=腾讯兜底，板块=新浪行业映射(近似)' : '东财限流：指数=新浪实时，板块=新浪行业映射(近似)');
       } else {
         warn('指数行情获取失败');
       }
@@ -1201,13 +1200,17 @@
     if (!isWeekday(now) && (phase === '交易中' || phase === '已收盘')) phase = '休市';
 
     let sourceSummary = '东财/新浪';
-    let finalWarnings = warnings.join('; ');
+    const warnList = [];
+    warnings.forEach(function (w) {
+      const t = String(w || '').trim();
+      if (!t || t.indexOf('东财限流：') === 0) return;
+      if (warnList.indexOf(t) < 0) warnList.push(t);
+    });
+    let finalWarnings = warnList.join('; ');
     if (degraded) {
       sourceSummary = tencentFallback ? '腾讯/新浪' : (sinaFallback ? '新浪实时/新浪行业' : '降级快照');
       finalWarnings = (tencentFallback ? '东财限流：指数=腾讯兜底，板块=新浪行业映射(近似)' : '东财限流：指数=新浪实时，板块=新浪行业映射(近似)') +
-        (warnings.length ? '; ' + finalWarnings : '');
-    } else if (warnings.length) {
-      finalWarnings = finalWarnings;
+        (finalWarnings ? '; ' + finalWarnings : '');
     }
 
     return {
@@ -1262,7 +1265,7 @@
     const today = dateStr(now);
     let earliest = '';
     trades.forEach(function (t) {
-      if (!t || t.code !== code || (t.type !== 'buy' && t.type !== 'dividend')) return;
+      if (!t || t.code !== code || t.type !== 'buy') return;
       const d = String(t.date || '');
       if (d && d <= today && (!earliest || d < earliest)) earliest = d;
     });
@@ -1285,14 +1288,15 @@
     return '收盘跌破MA20且MACD走弱，或自成本回撤10%，或突破后跌回突破点下方8%（取先触发者）';
   }
   function profitRule(role) {
-    if (role === 'reversal') return '反弹回到MA20上方后按趋势规则管理；+1R卖1/3';
+    if (role === 'reversal') return '反弹回到MA20上方后按趋势规则管理；+1R卖1/3（记档，不重复卖）';
     if (role === 'core') return '按目标权重与档位再平衡；不做短期止盈';
     if (role === 'value') return '达到目标估值/目标收益或再平衡卖出';
-    return '+1R卖1/3并把止损移到成本；+2R再卖1/3；剩余跟MA10或高点回撤8%移动止盈';
+    return '+1R卖1/3（记档）并把止损移到成本；+2R再卖剩余1/2；剩余跟MA10或高点回撤8%移动止盈';
   }
-  function stopDecision(role, tech, barsCount, gainPct, hDays, cfg) {
-    const d = { action: 'hold', kind: '', sellRatio: 0, reason: '', invalidationRule: invalidationRule(role), profitTargetRule: profitRule(role), confidence: 0.5 };
+  function stopDecision(role, tech, barsCount, gainPct, hDays, cfg, tpDoneMask) {
+    const d = { action: 'hold', kind: '', sellRatio: 0, tier: 0, reason: '', invalidationRule: invalidationRule(role), profitTargetRule: profitRule(role), confidence: 0.5 };
     const takeProfit = cfg.takeProfitEnabled !== false;
+    const tpMask = (tpDoneMask | 0);
     if (!tech || !tech.ok || barsCount < 20) {
       d.action = 'review'; d.reason = '代理K线不足20根，无法执行类型化止损，转人工复核'; return d;
     }
@@ -1313,13 +1317,17 @@
           d.action = 'sell'; d.kind = 'stop'; d.sellRatio = 1;
           d.reason = '突破失败：较20日高点回撤 ' + Math.abs(draw).toFixed(1) + '%（≥8%）'; return d;
         }
-        if (gainPct >= 20) {
-          d.action = 'sell'; d.kind = 'takeProfit'; d.sellRatio = 2 / 3;
-          d.reason = '+2R 分批止盈：浮盈 ' + gainPct.toFixed(1) + '%，累计卖 2/3（+1R 已卖 1/3）'; return d;
+        if (gainPct >= 20 && !(tpMask & 2)) {
+          if (tpMask & 1) {
+            d.action = 'sell'; d.kind = 'takeProfit'; d.sellRatio = 1 / 2; d.tier = 2;
+            d.reason = '+2R 分批止盈：浮盈 ' + gainPct.toFixed(1) + '%，+1R 已记档，卖剩余 1/2'; return d;
+          }
+          d.action = 'sell'; d.kind = 'takeProfit'; d.sellRatio = 2 / 3; d.tier = 3;
+          d.reason = '+2R 跳档分批止盈：浮盈 ' + gainPct.toFixed(1) + '%，未做 +1R，累计卖 2/3（记两档）'; return d;
         }
-        if (gainPct >= 10) {
-          d.action = 'sell'; d.kind = 'takeProfit'; d.sellRatio = 1 / 3;
-          d.reason = '+1R 分批止盈：浮盈 ' + gainPct.toFixed(1) + '%，卖 1/3 并把止损上移成本'; return d;
+        if (gainPct >= 10 && !(tpMask & 1)) {
+          d.action = 'sell'; d.kind = 'takeProfit'; d.sellRatio = 1 / 3; d.tier = 1;
+          d.reason = '+1R 分批止盈：浮盈 ' + gainPct.toFixed(1) + '%，卖 1/3 并记档（+1R 不重复卖）'; return d;
         }
         if ((finite(tech.ma10) && c < tech.ma10) || (finite(draw) && draw <= -8)) {
           d.action = 'sell'; d.kind = 'trailing'; d.sellRatio = 1;
@@ -1333,8 +1341,8 @@
     } else if (role === 'reversal') {
       const atrPct = finite(tech.atrPct) ? tech.atrPct : 3;
       const stopDist = Math.max(6, 3 * atrPct);
-      const costRatio = gainPct <= -99.9 ? 0.01 : (1 + gainPct / 100);
-      const stopPrice = c * costRatio * (1 - stopDist / 100);
+      const costBasis = gainPct <= -99.9 ? c * 100 : c / (1 + gainPct / 100);
+      const stopPrice = costBasis * (1 - stopDist / 100);
       if (c < stopPrice) {
         d.action = 'sell'; d.kind = 'atrStop'; d.sellRatio = 1;
         d.reason = '反转仓 ATR 3×宽止损（约 ' + stopDist.toFixed(1) + '%）'; return d;
@@ -1347,9 +1355,9 @@
         d.action = 'sell'; d.kind = 'timeStop'; d.sellRatio = 1;
         d.reason = '反转仓时间止损：持有约 ' + Math.round(hDays) + ' 个交易日未达 +3%'; return d;
       }
-      if (takeProfit && gainPct >= 10) {
-        d.action = 'sell'; d.kind = 'takeProfit'; d.sellRatio = 1 / 3;
-        d.reason = '+1R 分批止盈：浮盈 ' + gainPct.toFixed(1) + '%，卖 1/3'; return d;
+      if (takeProfit && gainPct >= 10 && !(tpMask & 1)) {
+        d.action = 'sell'; d.kind = 'takeProfit'; d.sellRatio = 1 / 3; d.tier = 1;
+        d.reason = '+1R 分批止盈：浮盈 ' + gainPct.toFixed(1) + '%，卖 1/3 并记档（不重复卖）'; return d;
       }
     } else if (role === 'core') {
       if (gainPct <= -20) { d.action = 'review'; d.reason = '核心仓自成本回撤 ' + gainPct.toFixed(1) + '%（≥20%），仅提示人工复核，不自动割肉'; return d; }
@@ -1417,9 +1425,10 @@
       cash: 0, band: 3, minDiff: 200, minTrade: 100, maxOrders: 4, enableShortTerm: true,
       feeGuardDays: 0, attackRatio: 1, neutralRatio: 0.85, defenseRatio: 0.7, takeProfitEnabled: true,
       defenseNoBuy: true, riskPerTradePct: 0.0075, maxDailyRiskPct: 0.02, maxFundPct: 25, maxClusterPct: 35,
-      dailyLossLimitPct: 0.02, weeklyLossLimitPct: 0.05, monthlyLossLimitPct: 0.10
+      dailyLossLimitPct: 0.02, weeklyLossLimitPct: 0.05, monthlyLossLimitPct: 0.10, minCashReserve: 0
     }, pcfgRaw);
     pcfg.cash = num(pcfg.cash) || 0;
+    pcfg.minCashReserve = Math.max(0, num(pcfg.minCashReserve) || 0);
     pcfg.band = finite(num(pcfg.band)) ? num(pcfg.band) : 3;
     pcfg.minDiff = finite(num(pcfg.minDiff)) ? num(pcfg.minDiff) : 200;
     pcfg.minTrade = finite(num(pcfg.minTrade)) ? num(pcfg.minTrade) : 100;
@@ -1443,17 +1452,45 @@
     const nowStr = dateTimeStr(now);
     const holdings = Array.isArray(cfg.holdings) ? cfg.holdings.filter(function (h) { return h && h.code; }) : [];
     const res = {
-      ruleVersion: '3.4', date: today, generatedAt: nowStr,
+      ruleVersion: '3.6', date: today, generatedAt: nowStr,
       band: '中性', bandReason: '', targetRatio: 0.85,
       totalAssets: 0, cash: pcfg.cash, targetEquity: 0, buyTotal: 0, sellTotal: 0,
       executableCount: 0, lockedCount: 0, orders: [], notices: [], blockedOrders: [],
-      ok: true, error: '', dataStatus: 'FAIL', dataReasons: [], actionable: false, windowStatus: '',
+      ok: true, error: '', configError: '', dataStatus: 'FAIL', dataReasons: [], actionable: false, windowStatus: '',
       stale: false, prescheduleCount: 0, reviewCount: 0, buyBudget: 0, equityAfter: 0, riskUsedPct: 0,
       action: 'wait', noTradeReason: '', drawdownPct: NaN, dailyPnlPct: NaN, weeklyPnlPct: NaN, monthlyPnlPct: NaN,
-      highWater: NaN, pendingProceedsNote: '卖出回款未到账前不计入可用现金：普通基金按 T+2 估算（T+1–T+3），QDII 按 T+8 估算（T+7–T+10）',
+      highWater: NaN, minCashReserve: pcfg.minCashReserve, targetWeightSum: 0, budgetBlockReason: '', budgetReduced: false, budgetReduceReason: '',
+      circuitBreakerUntil: '', assetPointCount: 0, planMutated: false,
+      pendingProceedsNote: '卖出回款未到账前不计入可用现金：普通基金按 T+2 估算（T+1–T+3），QDII 按 T+8 估算（T+7–T+10）',
       auditReasons: [], targetRows: [], klineCoverage: { covered: 0, total: 0 }
     };
     if (!holdings.length) { res.ok = false; res.error = '暂无持仓，无法生成操作单'; return res; }
+
+    // ---- 目标配置校验（与桌面 PlanStore.ValidateConfig 同口径）----
+    const holdingCodes = {};
+    holdings.forEach(function (h) { holdingCodes[h.code] = true; });
+    const targetSeen = {};
+    const targetProblems = [];
+    let targetSum = 0;
+    targets.forEach(function (t) {
+      if (!t || !t.code) { targetProblems.push('存在空代码的目标项'); return; }
+      const code = String(t.code);
+      if (targetSeen[code]) targetProblems.push('重复目标：' + code);
+      targetSeen[code] = true;
+      const w = num(t.weight);
+      if (!finite(w) || w < 0) targetProblems.push(code + ' 目标权重无效');
+      else targetSum += w;
+      if (!holdingCodes[code]) targetProblems.push('目标含非当前持仓基金 ' + code);
+    });
+    holdings.forEach(function (h) { if (!targetSeen[h.code]) targetProblems.push('持仓 ' + h.code + ' 缺少目标权重'); });
+    res.targetWeightSum = round2(targetSum);
+    if (!targets.length) targetProblems.push('尚未设置目标权重');
+    else if (Math.abs(targetSum - 100) > 0.05) targetProblems.push('目标权重合计 ' + targetSum.toFixed(2) + '%，需等于 100%');
+    if (targetProblems.length) {
+      res.ok = false; res.configError = targetProblems.join('；');
+      res.error = '目标配置异常：' + res.configError;
+      return res;
+    }
     if (!snapshot) {
       res.ok = false; res.error = '暂无行情快照，无法生成操作单';
       res.dataStatus = 'FAIL'; res.dataReasons = ['无行情快照，按防守档处理并暂停可执行买单'];
@@ -1532,14 +1569,111 @@
     if (!(ratio > 0) || ratio > 1.2) ratio = 0.85;
     res.targetRatio = ratio;
 
-    const fundsTotal = finite(num(snapshot.fundsTotal)) ? num(snapshot.fundsTotal) : holdings.reduce(function (a, h) { return a + (num(h.amount) || 0); }, 0);
+    const fundsTotal = holdings.reduce(function (a, h) { return a + (num(h.amount) || 0); }, 0);
     const totalAssets = fundsTotal + pcfg.cash;
     res.totalAssets = totalAssets;
     if (totalAssets <= 0.01) { res.ok = false; res.error = '总资产为0，无法计算目标金额'; return res; }
-    const targetEquity = round2(totalAssets * ratio);
+    const targetEquity = round2(Math.max(0, totalAssets - pcfg.minCashReserve) * ratio);
     res.targetEquity = targetEquity;
-    res.buyBudget = round2(Math.max(0, Math.min(Math.max(0, pcfg.cash), Math.max(0, targetEquity - fundsTotal))));
-    res.bandReason = '档位=' + band + ' · 目标权益比例 ' + (ratio * 100).toFixed(0) + '%（进攻100% / 中性85% / 防守70%） · 数据审计 ' + level + '（' + reasons[0] + '） · 总览评分 ' + (finite(scTotal) ? Math.round(scTotal) : '—') + ' 分 → ' + band + '档';
+
+    // ---- 回撤 / 日周月亏损限额（只用本机 assetHistory 中今天之前的点，不读旧账本历史）----
+    const histByDate = {};
+    const histRaw = Array.isArray(pcfgRaw.assetHistory) ? pcfgRaw.assetHistory : [];
+    histRaw.forEach(function (pt) {
+      if (!pt) return;
+      const d = String(pt.date || '');
+      const v = num(pt.totalAssets);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d < today && finite(v) && v > 0) histByDate[d] = v;
+    });
+    const histDates = Object.keys(histByDate).sort();
+    let highWater = totalAssets;
+    if (histDates.length) {
+      let peak = 0;
+      histDates.forEach(function (d) { if (histByDate[d] > peak) peak = histByDate[d]; });
+      highWater = Math.max(peak, totalAssets);
+    }
+    const drawdownPct = highWater > 0 ? Math.max(0, (highWater - totalAssets) / highWater * 100) : 0;
+    const baseDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const monday = new Date(baseDate.getTime());
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    const mondayStr = dateStr(monday);
+    const monthStartStr = today.slice(0, 8) + '01';
+    let prevDaily = NaN, prevWeek = NaN, prevMonth = NaN;
+    histDates.forEach(function (d) {
+      prevDaily = histByDate[d];
+      if (d < mondayStr) prevWeek = histByDate[d];
+      if (d < monthStartStr) prevMonth = histByDate[d];
+    });
+    const dailyPnlPct = finite(prevDaily) && prevDaily > 0 ? (totalAssets - prevDaily) / prevDaily * 100 : NaN;
+    const weeklyPnlPct = finite(prevWeek) && prevWeek > 0 ? (totalAssets - prevWeek) / prevWeek * 100 : NaN;
+    const monthlyPnlPct = finite(prevMonth) && prevMonth > 0 ? (totalAssets - prevMonth) / prevMonth * 100 : NaN;
+    res.highWater = highWater; res.drawdownPct = drawdownPct;
+    res.dailyPnlPct = dailyPnlPct; res.weeklyPnlPct = weeklyPnlPct; res.monthlyPnlPct = monthlyPnlPct;
+
+    // 记录今日总资产点（供下一交易日计算回撤/亏损限额）
+    let planDirty = false;
+    if (data.plan && typeof data.plan === 'object') {
+      const arr = [];
+      const seenDates = {};
+      histRaw.forEach(function (pt) {
+        if (!pt) return;
+        const d = String(pt.date || ''); const v = num(pt.totalAssets);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !finite(v) || v <= 0 || seenDates[d]) return;
+        seenDates[d] = true; arr.push({ date: d, totalAssets: round2(v) });
+      });
+      const curIdx = arr.findIndex(function (pt) { return pt.date === today; });
+      if (curIdx >= 0) {
+        if (Math.abs(arr[curIdx].totalAssets - totalAssets) > 0.005) { arr[curIdx] = { date: today, totalAssets: round2(totalAssets) }; planDirty = true; }
+      } else { arr.push({ date: today, totalAssets: round2(totalAssets) }); planDirty = true; }
+      arr.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+      data.plan.assetHistory = arr.slice(-500);
+      res.assetPointCount = data.plan.assetHistory.length;
+    }
+
+    // 回撤 15% 熔断：当日禁止买入并进入 5 个交易日冷静期
+    let circuitUntil = String(pcfgRaw.circuitBreakerUntil || '');
+    if (drawdownPct >= 15) {
+      if (!circuitUntil || circuitUntil < today) {
+        let d = new Date(baseDate.getTime()); let cnt = 0;
+        while (cnt < 5) { d.setDate(d.getDate() + 1); if (d.getDay() !== 0 && d.getDay() !== 6) cnt++; }
+        circuitUntil = dateStr(d);
+        if (data.plan) { data.plan.circuitBreakerUntil = circuitUntil; planDirty = true; }
+      }
+    } else if (circuitUntil && circuitUntil < today) {
+      if (data.plan && data.plan.circuitBreakerUntil) { delete data.plan.circuitBreakerUntil; planDirty = true; }
+      circuitUntil = '';
+    }
+    const circuitActive = !!circuitUntil && circuitUntil >= today;
+    res.circuitBreakerUntil = circuitActive ? circuitUntil : '';
+
+    // ---- 买入预算与风控闸门：日/周/月亏损限额 + 回撤折减/阻断 ----
+    let buyBudget = round2(Math.max(0, Math.min(Math.max(0, pcfg.cash), Math.max(0, targetEquity - fundsTotal))));
+    let budgetBlockReason = '', budgetReduced = false, budgetReduceReason = '';
+    if (circuitActive) {
+      budgetBlockReason = '回撤熔断生效中（冷静期至 ' + circuitUntil + '），禁止新增买入';
+    } else if (drawdownPct >= 15) {
+      budgetBlockReason = '回撤 ' + drawdownPct.toFixed(1) + '% ≥ 15%，触发熔断：当日禁止买入并进入 5 个交易日冷静期（至 ' + circuitUntil + '）';
+    } else if (drawdownPct >= 10) {
+      budgetBlockReason = '回撤 ' + drawdownPct.toFixed(1) + '% ≥ 10%，当日暂停新增买入';
+    } else if (finite(dailyPnlPct) && dailyPnlPct <= -pcfg.dailyLossLimitPct * 100) {
+      budgetBlockReason = '当日亏损 ' + Math.abs(dailyPnlPct).toFixed(1) + '% ≥ 日限额 ' + (pcfg.dailyLossLimitPct * 100).toFixed(0) + '%，当日禁止新增买入';
+    } else if (finite(monthlyPnlPct) && monthlyPnlPct <= -pcfg.monthlyLossLimitPct * 100) {
+      budgetBlockReason = '当月亏损 ' + Math.abs(monthlyPnlPct).toFixed(1) + '% ≥ 月限额 ' + (pcfg.monthlyLossLimitPct * 100).toFixed(0) + '%，当月暂停新增买入';
+    }
+    if (budgetBlockReason) { buyBudget = 0; budgetReduced = false; }
+    else if (finite(weeklyPnlPct) && weeklyPnlPct <= -pcfg.weeklyLossLimitPct * 100) {
+      buyBudget = round2(buyBudget * 0.5); budgetReduced = true;
+      budgetReduceReason = '周亏损 ' + Math.abs(weeklyPnlPct).toFixed(1) + '% ≥ 周限额 ' + (pcfg.weeklyLossLimitPct * 100).toFixed(0) + '%，当日买入预算减半';
+    } else if (drawdownPct >= 5) {
+      buyBudget = round2(buyBudget * 0.5); budgetReduced = true;
+      budgetReduceReason = '回撤 ' + drawdownPct.toFixed(1) + '% ≥ 5%，当日买入预算减半';
+    }
+    res.buyBudget = buyBudget; res.budgetBlockReason = budgetBlockReason;
+    res.budgetReduced = budgetReduced; res.budgetReduceReason = budgetReduceReason;
+    res.bandReason = '档位=' + band + ' · 目标权益比例 ' + (ratio * 100).toFixed(0) + '%（进攻100% / 中性85% / 防守70%）' +
+      (pcfg.minCashReserve > 0 ? ' · 最低保留现金 ¥' + pcfg.minCashReserve.toFixed(2) : '') +
+      ' · 数据审计 ' + level + '（' + reasons[0] + '） · 总览评分 ' + (finite(scTotal) ? Math.round(scTotal) : '—') + ' 分 → ' + band + '档' +
+      (budgetBlockReason ? ' · 买入预算阻断：' + budgetBlockReason : (budgetReduced ? ' · ' + budgetReduceReason : ''));
 
     const tradingDay = snapshot.tradingDay !== false && isWeekday(now);
     res.actionable = isActionableWindow(now, tradingDay);
@@ -1578,20 +1712,23 @@
       const kn = klines[f.code];
       const gain = gainPctOf(cur, profit);
       const hDays = holdingTradingDays(data, f.code, now);
+      const tpDoneMap = (pcfgRaw.takeProfitDone && typeof pcfgRaw.takeProfitDone === 'object' && !Array.isArray(pcfgRaw.takeProfitDone)) ? pcfgRaw.takeProfitDone : {};
+      const tpMask = (num(tpDoneMap[f.code]) | 0);
       if (pcfg.enableShortTerm && cur > 0.005) {
-        const sd = stopDecision(role, kn && kn.tech, kn ? (num(kn.bars) || 0) : 0, gain, hDays, pcfg);
+        const sd = stopDecision(role, kn && kn.tech, kn ? (num(kn.bars) || 0) : 0, gain, hDays, pcfg, tpMask);
         if (sd.action === 'review') {
           notices.push(f.code + ' ' + f.name + '：人工复核——' + sd.reason);
         } else if (sd.action === 'sell' && sd.sellRatio > 0) {
           const stAmt = round2(cur * sd.sellRatio);
           if (stAmt >= pcfg.minTrade) {
             const kindLabel = sd.kind === 'takeProfit' ? '止盈' : (sd.kind === 'timeStop' ? '时间止损' : (sd.kind === 'trailing' ? '移动止盈' : (sd.kind === 'atrStop' ? 'ATR止损' : '止损')));
-            const ratioLabel = sd.sellRatio >= 0.999 ? '100%' : (sd.sellRatio >= 0.66 ? '2/3' : '1/3');
+            const ratioLabel = sd.sellRatio >= 0.999 ? '100%' : (sd.sellRatio >= 0.66 ? '2/3' : (sd.sellRatio >= 0.49 ? '1/2' : '1/3'));
             sells[f.code] = {
               id: today + '|sell|' + f.code + '|short', code: f.code, name: f.name, side: 'sell', type: 'short',
               amount: stAmt, currentAmount: cur, targetAmount: targetAmt, currentWeight: curW, targetWeight: targetW,
               configuredWeight: w, strategyType: role, status: 'ok', lockReason: '', feeRate: NaN, feeAmount: 0, holdingDays: NaN,
               confidence: sd.confidence, invalidationRule: sd.invalidationRule, profitTargetRule: sd.profitTargetRule,
+              stopKind: sd.kind || '', takeProfitTier: sd.tier || 0,
               reason: sd.reason + '（' + kindLabel + '，卖' + ratioLabel + '）',
               detail: '触发规则：' + sd.reason + '；类型化止损矩阵（' + roleLabel(role) + '）；当前 ¥' + cur.toFixed(2) + '，本次卖出 ¥' + stAmt.toFixed(2),
               feeNote: '', gate: '', blockReason: '', executable: false, diff: diff, klineProxy: kn && kn.proxyLabel ? kn.proxyLabel : ''
@@ -1670,7 +1807,7 @@
     // 4) 买入候选：统一 Risk Gate（数据/防守/冲突/费用冷却/亏损仓/入场/RR/风险预算/上限）
     const buys = [];
     buyWants.sort(function (a, b) { return b.diff - a.diff; });
-    let cashLeft = pcfg.cash;
+    let cashLeft = Math.min(pcfg.cash, res.buyBudget);
     let equityGapLeft = Math.max(0, targetEquity - fundsTotal);
     let riskUsed = 0;
     const auditReason = '数据审计 ' + level + '：' + reasons[0];
@@ -1700,6 +1837,7 @@
       else if (band === '防守' && pcfg.defenseNoBuy) { gate = 'DEFENSE'; message = '防守档禁止主动买入（含低配补齐）'; }
       else if (sellConflict[f.code]) { gate = 'CONFLICT'; message = '同基金当日存在卖出/冻结卖单，禁止反向买入'; }
       else if (lastSellDaysAgo(f.code) >= 0 && lastSellDaysAgo(f.code) < Math.max(1, pcfg.feeGuardDays)) { gate = 'FEE'; message = '该基金 ' + Math.max(1, pcfg.feeGuardDays) + ' 个自然日内有卖出记录（距今 ' + lastSellDaysAgo(f.code) + ' 天），防来回申赎费禁止再买'; }
+      else if (budgetBlockReason) { gate = 'RISK'; message = budgetBlockReason + '；当日买入预算归零'; }
       else if (bw.cur > 0.005 && (num(f.holdingProfit) || 0) < -0.01) { gate = 'ENTRY'; message = '亏损仓禁止补仓摊低成本（持仓收益 -¥' + Math.abs(num(f.holdingProfit) || 0).toFixed(2) + '）'; }
       else if (!entry.ok) { gate = 'ENTRY'; message = entry.reason || '买入逻辑未通过'; }
       else if ((role === 'trend' || role === 'reversal') && (!finite(entry.rr) || entry.rr < 2.0)) {
@@ -1720,7 +1858,7 @@
           gate = gates[lim];
           if (gate === 'CAP') message = lim === 3 ? '单只基金 ' + pcfg.maxFundPct + '% 上限（或配置上限）已满，禁止加仓' : '同行业簇 ' + pcfg.maxClusterPct + '% 上限已满，禁止加仓';
           else if (gate === 'RISK') message = '单笔风险≤' + (riskPerTradePct * 100).toFixed(2) + '% / 日风险≤' + (maxDailyRiskPct * 100).toFixed(2) + '% 预算不足，按风险倒推可买金额低于最低 ¥' + pcfg.minTrade.toFixed(0);
-          else if (gate === 'BUDGET') message = '当日买入预算不足：可用已结算现金 ¥' + cashLeft.toFixed(2) + ' / 目标权益余量 ¥' + equityGapLeft.toFixed(2) + '，低于单笔最低 ¥' + pcfg.minTrade.toFixed(0);
+          else if (gate === 'BUDGET') message = '当日买入预算不足：剩余预算 ¥' + cashLeft.toFixed(2) + ' / 目标权益余量 ¥' + equityGapLeft.toFixed(2) + (budgetReduced ? '（' + budgetReduceReason + '）' : '') + '，低于单笔最低 ¥' + pcfg.minTrade.toFixed(0);
           else message = '目标差额不足最低交易金额';
         } else {
           amt = round2(amt); pass = true; riskAmt = round2(amt * perDollarRisk); riskPct = totalAssets > 0 ? riskAmt / totalAssets * 100 : 0;
@@ -1743,7 +1881,7 @@
         groupExposure[f.group || '其他'] = (groupExposure[f.group || '其他'] || 0) + amt;
       } else {
         let blockedAmt = round2(Math.min(bw.diff, Math.max(0, cashLeft)));
-        if (blockedAmt <= 0) blockedAmt = round2(bw.diff);
+        if (blockedAmt <= 0) blockedAmt = 0;
         blocked.push({
           id: today + '|blocked|buy|' + f.code + '|' + gate, code: f.code, name: f.name, side: 'buy', type: 'rebalance',
           amount: blockedAmt, currentAmount: bw.cur, targetAmount: bw.targetAmt,
@@ -1830,10 +1968,13 @@
     if (level === 'FAIL') notices.unshift('数据审计 FAIL：' + reasons[0] + '；按防守档处理，全部买单进入未通过区，卖单转人工复核');
     else if (level === 'WARN') notices.unshift('数据审计 WARN：' + reasons[0] + '；仅允许卖出/风控单');
     if (band === '防守' && pcfg.defenseNoBuy) notices.unshift('防守档禁止主动买入（含低配补齐）；当日买入预算仅作上限展示');
+    if (budgetBlockReason) notices.splice(Math.min(1, notices.length), 0, '买入预算阻断：' + budgetBlockReason);
+    else if (budgetReduced) notices.splice(Math.min(1, notices.length), 0, '买入预算折减：' + budgetReduceReason + '；本次预算 ¥' + res.buyBudget.toFixed(2));
     if (blocked.length > 0) notices.push('未通过 Gate 的买单 ' + blocked.length + ' 笔已列入「未通过区」，不会执行；主要限制：' + blocked[0].gate + ' — ' + blocked[0].blockReason);
     if (res.lockedCount > 0) notices.push('有 ' + res.lockedCount + ' 笔卖单因持有未满 ' + pcfg.feeGuardDays + ' 天被冻结（你已开启持有期硬保护；设为 0 可关闭，仅提示赎回费）');
     notices.push('本页只做规则复算，不会向支付宝/券商提交任何订单；请自行到支付宝手动操作。');
     res.notices = notices;
+    res.planMutated = planDirty;
     res.pcfg = pcfg;
     return res;
   }

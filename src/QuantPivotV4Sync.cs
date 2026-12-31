@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -47,7 +48,7 @@ namespace QuantPivot
             PlanConfig pcfg = PlanStore.LoadConfig(pdata);
             List<WatchItem> wl = WatchStore.Load();
             Dictionary<string, object> state = new Dictionary<string, object>();
-            state["appVersion"] = "desktop-3.6.1";
+            state["appVersion"] = "desktop-3.7.0";
             state["exportedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             state["config"] = ParseDict(Api.Serialize(cfg));
             state["portfolio"] = ParseDict(Api.Serialize(pdata));
@@ -133,6 +134,19 @@ namespace QuantPivot
             return "持仓 " + st.ActiveFunds.Count + " 只 · 流水 " + pdata.trades.Count + " 笔";
         }
 
+        // ---------- 直接覆盖（不做合并；来源端完整替换目标端） ----------
+        public static QpSyncMergeResult Overwrite(Dictionary<string, object> desktop, Dictionary<string, object> phone, bool desktopToPhone)
+        {
+            Dictionary<string, object> source = desktopToPhone ? desktop : phone;
+            if (source == null) throw new Exception("来源端数据为空，无法覆盖");
+            if (GetDict(source, "portfolio") == null || GetDict(source, "plan") == null) throw new Exception("来源端数据缺少 portfolio 或 plan");
+            QpSyncMergeResult r = new QpSyncMergeResult();
+            r.hasBase = false;
+            r.merged = source;
+            r.added = 0; r.changed = 0; r.removed = 0;
+            return r;
+        }
+
         // ---------- 三方合并 ----------
         public static QpSyncMergeResult Merge(Dictionary<string, object> desktop, Dictionary<string, object> phone, Dictionary<string, object> baseState, bool preferDesktop)
         {
@@ -160,7 +174,7 @@ namespace QuantPivot
 
             List<object> mWl = MergeWatchList(dWl, pWl, bWl, preferDesktop, r);
 
-            r.merged["appVersion"] = "desktop-3.6.1";
+            r.merged["appVersion"] = "desktop-3.7.0";
             r.merged["exportedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             r.merged["config"] = GetDict(desktop, "config") ?? new Dictionary<string, object>();
             r.merged["portfolio"] = mPf;
@@ -624,21 +638,120 @@ namespace QuantPivot
     }
 
     // ======================= 手机同步窗口 =======================
-    class PhoneSyncForm : Form
+    class QpRadioPill : Control
+    {
+        readonly Palette P;
+        bool checkedValue;
+        bool hover;
+        public event EventHandler CheckedChanged;
+
+        public QpRadioPill(string text, Palette p, bool value)
+        {
+            P = p ?? UiTheme.Build(false);
+            checkedValue = value;
+            Text = text ?? "";
+            Font = UiTheme.Px(12.5f, FontStyle.Regular, UiTheme.DpiScale(this));
+            ForeColor = P.ink;
+            BackColor = P.card;
+            Cursor = Cursors.Hand;
+            TabStop = true;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            MouseEnter += delegate { hover = true; Invalidate(); };
+            MouseLeave += delegate { hover = false; Invalidate(); };
+        }
+
+        public bool Checked
+        {
+            get { return checkedValue; }
+            set
+            {
+                if (checkedValue == value) return;
+                checkedValue = value;
+                Invalidate();
+                if (value)
+                {
+                    EventHandler h = CheckedChanged;
+                    if (h != null) h(this, EventArgs.Empty);
+                }
+            }
+        }
+
+        protected override void OnClick(EventArgs e)
+        {
+            base.OnClick(e);
+            if (!checkedValue)
+            {
+                checkedValue = true;
+                Invalidate();
+                EventHandler h = CheckedChanged;
+                if (h != null) h(this, EventArgs.Empty);
+            }
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter) { e.Handled = true; OnClick(EventArgs.Empty); }
+        }
+
+        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(BackColor);
+            float k = UiTheme.DpiScale(this);
+            RectangleF r = new RectangleF(1f, 1f, Math.Max(1f, Width - 2f), Math.Max(1f, Height - 2f));
+            using (GraphicsPath path = DrawKit.RoundRect(r, Math.Min(Height / 2f, 15f * k)))
+            {
+                Color fill = checkedValue
+                    ? UiTheme.Mix(P.card, P.accent, P.dark ? 0.20f : 0.10f)
+                    : (hover ? P.soft : P.field);
+                using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, path);
+                Color bc = checkedValue ? P.accent : (hover || Focused ? UiTheme.Mix(P.fieldLine, P.accent, 0.45f) : P.fieldLine);
+                using (Pen pen = new Pen(bc, (checkedValue ? 1.6f : 1f) * k)) g.DrawPath(pen, path);
+            }
+            int d = Math.Max(12, (int)Math.Round(14f * k));
+            float cx = 13f * k;
+            float cy = Height / 2f;
+            RectangleF circle = new RectangleF(cx, cy - d / 2f, d, d);
+            if (checkedValue)
+            {
+                using (SolidBrush b = new SolidBrush(P.accent)) g.FillEllipse(b, circle);
+                float id = d * 0.42f;
+                using (SolidBrush b = new SolidBrush(P.dark ? UiTheme.Hex("#1c1c1e") : Color.White))
+                    g.FillEllipse(b, cx + (d - id) / 2f, cy - id / 2f, id, id);
+            }
+            else
+            {
+                using (Pen pen = new Pen(P.muted, 1.3f * k)) g.DrawEllipse(pen, circle);
+            }
+            int tx = (int)Math.Round(cx + d + 8f * k);
+            Rectangle tr = new Rectangle(tx, 0, Math.Max(10, Width - tx), Height);
+            TextRenderer.DrawText(g, Text, Font, tr, ForeColor, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    class PhoneSyncForm : DialogBase
     {
         const string DISCOVER_MAGIC = "QPSYNC_DISCOVER_V1";
         const int UDP_PORT = 39527;
 
-        readonly TextBox addrBox;
-        readonly TextBox codeBox;
-        readonly Button discoverBtn;
-        readonly Button connectBtn;
+        readonly QpText addrBox;
+        readonly QpText codeBox;
+        readonly QpButton discoverBtn;
+        readonly QpButton connectBtn;
         readonly Button applyBtn;
         readonly Button closeBtn;
         readonly Label statusLabel;
-        readonly TextBox previewBox;
-        readonly RadioButton radioDesk;
-        readonly RadioButton radioPhone;
+        readonly QpText previewBox;
+        readonly QpRadioPill radioDesk;
+        readonly QpRadioPill radioPhone;
+        readonly QpRadioPill modeMerge;
+        readonly QpRadioPill modeOverwriteToPhone;
+        readonly QpRadioPill modeOverwriteToDesk;
         readonly Label noteLabel;
 
         Dictionary<string, object> localState;
@@ -649,142 +762,160 @@ namespace QuantPivot
         string code = "";
         bool busy = false;
 
-        public PhoneSyncForm()
+        public PhoneSyncForm() : this(ConfigStore.Load()) { }
+
+        public PhoneSyncForm(AppConfig cfg) : base("手机同步", 780, 716, cfg)
         {
-            Text = "手机同步 · 枢机 QuantPivot";
-            Font = new Font("Microsoft YaHei UI", 9f);
-            StartPosition = FormStartPosition.CenterScreen;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false;
-            MinimizeBox = false;
-            ClientSize = new Size(660, 630);
-            BackColor = Color.White;
-            AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96f, 96f);
-            ShowInTaskbar = true;
+            SetSubtitle("同一 Wi-Fi 局域网直连 · 先看差异再同步 · 仅交换账本、目标、规则与自选");
 
-            Label l1 = new Label();
-            l1.Text = "手机端地址";
-            l1.AutoSize = true;
-            l1.Location = new Point(18, 22);
-            Controls.Add(l1);
+            Lbl("手机端地址", 24, 20, 88, 36);
+            addrBox = new QpText(P, K, "", false, false);
+            addrBox.Location = Pt(114, 20);
+            addrBox.Size = Sz(400, 36);
+            addrBox.Box.MaxLength = 240;
+            body.Controls.Add(addrBox);
 
-            addrBox = new TextBox();
-            addrBox.Location = new Point(112, 18);
-            addrBox.Size = new Size(330, 26);
-            addrBox.Text = "";
-            Controls.Add(addrBox);
-
-            discoverBtn = new Button();
-            discoverBtn.Text = "自动发现";
-            discoverBtn.Location = new Point(452, 16);
-            discoverBtn.Size = new Size(96, 30);
+            discoverBtn = new QpButton("自动发现", P, false, false);
+            discoverBtn.Location = Pt(526, 20);
+            discoverBtn.Size = Sz(110, 36);
+            discoverBtn.Font = BoldFont;
             discoverBtn.Click += delegate { OnDiscover(); };
-            Controls.Add(discoverBtn);
+            body.Controls.Add(discoverBtn);
 
-            Label l2 = new Label();
-            l2.Text = "6 位配对码";
-            l2.AutoSize = true;
-            l2.Location = new Point(18, 60);
-            Controls.Add(l2);
+            Lbl("6 位配对码", 24, 66, 88, 36);
+            codeBox = new QpText(P, K, "", false, false);
+            codeBox.Location = Pt(114, 66);
+            codeBox.Size = Sz(120, 36);
+            codeBox.Box.MaxLength = 6;
+            codeBox.SetInputFont(UiTheme.Px(14f, FontStyle.Bold, K));
+            codeBox.Box.KeyPress += delegate(object s, KeyPressEventArgs e)
+            {
+                if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar)) e.Handled = true;
+            };
+            body.Controls.Add(codeBox);
 
-            codeBox = new TextBox();
-            codeBox.Location = new Point(112, 56);
-            codeBox.Size = new Size(110, 26);
-            codeBox.MaxLength = 6;
-            Controls.Add(codeBox);
-
-            connectBtn = new Button();
-            connectBtn.Text = "连接并预览差异";
-            connectBtn.Location = new Point(238, 54);
-            connectBtn.Size = new Size(150, 30);
+            connectBtn = new QpButton("连接并预览差异", P, false, false);
+            connectBtn.Location = Pt(248, 66);
+            connectBtn.Size = Sz(158, 36);
+            connectBtn.Font = BoldFont;
             connectBtn.Click += delegate { OnConnect(); };
-            Controls.Add(connectBtn);
+            body.Controls.Add(connectBtn);
+
+            Label lHint = new Label();
+            lHint.Text = "手机：设置 → 与桌面同步 → 开启";
+            lHint.AutoSize = false;
+            lHint.Location = Pt(418, 66);
+            lHint.Size = Sz(298, 36);
+            lHint.TextAlign = ContentAlignment.MiddleLeft;
+            lHint.BackColor = P.card;
+            lHint.ForeColor = P.muted;
+            lHint.Font = SubFont;
+            lHint.AutoEllipsis = true;
+            body.Controls.Add(lHint);
+
+            QpCardPanel statusPanel = new QpCardPanel(P);
+            statusPanel.Radius = 10;
+            statusPanel.BackColor = P.page;
+            statusPanel.Location = Pt(24, 114);
+            statusPanel.Size = Sz(692, 36);
+            body.Controls.Add(statusPanel);
 
             statusLabel = new Label();
             statusLabel.AutoSize = false;
-            statusLabel.Location = new Point(400, 59);
-            statusLabel.Size = new Size(244, 36);
-            statusLabel.ForeColor = Color.FromArgb(90, 90, 90);
+            statusLabel.Location = Pt(12, 4);
+            statusLabel.Size = Sz(668, 28);
+            statusLabel.BackColor = P.card;
+            statusLabel.ForeColor = P.ink2;
+            statusLabel.Font = BaseFont;
+            statusLabel.TextAlign = ContentAlignment.MiddleLeft;
+            statusLabel.AutoEllipsis = true;
             statusLabel.Text = "手机端：设置 → 与桌面同步 → 开启";
-            Controls.Add(statusLabel);
+            statusPanel.Controls.Add(statusLabel);
 
-            GroupBox previewGroup = new GroupBox();
-            previewGroup.Text = "差异预览（先看再同步）";
-            previewGroup.Location = new Point(16, 96);
-            previewGroup.Size = new Size(628, 382);
-            Controls.Add(previewGroup);
+            Label pvTitle = Lbl("差异预览（先看再同步）", 24, 162, 360, 24);
+            pvTitle.Font = SectionFont;
 
-            previewBox = new TextBox();
-            previewBox.Multiline = true;
-            previewBox.ReadOnly = true;
-            previewBox.ScrollBars = ScrollBars.Vertical;
-            previewBox.BorderStyle = BorderStyle.None;
-            previewBox.BackColor = Color.FromArgb(248, 250, 253);
-            previewBox.Font = new Font("Microsoft YaHei UI", 9.5f);
-            previewBox.Location = new Point(12, 24);
-            previewBox.Size = new Size(604, 346);
-            previewBox.Text = "尚未连接。\r\n\r\n操作步骤：\r\n1. 手机与电脑连接同一 Wi-Fi。\r\n2. 手机打开 QuantPivot → 设置 → 与桌面同步 → 开启，记录 6 位配对码。\r\n3. 点上方「自动发现」，或手动输入手机屏幕上的 http://IP:端口，再输入配对码。\r\n4. 点「连接并预览差异」查看合并结果与冲突项，确认无误后点「确认同步」。\r\n\r\n同步范围：持仓账本（基金/期初快照/交易流水）、目标权重、操作单规则、自选。\r\n不包含：API Key、行情缓存、K线缓存、外观偏好。";
-            previewGroup.Controls.Add(previewBox);
+            previewBox = new QpText(P, K, "", true, false);
+            previewBox.Location = Pt(24, 190);
+            previewBox.Size = Sz(692, 218);
+            previewBox.SetInputFont(UiTheme.Px(12.5f, FontStyle.Regular, K));
+            previewBox.Box.ReadOnly = true;
+            previewBox.Box.TabStop = false;
+            previewBox.Box.BackColor = P.field;
+            previewBox.Box.ForeColor = P.ink;
+            previewBox.Box.ScrollBars = ScrollBars.Vertical;
+            previewBox.Text = "尚未连接。\r\n\r\n操作步骤：\r\n1. 手机与电脑连接同一 Wi-Fi。\r\n2. 手机打开 QuantPivot → 设置 → 与桌面同步 → 开启，记录 6 位配对码。\r\n3. 点上方「自动发现」，或手动输入手机屏幕上的 http://IP:端口，再输入配对码。\r\n4. 选同步方式：默认「合并同步」，或选「直接覆盖：桌面 → 手机 / 手机 → 桌面」。\r\n5. 点「连接并预览差异」查看结果，确认无误后点「确认同步」。\r\n\r\n同步范围：持仓账本（基金/期初快照/交易流水）、目标权重、操作单规则、自选。\r\n不包含：API Key、行情缓存、K线缓存、外观偏好。";
+            body.Controls.Add(previewBox);
 
-            GroupBox conflictGroup = new GroupBox();
-            conflictGroup.Text = "冲突项处理（两边都改了同一项时）";
-            conflictGroup.Location = new Point(16, 486);
-            conflictGroup.Size = new Size(628, 62);
-            Controls.Add(conflictGroup);
+            Label modeTitle = Lbl("同步方式（直接覆盖 = 不做合并，用来源端完整替换目标端）", 24, 414, 520, 22);
+            modeTitle.Font = SectionFont;
 
-            radioDesk = new RadioButton();
-            radioDesk.Text = "以桌面为准（推荐）";
-            radioDesk.AutoSize = true;
-            radioDesk.Checked = true;
-            radioDesk.Location = new Point(18, 25);
-            radioDesk.CheckedChanged += delegate { if (radioDesk.Checked) UpdatePreview(); };
-            conflictGroup.Controls.Add(radioDesk);
+            modeMerge = new QpRadioPill("合并同步（推荐）", P, true);
+            modeMerge.Location = Pt(24, 440);
+            modeMerge.Size = Sz(168, 32);
+            modeMerge.CheckedChanged += delegate { modeOverwriteToPhone.Checked = false; modeOverwriteToDesk.Checked = false; UpdatePreview(); };
+            body.Controls.Add(modeMerge);
 
-            radioPhone = new RadioButton();
-            radioPhone.Text = "以手机为准";
-            radioPhone.AutoSize = true;
-            radioPhone.Location = new Point(210, 25);
-            radioPhone.CheckedChanged += delegate { if (radioPhone.Checked) UpdatePreview(); };
-            conflictGroup.Controls.Add(radioPhone);
+            modeOverwriteToPhone = new QpRadioPill("直接覆盖：桌面 → 手机", P, false);
+            modeOverwriteToPhone.Location = Pt(200, 440);
+            modeOverwriteToPhone.Size = Sz(206, 32);
+            modeOverwriteToPhone.CheckedChanged += delegate { modeMerge.Checked = false; modeOverwriteToDesk.Checked = false; UpdatePreview(); };
+            body.Controls.Add(modeOverwriteToPhone);
 
-            Label noteLabelTmp = new Label();
-            noteLabelTmp.AutoSize = false;
-            noteLabelTmp.Location = new Point(444, 16);
-            noteLabelTmp.Size = new Size(178, 38);
-            noteLabelTmp.Font = new Font("Microsoft YaHei UI", 8f);
-            noteLabelTmp.ForeColor = Color.FromArgb(120, 120, 120);
-            noteLabelTmp.Text = "首次同步按记录合并；之后按上次基线增量合并";
-            conflictGroup.Controls.Add(noteLabelTmp);
+            modeOverwriteToDesk = new QpRadioPill("直接覆盖：手机 → 桌面", P, false);
+            modeOverwriteToDesk.Location = Pt(414, 440);
+            modeOverwriteToDesk.Size = Sz(206, 32);
+            modeOverwriteToDesk.CheckedChanged += delegate { modeMerge.Checked = false; modeOverwriteToPhone.Checked = false; UpdatePreview(); };
+            body.Controls.Add(modeOverwriteToDesk);
 
-            applyBtn = new Button();
-            applyBtn.Text = "确认同步（手机 + 桌面）";
-            applyBtn.Location = new Point(16, 562);
-            applyBtn.Size = new Size(200, 36);
+            Label cfTitle = Lbl("冲突项处理（仅合并模式生效；两边都改了同一项时）", 24, 480, 430, 22);
+            cfTitle.Font = SectionFont;
+
+            Label cfNote = new Label();
+            cfNote.AutoSize = false;
+            cfNote.Location = Pt(456, 480);
+            cfNote.Size = Sz(260, 22);
+            cfNote.TextAlign = ContentAlignment.MiddleRight;
+            cfNote.BackColor = P.card;
+            cfNote.ForeColor = P.muted;
+            cfNote.Font = SubFont;
+            cfNote.AutoEllipsis = true;
+            cfNote.Text = "直接覆盖时忽略冲突项";
+            body.Controls.Add(cfNote);
+
+            radioDesk = new QpRadioPill("以桌面为准（推荐）", P, true);
+            radioDesk.Location = Pt(24, 506);
+            radioDesk.Size = Sz(190, 32);
+            radioDesk.CheckedChanged += delegate { radioPhone.Checked = false; UpdatePreview(); };
+            body.Controls.Add(radioDesk);
+
+            radioPhone = new QpRadioPill("以手机为准", P, false);
+            radioPhone.Location = Pt(224, 506);
+            radioPhone.Size = Sz(144, 32);
+            radioPhone.CheckedChanged += delegate { radioDesk.Checked = false; UpdatePreview(); };
+            body.Controls.Add(radioPhone);
+
+            applyBtn = Btn("确认同步（手机 + 桌面）", 0, 0, 218, 36, true);
             applyBtn.Enabled = false;
-            applyBtn.BackColor = Color.FromArgb(238, 106, 31);
-            applyBtn.ForeColor = Color.White;
-            applyBtn.FlatStyle = FlatStyle.Flat;
-            applyBtn.FlatAppearance.BorderSize = 0;
             applyBtn.Click += delegate { OnApply(); };
-            Controls.Add(applyBtn);
+            PlaceFooterLeft(applyBtn, 20);
 
             noteLabel = new Label();
             noteLabel.AutoSize = false;
-            noteLabel.Location = new Point(226, 562);
-            noteLabel.Size = new Size(300, 40);
-            noteLabel.Font = new Font("Microsoft YaHei UI", 8f);
-            noteLabel.ForeColor = Color.FromArgb(120, 120, 120);
-            noteLabel.Text = "应用前桌面自动本地备份；手机保留可撤销回滚点。只走局域网，不上传云端。";
+            noteLabel.Location = new Point(S(252), FooterY + S(1));
+            noteLabel.Size = Sz(398, 38);
+            noteLabel.BackColor = Color.Transparent;
+            noteLabel.ForeColor = P.muted;
+            noteLabel.Font = UiTheme.Px(11f, FontStyle.Regular, K);
+            noteLabel.TextAlign = ContentAlignment.MiddleLeft;
+            noteLabel.Text = "应用前自动备份桌面；手机保留可撤销回滚点；仅局域网传输。";
             Controls.Add(noteLabel);
 
-            closeBtn = new Button();
-            closeBtn.Text = "关闭";
-            closeBtn.Location = new Point(548, 562);
-            closeBtn.Size = new Size(96, 36);
+            closeBtn = Btn("关闭", 0, 0, 88, 36, false);
             closeBtn.Click += delegate { Close(); };
-            Controls.Add(closeBtn);
+            PlaceFooterRight(closeBtn, 20);
             CancelButton = closeBtn;
+            AcceptButton = connectBtn;
         }
 
         void SetBusy(bool b, string msg)
@@ -821,7 +952,7 @@ namespace QuantPivot
                     string port = Convert.ToString(f.ContainsKey("port") ? f["port"] : "");
                     addrBox.Text = "http://" + host + ":" + port;
                     statusLabel.Text = "已发现 " + Convert.ToString(f.ContainsKey("name") ? f["name"] : "Android 手机") + "，请输入配对码后连接";
-                    codeBox.Focus();
+                    codeBox.FocusInput();
                 });
             });
             t.IsBackground = true;
@@ -943,22 +1074,59 @@ namespace QuantPivot
 
         string currentModeNote = "";
 
+        bool IsOverwrite { get { return !modeMerge.Checked; } }
+        bool OverwriteToPhone { get { return !modeOverwriteToDesk.Checked; } }
+
         void UpdatePreview()
         {
             if (localState == null || phoneData == null) return;
             bool preferDesktop = radioDesk.Checked;
+            bool overwrite = IsOverwrite;
+            bool toPhone = OverwriteToPhone;
+            radioDesk.Enabled = !overwrite;
+            radioPhone.Enabled = !overwrite;
             try
             {
-                currentMerge = QpSyncEngine.Merge(localState, phoneData, baseState, preferDesktop);
-                previewBox.Text = BuildPreview(currentMerge, preferDesktop);
+                if (overwrite)
+                {
+                    currentMerge = QpSyncEngine.Overwrite(localState, phoneData, toPhone);
+                    previewBox.Text = BuildOverwritePreview(toPhone);
+                }
+                else
+                {
+                    currentMerge = QpSyncEngine.Merge(localState, phoneData, baseState, preferDesktop);
+                    previewBox.Text = BuildPreview(currentMerge, preferDesktop);
+                }
                 applyBtn.Enabled = !busy && currentMerge != null;
+                applyBtn.Text = overwrite ? "确认覆盖（直接覆盖）" : "确认同步（手机 + 桌面）";
             }
             catch (Exception ex)
             {
                 currentMerge = null;
                 applyBtn.Enabled = false;
-                previewBox.Text = "合并预览失败：" + ex.Message;
+                previewBox.Text = (overwrite ? "覆盖预览失败：" : "合并预览失败：") + ex.Message;
             }
+        }
+
+        string BuildOverwritePreview(bool toPhone)
+        {
+            Dictionary<string, object> source = toPhone ? localState : phoneData;
+            Dictionary<string, object> target = toPhone ? phoneData : localState;
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("同步方式：直接覆盖（单向，不做合并）");
+            sb.AppendLine();
+            sb.AppendLine("来源端：" + (toPhone ? "桌面" : "手机") + "  " + CountList(source, "portfolio", "funds") + " 只基金 · " + CountList(source, "portfolio", "trades") + " 笔流水 · 目标 " + CountList(source, "plan", "targets") + " 条 · 自选 " + CountWatch(source) + " 个");
+            sb.AppendLine("目标端：" + (toPhone ? "手机" : "桌面") + "  " + CountList(target, "portfolio", "funds") + " 只基金 · " + CountList(target, "portfolio", "trades") + " 笔流水 · 目标 " + CountList(target, "plan", "targets") + " 条 · 自选 " + CountWatch(target) + " 个");
+            sb.AppendLine();
+            sb.AppendLine("覆盖后两侧统一为来源端（" + (toPhone ? "桌面" : "手机") + "）完整数据：" + CountList(source, "portfolio", "funds") + " 只基金 · " + CountList(source, "portfolio", "trades") + " 笔流水 · 目标 " + CountList(source, "plan", "targets") + " 条 · 自选 " + CountWatch(source) + " 个");
+            sb.AppendLine("⚠ 直接覆盖会丢弃目标端当前独有记录（含流水、目标权重、规则、止盈记档与风控历史），不进行逐项合并。");
+            sb.AppendLine();
+            sb.AppendLine("确认后的执行顺序：");
+            sb.AppendLine("① 桌面自动创建本地备份（data\\backups）；");
+            sb.AppendLine("② 将来源端完整数据推送给手机，手机先留回滚点再整体应用（本机主题/偏好不变）；");
+            sb.AppendLine("③ 桌面写回为同一份来源数据，并记录同步基线。");
+            sb.AppendLine("④ 若需撤销，可用桌面自动备份或手机设置里的「撤销最近一次修改」。");
+            return sb.ToString();
         }
 
         static int CountList(Dictionary<string, object> state, string section, string key)
@@ -1035,10 +1203,20 @@ namespace QuantPivot
             if (busy || currentMerge == null || phoneData == null) return;
             QpSyncMergeResult res = currentMerge;
             Dictionary<string, object> merged = res.merged;
+            bool overwrite = IsOverwrite;
+            bool toPhone = OverwriteToPhone;
             string prefer = radioDesk.Checked ? "桌面" : "手机";
-            if (MessageBox.Show(this, "将把合并结果同时写入手机和桌面（冲突 " + res.conflicts.Count + " 项，采用" + prefer + "）。\r\n\r\n桌面会先自动备份；手机端会留可撤销回滚点。继续吗？", "确认同步", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            if (overwrite)
+            {
+                string msg = "⚠ 直接覆盖模式：将用【" + (toPhone ? "桌面" : "手机") + "】当前账本完整覆盖【" + (toPhone ? "手机" : "桌面") + "】。\r\n\r\n目标端独有记录不会保留（不做合并）；桌面会先自动备份，手机端会留可撤销回滚点。\r\n\r\n确定继续吗？";
+                if (MessageBox.Show(this, msg, "确认直接覆盖", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+            }
+            else
+            {
+                if (MessageBox.Show(this, "将把合并结果同时写入手机和桌面（冲突 " + res.conflicts.Count + " 项，采用" + prefer + "）。\r\n\r\n桌面会先自动备份；手机端会留可撤销回滚点。继续吗？", "确认同步", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            }
             string url = baseUrl; string cd = code;
-            SetBusy(true, "正在同步：备份桌面 → 推送到手机 → 写回桌面…");
+            SetBusy(true, overwrite ? "正在覆盖同步：备份桌面 → 推送到手机 → 写回桌面…" : "正在同步：备份桌面 → 推送到手机 → 写回桌面…");
             Thread t = new Thread(delegate()
             {
                 string err = ""; string localInfo = ""; string backupInfo = "";
@@ -1046,7 +1224,9 @@ namespace QuantPivot
                 {
                     int copied = 0;
                     backupInfo = QpBackupService.CreateBackup(out copied);
-                    string summary = "桌面同步合并 · 新增" + res.added + " 修改" + res.changed + " 删除" + res.removed + " 冲突" + res.conflicts.Count + "（" + prefer + "）";
+                    string summary = overwrite
+                        ? ("桌面直接覆盖同步 · " + (toPhone ? "桌面→手机" : "手机→桌面") + " · 来源端完整覆盖")
+                        : ("桌面同步合并 · 新增" + res.added + " 修改" + res.changed + " 删除" + res.removed + " 冲突" + res.conflicts.Count + "（" + prefer + "）");
                     Dictionary<string, object> body = new Dictionary<string, object>();
                     body["data"] = merged;
                     body["base"] = merged;
@@ -1069,8 +1249,8 @@ namespace QuantPivot
                         MessageBox.Show(this, "同步未完成：\r\n" + err + "\r\n\r\n桌面端账本未被修改（若已在手机应用，请重新开启手机同步再试一次即可对齐）。", "手机同步", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         return;
                     }
-                    statusLabel.Text = "同步完成";
-                    MessageBox.Show(this, "同步完成：\r\n\r\n手机与桌面已统一为同一份账本（" + localInfo + "）。\r\n桌面同步前备份：" + backupInfo + "\r\n\r\n主界面刷新生效；如需回退，可在手机设置里撤销最近一次修改，或用桌面 data\\backups 里的自动备份。", "手机同步", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    statusLabel.Text = overwrite ? "覆盖同步完成" : "同步完成";
+                    MessageBox.Show(this, (overwrite ? "直接覆盖完成：" : "同步完成：") + "\r\n\r\n手机与桌面已统一为同一份账本（" + localInfo + "）。\r\n桌面同步前备份：" + backupInfo + "\r\n\r\n主界面刷新生效；如需回退，可在手机设置里撤销最近一次修改，或用桌面 data\\backups 里的自动备份。", "手机同步", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     DialogResult = DialogResult.OK;
                     Close();
                 });

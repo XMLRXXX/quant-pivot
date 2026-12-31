@@ -610,6 +610,8 @@ namespace QuantPivot
             using (ConfirmDialog d = new ConfirmDialog(darkCfg, "清空历史操作订单", "将清空本软件全部历史操作单、修订账本、勾选/提交状态与审计日志。\n不会修改 plan.json 规则配置、portfolio.json 持仓或行情缓存。\n清空后不会自动重算，需你手动点击「重新计算」。\n\n确认清空？", "确认清空", true)) ShotDialog(d, Path.Combine(dir, "confirm_dark.png"));
             using (PlanHistoryDialog d = new PlanHistoryDialog(lightCfg)) ShotDialog(d, Path.Combine(dir, "planhistory_light.png"));
             using (PlanHistoryDialog d = new PlanHistoryDialog(darkCfg)) ShotDialog(d, Path.Combine(dir, "planhistory_dark.png"));
+            using (PhoneSyncForm d = new PhoneSyncForm(lightCfg)) ShotDialog(d, Path.Combine(dir, "phone_sync_light.png"));
+            using (PhoneSyncForm d = new PhoneSyncForm(darkCfg)) ShotDialog(d, Path.Combine(dir, "phone_sync_dark.png"));
         }
 
         static void ShotDialog(Form f, string path)
@@ -2220,7 +2222,7 @@ namespace QuantPivot
                 }
             }
             DrawKit.Left(g, "枢机", f15b, p.ink, 58, 14, 120, 22, false);
-            DrawKit.Left(g, "QuantPivot v3.6.1", f10, p.muted, 58, 35, 150, 16, false);
+            DrawKit.Left(g, "QuantPivot v3.7.0", f10, p.muted, 58, 35, 150, 16, false);
 
             string[] nav = { "总览", "行情", "持仓", "复盘", "操作", "资讯", "设置" };
             int[] navTargets = { 0, 1, 2, 3, 4, 5, 6 };
@@ -4094,7 +4096,7 @@ namespace QuantPivot
             DrawKit.Card(g, p, x, y, sw, cardInsightH);
             DrawKit.Left(g, "数据质量与成本", f15b, p.ink, x + 20, y + 14, 180, 24, false);
             ry = y + 46;
-            string qBrief = snapshot == null ? "等待行情快照" : ("完整度 " + snapshot.dataComplete + "/5" + (planResult == null ? "" : " · 审计 " + planResult.dataStatus));
+            string qBrief = snapshot == null ? "等待行情快照" : ("完整度 " + snapshot.dataComplete + "/5" + (snapshot.quality == null ? "" : " · 质量 " + snapshot.quality.score + "分 " + snapshot.quality.level) + (planResult == null ? "" : " · 审计 " + planResult.dataStatus));
             DrawSettingRow(g, p, x, ry, sw, "数据质量中心", qBrief + " · 缺失项/K线覆盖/穿透集中度", "查看", "quality_open", ""); ry += rowH;
             string cBrief = "赎回费阶梯 · 今日预估费用" + ((planConfig != null && planConfig.feeGuardDays > 0) ? " · 持有保护开启" : " · 仅提示赎回费");
             DrawSettingRow(g, p, x, ry, sw, "成本看板", cBrief, "查看", "cost_open", "");
@@ -4102,7 +4104,7 @@ namespace QuantPivot
             float card5H = 46f + rowH + 14f;
             DrawKit.Card(g, p, x, y, sw, card5H);
             DrawKit.Left(g, "关于", f15b, p.ink, x + 20, y + 14, 100, 24, false);
-            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v3.6.1 · 行情/资讯/持仓/量化/回测样本外/数据质量/成本/手机同步，不自动交易", "", "", "");
+            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v3.7.0 · 行情/资讯/持仓/量化/回测样本外/数据质量/成本/手机同步，不自动交易", "", "", "");
             return y + card5H;
         }
 

@@ -879,6 +879,22 @@ namespace QuantPivot
                 s.fundsTotal = StrongD(root, "fundsTotal"); s.fundsTodayPnl = StrongD(root, "fundsTodayPnl");
                 s.fundsProfit = StrongD(root, "fundsProfit"); s.fundsYesterdayPnl = StrongD(root, "fundsYesterdayPnl");
                 s.holdingsBaseDate = J.FS(root, "holdingsBaseDate");
+                s.schemaVersion = J.FS(root, "schemaVersion");
+                s.fetchedAt = J.FS(root, "fetchedAt");
+                s.snapshotSource = J.FS(root, "snapshotSource");
+                try
+                {
+                    object qRaw;
+                    if (root.TryGetValue("quality", out qRaw) && qRaw != null)
+                        s.quality = Api.Deserialize<QpQualityReport>(Api.Serialize(qRaw));
+                    object dsRaw;
+                    if (root.TryGetValue("dataSources", out dsRaw) && dsRaw != null)
+                    {
+                        List<QpSourceTrace> dss = Api.Deserialize<List<QpSourceTrace>>(Api.Serialize(dsRaw));
+                        if (dss != null) s.dataSources = dss;
+                    }
+                }
+                catch { }
 
                 IList idx = J.L(root.ContainsKey("indices") ? root["indices"] : null);
                 if (idx != null)

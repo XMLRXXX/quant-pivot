@@ -99,20 +99,20 @@
 
   function signalAction(t) {
     if (!t || !t.ok) return '—';
-    if (finite(t.ma20) && finite(t.macdHist) && t.close < t.ma20 && t.macdHist < 0) return '止损减仓';
-    if (finite(t.rsi14) && t.rsi14 > 75) return '止盈减仓';
-    if (finite(t.drawFromHigh20) && t.drawFromHigh20 < -5 && finite(t.ma10) && t.close < t.ma10) return '止盈减仓';
-    if (finite(t.ma20) && finite(t.macdHist) && t.close > t.ma20 && t.macdHist > 0) return '持有';
+    if (finite(t.ma20) && finite(t.macdHist) && t.close < t.ma20 && t.macdHist < 0) return '技术转弱';
+    if (finite(t.rsi14) && t.rsi14 > 75) return '过热提示';
+    if (finite(t.drawFromHigh20) && t.drawFromHigh20 < -5 && finite(t.ma10) && t.close < t.ma10) return '回撤提示';
+    if (finite(t.ma20) && finite(t.macdHist) && t.close > t.ma20 && t.macdHist > 0) return '趋势偏多';
     return '观察';
   }
 
   function signalSummary(t, action) {
     if (!t || !t.ok) return '';
-    if (action === '止损减仓') return '收盘 ' + t.close.toFixed(2) + ' < MA20 ' + t.ma20.toFixed(2) + '，MACD 绿柱，按纪律止损减仓';
-    if (action === '止盈减仓' && finite(t.rsi14) && t.rsi14 > 75) return 'RSI14 ' + t.rsi14.toFixed(1) + ' 超买（>75），按纪律止盈 50%';
-    if (action === '止盈减仓') return '较20日高点回撤 ' + t.drawFromHigh20.toFixed(1) + '%，收盘跌破 MA10，按纪律止盈减仓';
-    if (action === '持有') return '收盘 ' + t.close.toFixed(2) + ' > MA20 ' + t.ma20.toFixed(2) + '，MACD 红柱，趋势向上';
-    return '均线附近整理，多空信号不充分，等待趋势确认';
+    if (action === '技术转弱') return '收盘 ' + t.close.toFixed(2) + ' < MA20 ' + t.ma20.toFixed(2) + '，MACD 绿柱，技术面转弱（仅观察，以今日操作单为准）';
+    if (action === '过热提示' && finite(t.rsi14) && t.rsi14 > 75) return 'RSI14 ' + t.rsi14.toFixed(1) + ' 处于超买区（>75），短线过热提示（不构成买卖或减仓指令）';
+    if (action === '回撤提示') return '较20日高点回撤 ' + t.drawFromHigh20.toFixed(1) + '%，收盘跌破 MA10，短线回撤提示（不构成买卖或减仓指令）';
+    if (action === '趋势偏多') return '收盘 ' + t.close.toFixed(2) + ' > MA20 ' + t.ma20.toFixed(2) + '，MACD 红柱，趋势偏多（仅观察）';
+    return '均线附近整理，多空信号不充分，继续观察；以今日操作单为准';
   }
 
   function targetFromItem(it, idx) {

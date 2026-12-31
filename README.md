@@ -1,9 +1,9 @@
-# 枢机（QuantPivot）v3.6.1
+# 枢机（QuantPivot）v3.7.0
 
-Windows 纯窗口桌面盯盘与量化辅助软件（附 Android 独立账本 App，同一 Wi-Fi 局域网双向同步）：A 股大盘打分 + 涨跌停池/涨跌分布 + 美股指数与个股（报价/资料/K 线）+ 支付宝场外基金持仓与穿透估算 + 股票/ETF/基金/美股搜索与自选 + 可交互 K 线 + 量化指标/信号扫描/策略回测/风险与穿透分析 + 回测样本外验证 + 数据质量中心 + 成本看板 + 组合回撤熔断 + v3 风控闸门操作单 + 非持仓量化推荐 + 小资金渐进回本计划 + 规则前向验证/修订账本/压力测算 + 公开资讯中心 + Tushare 收盘日线备份校验 + 手机局域网同步。
+Windows 纯窗口桌面盯盘与量化辅助软件（附 Android 独立账本 App，同一 Wi-Fi 局域网双向同步）：A 股大盘打分 + 涨跌停池/涨跌分布 + 美股指数与个股（报价/资料/K 线）+ 支付宝场外基金持仓与穿透估算 + 股票/ETF/基金/美股搜索与自选 + 可交互 K 线 + 量化指标/信号扫描/策略回测/风险与穿透分析 + 回测样本外验证 + 数据质量中心 + 成本看板 + 组合回撤熔断 + v3 风控闸门操作单 + 非持仓量化推荐 + 小资金渐进回本计划 + 规则前向验证/修订账本/压力测算 + 公开资讯中心 + Tushare 收盘日线备份校验 + 手机局域网同步（合并 / 直接覆盖开关）+ v3.7 数据层（来源注册表/TTL、原始与标准化快照、质量报告驱动数据闸门、PIT 历史）+ 交易内核全盘修正。
 
-- 程序：`dist\QuantPivot.exe`（.NET Framework 4.x WinForms，单文件，免安装，约 725 KB，内嵌「K线脉冲」图标，版本 3.6.1）
-- 安卓端：`android/`（WebView 独立账本 App，v1.1.0，包名 `com.xmlrxxx.quantpivot`；Release 提供 `QuantPivot-Android-v1.1.0.apk`）
+- 程序：`dist\QuantPivot.exe`（.NET Framework 4.x WinForms，单文件，免安装，约 747 KB，内嵌「K线脉冲」图标，版本 3.7.0）
+- 安卓端：`android/`（WebView 独立账本 App，v1.2.0，包名 `com.xmlrxxx.quantpivot`；Release 提供 `QuantPivot-Android-v1.2.0.apk`）
 - 运行目录：`dist\`（配置、账本、缓存都在此目录，可整体拷贝迁移）
 - 不自动下单：所有交易由用户在支付宝/券商 App 本人确认；软件输出的是按规则计算的参考操作单。
 - 主数据：
@@ -12,7 +12,8 @@ Windows 纯窗口桌面盯盘与量化辅助软件（附 Android 独立账本 Ap
   - `watchlist.json`：自选列表
   - `plan.json`：操作单规则配置（目标权重、现金、持有保护等）；最近一次操作单结果存 `data\plan\result-YYYY-MM-DD.json`
   - `ths.key` / `tushare.key`：本机 DPAPI 加密的 API Key（勿上传/分享）
-  - `data\YYYY-MM-DD\`：`latest.json`、`snapshots.csv`、`review.md`、`sources.log`
+  - `data\YYYY-MM-DD\`：`latest.json`（标准化快照，含 schemaVersion/fetchedAt/dataSources/quality）、`snapshots.csv`、`review.md`、`sources.log`
+  - `data\raw\YYYY-MM-DD\`：原始快照（采集后清洗前，45 秒节流，每日保留最近 4 份）；`data\pit\history.json`：按交易日的 PIT 索引（质量分/来源/schema）；`data\calendar.json`：同花顺交易日历缓存
   - `data\holdings_cache.json`：基金/ETF 前十大持仓缓存；`data\kline\`、`data\plan\`（含 `ledger\` 修订账本与 `audit.jsonl`）、`data\recovery\`、`data\backups\`、`data\news\`、`data\tushare\`、`data\circuit_breaker.json`（回撤熔断冷静期）
   - 设置页「数据安全 → 本地备份」可一键把配置/持仓/自选/计划/账本/回本计划复制到 `data\backups\qp-backup-时间戳\`（不备份 K 线缓存，不上传）
 
@@ -37,10 +38,11 @@ v3.1 视觉：主界面统一为半透明毛玻璃卡片/侧栏/按钮，带柔�
 - **信号中心**：自动取持仓代理 ETF/指数、自选、前十大重仓股（最多 14 个）扫描；给出评分与动作提示（持有/观察/止盈减仓/止损减仓）。信号只作纪律提醒，不自动交易。
 - **策略回测**：日线收盘出信号、次日收盘执行（T+1，避免未来函数），双边各 0.25% 费用估算；历史回测不代表未来。
 - **今日操作单**：
-  - 总资产 × 档位权益比例（进攻 100% / 中性 85% / 防守 70%）= 目标权益；按目标权重计算每只基金的目标金额与差额。
+  - （总资产 − 最低保留现金）× 档位权益比例（进攻 100% / 中性 85% / 防守 70%）= 目标权益；按目标权重计算每只基金的目标金额与差额。目标配置先校验（重复/空代码/非持仓/缺目标/权重合计≠100±0.05）异常时阻止生成买单。
   - 再平衡：`|偏离| ≥ 3.0 个百分点` 且 `|差额| ≥ ¥200`，单笔最低 ¥100，单日最多 4 笔；买入只使用配置里的可用现金；卖出回款到账前不计入当日现金。
   - 短线纪律（可关）：跌破 MA20 且 MACD 走弱 → 卖 50%（次日未收回再卖剩余 50%）；RSI>75 或 回撤>5% 且破 MA10 → 止盈 50%。短线卖单与再平衡卖单取较大金额。
-  - 费用与持有期保护：C 类/未识别份额默认 7 天内卖出冻结并提示预计 1.5% 赎回费；A 类按持有期分档（以支付宝为准）。QDII 016452 仅周五 14:30–15:00 窗口提示（T+2 确认）。
+  - 费用与持有期保护：v3.4 起默认不冻结卖单（`feeGuardDays=0`），仅按持有天数提示预估赎回费；可手动开启 1–365 天冻结保护。QDII 按 T+2 确认估算到账日。
+  - 风险预算与止盈：按 `assetHistory` 计算组合回撤、日/周/月亏损限额；回撤 5% 买入预算减半、10% 暂停买入、15% 熔断并冷静 5 个交易日；买入预算硬约束进入买单循环；+1R/+2R 分批止盈写入 `takeProfitDone` 记档不重复；反转仓 ATR 止损按成本口径触发。
   - 时间纪律：15:00 截止；14:30 前预演、14:30–14:45 决策、14:45–14:50 重算、14:50–15:00 最后确认；15:00 后订单仅作下一交易日预排。
   - 优先级：风控/止盈卖 > 再平衡卖 > 买。每笔订单可「已核对 / 已执行」并落盘留痕。
 - **穿透与风险**：基金/ETF 优先用最新季度前十大持仓按 `权重×实时涨跌` 加权；权重不足回退对应 ETF 实时价；纳指基金用纳指100。持仓页提供前十大穿透与集中度/风格暴露。
@@ -57,6 +59,7 @@ v3.1 视觉：主界面统一为半透明毛玻璃卡片/侧栏/按钮，带柔�
 - **Tushare**（可选，120 积分公开接口）：`trade_cal`、`index_daily`、`daily`、`daily_basic`，15:05 后刷新；不购买独立权限、不接分钟数据。
 - **资讯**：东财公告/快讯/研报、新浪 7×24 兜底、中国政府网政策、央行报告、互动易问答、东财国债收益率、腾讯集合竞价/IOPV；各模块独立缓存，失败保留上一版并标「缓存」。
 - **缓存**：行情交易时段默认 60 秒刷新（14:40–15:00 提速，非交易时段 5 分钟）；资讯交易时段 3 分钟；美股快照缓存 60 秒（后台 90 秒回源）；涨跌停池缓存 90 秒。
+- **v3.7 数据层口径**：`QpDataSourceRegistry` 统一登记主源/兜底优先级与 TTL（指数 120s、K 线 3600s、板块/持仓 300s）；采集时记录来源矩阵（主源→实际使用、是否降级），落盘原始快照（`data/raw`）与带 `schemaVersion=qp.snapshot.v37`、`fetchedAt`、`tradeDate` 的标准化快照；清洗时去重、负数归零、异常涨跌幅置空、PIT 未来日期/非交易日标记；`QpQualityReport` 给出 0–100 质量分、PASS/WARN/FAIL、分项质量卡和清洗记录，并直接驱动 `QpDataGate`（FAIL 禁止买卖、WARN 禁止可执行买单、卖单允许）；`data/pit/history.json` 支持按 as-of 读取不晚于指定交易日的历史快照，数据质量中心展示报告、来源矩阵、注册表与兜底链。
 
 ## 四、命令行（静默，无窗口）
 
@@ -161,6 +164,44 @@ QuantPivot.exe --selftest out.txt                           全量自检（会�
 - **同步后刷新**：确认同步成功后自动重新加载配置、持仓账本、自选与操作单配置，并触发操作单重算与主界面刷新。
 - **版本与同步**：桌面端版本升至 v3.6.1，局域网同步写入的 `appVersion` 为 `desktop-3.6.1`；Android 端保持 v1.1.0 不变（本版不新增 Android 提醒功能）。
 
+**v3.6.2 手机同步弹窗视觉重做**
+
+- `PhoneSyncForm` 继承 `DialogBase`，跟随浅/深色主题、毛玻璃卡片、顶部橙线与底部操作栏；状态栏自动省略，主按钮/说明/关闭重新排布，新增自绘单选胶囊与 6 位数字配对码输入。
+- 本版为 v3.6.1 到 v3.7.0 之间的过渡改动，已包含在 v3.7.0 中。
+
+**v3.7.0 发布前整体改造（交易内核 + 同步 + 数据层）**
+
+**1. 交易内核 P0/P1 全盘修正（桌面 + Android 同口径）**
+
+- **目标配置校验**：重复代码、空代码、目标指向非持仓、缺目标、权重无效、权重合计≠100%（±0.05）全部阻断并返回 `CONFIG` 异常，不再生成错误买单。
+- **最低保留现金**：`minCashReserve` 从目标权益中扣除，目标权益 =（总资产 − 保留现金）× 档位比例；规则设置/Android 设置可编辑，不得高于可用现金。
+- **风控历史与预算闸门**：新增最多 500 点的 `assetHistory`（按日）计算回撤、日/周/月亏损；回撤 ≥5% 或周亏超限买入预算减半，≥10% 或日/月亏损超限暂停买入，≥15% 触发熔断并写入 5 个交易日冷静期；预算通过 `buyBudget` 硬约束进入买单循环，拦截单写 `RISK` 原因。
+- **分批止盈记档**：`takeProfitDone` 位图（bit1=+1R、bit2=+2R）记录已执行档位：趋势仓 +1R 卖 1/3，+2R 按是否已做 +1R 卖剩余 1/2 或跳档卖 2/3；反转仓 +1R 同档卖 1/3 且不重复；清仓后自动清理记档。
+- **持有天数/止损修正**：`HoldingTradingDays` 只统计真实 `buy` 流水（期初快照/分红不计），无买入返回 0；反转仓 ATR 止损改回成本口径 `成本×(1−stopDist)`（成本 100/现价 110/止损 10% → 90；浮亏 15% 时 85<90 触发）。
+- **中性信号措辞**：信号中心与 `Quant.Analyze` 动作改为技术观察（技术转弱/回撤提示/过热提示/趋势偏多/观察），不再把技术信号直接写成买卖/减仓指令；操作单为唯一交易依据。
+- **目标配置对照**：改为中性状态，仅可执行订单高亮；未通过显示 Gate 原因，预算类显示低配差额；顶部显示权重合计、最低保留现金与“仅作对照，不直接生成指令”。
+
+**2. 同步数据直接覆盖开关**
+
+- 手机同步弹窗新增「同步方式」三选一：`合并同步`（默认三方合并）/ `直接覆盖：桌面 → 手机` / `直接覆盖：手机 → 桌面`。
+- 覆盖模式不做合并，`merged` 直接取来源端完整状态；冲突单选自动禁用，预览明确显示来源端/目标端/覆盖后数量与警告，按钮改为「确认覆盖（直接覆盖）」，二次确认弹窗使用 Warning 样式。
+- 仍保留桌面先备份 → 推送手机（手机留回滚点）→ 写回桌面并保存新基线的安全流程；合并与覆盖均同步 `minCashReserve`、`assetHistory`、`takeProfitDone`、`circuitBreakerUntil` 等新字段。
+
+**3. 数据层 D1–D6**
+
+- **D1 来源注册表 / 兜底 / TTL**：`QpDataSourceRegistry` 登记指数、K 线、涨跌停池、资金流、板块、持仓估值的主源、优先级、TTL 与兜底链（东财 → 腾讯/同花顺 → 新浪；K 线东财 → 同花顺 → 新浪 → Tushare 缓存）。
+- **D2 原始 + 标准化快照**：采集后清洗前写入 `data\raw\日期\HHmmss_fff.json`（45 秒节流、每日保留最近 4 份）；标准化快照新增 `schemaVersion`、`fetchedAt`、`snapshotSource`、`dataSources`、`quality` 字段，可完整回溯。
+- **D3 清洗口径 + 交易日历**：指数/板块/基金去重，负数成交额/涨跌家数归零，异常涨跌幅与负涨跌停数置空，评分上限 100；交易日格式/周末/非交易日/未来日期（PIT）写入清洗记录；同花顺交易日历回传后写入 `data\calendar.json`，窗口判定优先使用真实节假日。
+- **D4 质量报告驱动 DataGate**：`QpQualityReport` 输出 0–100 质量分、PASS/WARN/FAIL、分项质量卡（指数/涨跌家数/K 线/涨跌停/资金流/四线/持仓估值）、来源降级与清洗记录；FAIL 禁止买卖、WARN 禁止可执行买单且允许卖单，直接接入 `QpDataGate` 与操作单提示。
+- **D5 数据质量中心升级**：设置 → 数据质量与成本 → 数据质量中心展示质量分/等级、可执行权限、PIT/交易日历状态、结论与质量原因、清洗记录、来源矩阵（主源→实际/TTL/状态/是否降级）、分项质量卡、原始快照数量、PIT 历史与来源注册表；设置页摘要显示质量分与等级。
+- **D6 Provider 适配 / PIT 历史**：统一来源追踪与 `QpPitStore` 按交易日保存 PIT 索引（`data\pit\history.json`），`LoadAsOf` 只能读取不晚于指定日的历史快照并校验快照交易日不晚于 as-of；原始/标准化快照与 PIT 记录均只留本机，不随同步上传。
+
+**4. 版本与发布资产**
+
+- 桌面端版本 3.7.0（文件版本 3.7.0.0，同步 `appVersion=desktop-3.7.0`）；Android 端 v1.2.0（versionCode 4，同步 `appVersion=1.2.0`），本版不包含 Android 通知栏/定时提醒。
+- 发布附件：`QuantPivot.exe`（Windows v3.7.0）、`QuantPivot-Android-v1.2.0.apk`（公开演示种子，不含个人持仓）。
+- 桌面自检 94 项全部通过（含 v3.7 交易内核、质量报告、清洗与 PIT 未来日期拦截）；Android 四文件语法检查与 Node 业务用例通过、Chromium 预览操作页无脚本错误。
+
 ## 六、源码与构建
 
 `build.ps1`（PowerShell 5.1 + csc v4.0.30319）：
@@ -182,7 +223,8 @@ QuantPivot.exe --selftest out.txt                           全量自检（会�
 - `src\QuantPivotV3Recommend.cs`：非持仓基金量化推荐
 - `src\QuantPivotV3Recovery.cs` / `QuantPivotV3RecoveryUi.cs`：小资金渐进回本计划算法与弹窗
 - `src\QuantPivotV4Sync.cs`：`QpSyncEngine` 三方字段合并引擎 + `PhoneSyncForm` 手机同步弹窗（局域网发现、配对码、合并预览、备份写回）
-- `src\QuantPivotV36Insights.cs`：v3.6 数据质量中心 / 成本看板只读报告与弹窗
+- `src\QuantPivotV36Insights.cs`：v3.6+ 数据质量中心 / 成本看板只读报告与弹窗（v3.7 展示质量报告/来源矩阵/PIT）
+- `src\QuantPivotV37Data.cs`：v3.7 数据层（来源注册表/TTL、清洗口径、交易日历、质量报告、原始快照、PIT 历史）
 - `assets\app_icon.ico`：应用图标（K线脉冲）
 
 构建命令：
@@ -193,7 +235,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 
-**Android 端（`android/`，v1.1.0）**
+**Android 端（`android/`，v1.2.0）**
 
 - 构建环境：JDK 17、Android SDK（build-tools 35.0.0、platform android-35），无需 Gradle；`tools\build_apk.sh` 用 aapt2/javac/d8/apksigner 打包。
 - 主要文件：`app/src/main/assets/www/`（`index.html`、`style.css`、`core.js`、`ledger.js`、`app.js`、`research.js`）；`assets/seed/` 为公开演示种子（3 只示例基金）；`LanSyncServer.java`（HTTP+UDP 39527 同步服务）；`MainActivity.java`（WebView、同步桥接、亮屏保活）。
@@ -206,6 +248,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ## 七、文档
 
 - `docs\使用说明.txt`：日常启动、页面操作、操作单执行流程、FAQ
+- `docs\v3.7.0_更新说明.md`：v3.7.0 发布前整体改造（交易内核/同步覆盖开关/数据层 D1–D6/Android v1.2.0）
 - `docs\v3.6.1_更新说明.md`：v3.6.1 桌面端主界面设置页手机同步入口、Ctrl+K 命令与同步后刷新
 - `docs\v3.6_更新说明.md`：v3.6 桌面端数据质量/成本看板/回测样本外/回撤熔断与 Android v1.1.0
 - `docs\v3.5_更新说明.md`：v3.5 手机局域网同步与 Android v1.0.0
