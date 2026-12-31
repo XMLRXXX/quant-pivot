@@ -714,8 +714,11 @@
     return isQdii(h) ? 10 : 7;
   }
   function estimateRedeemArrival(h, applyDate) {
-    const base = nextTradingDay(applyDate || new Date());
-    return addTradingDays(base, confirmDaysOf(h) + redemptionArrivalDays(h));
+    let d = applyDate || new Date();
+    const hasClock = d && typeof d.getHours === 'function' && (d.getHours() || d.getMinutes() || d.getSeconds());
+    if (hasClock && minutesOfDay(d) >= 15 * 60) d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+    const base = nextTradingDay(d);
+    return addTradingDays(base, redemptionArrivalDays(h));
   }
   function settlementDatesText(h, now) {
     const n = now || new Date();
@@ -1829,7 +1832,8 @@
     };
     if (!holdings.length) { res.ok = false; res.error = '暂无持仓，无法生成操作单'; return res; }
 
-    // 待确认买入占用现金：仅可用于提示与预算扣减，不改写用户账本里的现金
+    // 待确认买入只占用可用现金，不把仍在途的资产从总资产中扣除
+    const ledgerCash = pcfg.cash;
     if (data.portfolio && Array.isArray(data.portfolio.trades)) {
       let pendingBuy = 0;
       data.portfolio.trades.forEach(function (pt) {
@@ -1949,7 +1953,7 @@
     res.targetRatio = ratio;
 
     const fundsTotal = holdings.reduce(function (a, h) { return a + (num(h.amount) || 0); }, 0);
-    const totalAssets = fundsTotal + pcfg.cash;
+    const totalAssets = fundsTotal + ledgerCash;
     res.totalAssets = totalAssets;
     if (totalAssets <= 0.01) { res.ok = false; res.error = '总资产为0，无法计算目标金额'; return res; }
     const targetEquity = round2(Math.max(0, totalAssets - pcfg.minCashReserve) * ratio);
@@ -2078,6 +2082,15 @@
     res.windowStatus = windowStatus(now, tradingDay);
 
     const sells = {}; const blocked = []; const buyWants = [];
+    const pendingOutByCode = {};
+    if (data.portfolio && Array.isArray(data.portfolio.trades)) {
+      data.portfolio.trades.forEach(function (t) {
+        if (!t || String(t.status || 'confirmed').trim().toLowerCase() !== 'pending') return;
+        const ty = String(t.type || '').toLowerCase();
+        if ((ty === 'sell' || ty === 'cashdividend') && num(t.amount) > 0)
+          pendingOutByCode[t.code] = (pendingOutByCode[t.code] || 0) + num(t.amount);
+      });
+    }
     const groupExposure = {};
     holdings.forEach(function (h) {
       const g = h.group || '其他';
@@ -2087,6 +2100,7 @@
     const notices = [];
     holdings.forEach(function (f) {
       const cur = num(f.amount) || 0;
+      const availableCur = Math.max(0, cur - (pendingOutByCode[f.code] || 0));
       const profit = num(f.holdingProfit) || 0;
       const w = weightOf(f.code);
       const targetAmt = round2(targetEquity * w / 100);
@@ -2112,7 +2126,7 @@
         if (sd.action === 'review') {
           notices.push(f.code + ' ' + f.name + '：人工复核——' + sd.reason);
         } else if (sd.action === 'sell' && sd.sellRatio > 0) {
-          const stAmt = round2(cur * sd.sellRatio);
+          const stAmt = round2(Math.min(cur * sd.sellRatio, availableCur));
           if (stAmt > 0.005) {
             const kindLabel = sd.kind === 'takeProfit' ? '止盈' : (sd.kind === 'timeStop' ? '时间止损' : (sd.kind === 'trailing' ? '移动止盈' : (sd.kind === 'atrStop' ? 'ATR止损' : '止损')));
             const ratioLabel = sd.sellRatio >= 0.999 ? '100%' : (sd.sellRatio >= 0.66 ? '2/3' : (sd.sellRatio >= 0.49 ? '1/2' : '1/3'));
@@ -2131,7 +2145,7 @@
       }
       // 2.2 再平衡卖出（与止损信号合并：取较大金额，保留止损优先级）
       if (diff < 0 && Math.abs(diff) >= pcfg.minDiff && Math.abs(wDiff) >= pcfg.band) {
-        const amt = round2(Math.min(-diff, cur));
+        const amt = round2(Math.min(-diff, cur, availableCur));
         if (amt > 0.005) {
           if (sells[f.code]) {
             sells[f.code].reason += '；并触发再平衡减仓：当前 ' + curW.toFixed(1) + '% → 实际目标 ' + targetW.toFixed(1) + '%（配置 ' + w.toFixed(1) + '% × 档位 ' + ratio.toFixed(2) + '）';
@@ -2166,12 +2180,19 @@
       const qdii = isQdii(f);
       const curAmt = num(f.amount) || 0;
       if (f.exchangeTraded) { notices.push(code + ' ' + o.name + '：场内 ETF/股票不适用场外申赎规则，已跳过卖单（请在券商端交易）'); return; }
-      if (o.amount > curAmt) o.amount = round2(curAmt);
+      const pendingOut = pendingOutByCode[code] || 0;
+      const availableAmt = Math.max(0, curAmt - pendingOut);
+      if (availableAmt <= 0.005) { notices.push(code + ' ' + o.name + '：当前持仓均已有待确认卖出/现金分红占用，不重复生成卖单'); return; }
+      if (o.amount > availableAmt) {
+        o.amount = round2(availableAmt);
+        o.detail += '；待确认卖出/现金分红占用 ¥' + pendingOut.toFixed(2) + '，本次最多可卖 ¥' + availableAmt.toFixed(2);
+      }
       const minSell = Math.max(0, num(f.minRedeemAmount) > 0 ? num(f.minRedeemAmount) : pcfg.minRedeemAmount);
-      const fullRedeem = o.amount >= curAmt - 0.005;
+      const fullRedeem = o.amount >= availableAmt - 0.005;
       if (!fullRedeem && o.amount < minSell) return;
       const hardGuard = Math.max(pcfg.feeGuardDays, Math.max(0, Math.round(num(f.lockDays) || 0)));
       const fc = holdingFeeInfo(data, code, curAmt, now, hardGuard, qdii);
+      const eligibleAvail = Math.min(fc.eligible, availableAmt);
       o.holdingDays = fc.heldDays;
       if (f.redeemPaused) {
         o.status = 'locked';
@@ -2180,11 +2201,11 @@
         allSells.push(o);
         return;
       }
-      const lock = hardGuard > 0 && fc.eligible < Math.min(o.amount, curAmt) - 0.005;
+      const lock = hardGuard > 0 && eligibleAvail < Math.min(o.amount, availableAmt) - 0.005;
       if (lock) {
-        if (fc.eligible >= minSell || (fc.eligible >= curAmt - 0.005 && fc.eligible > 0)) {
-          notices.push(code + ' ' + o.name + '：仅 ¥' + fc.eligible.toFixed(2) + ' 持有满 ' + hardGuard + ' 天，卖出金额已按可卖份额下调');
-          o.amount = round2(fc.eligible);
+        if (eligibleAvail >= minSell || (eligibleAvail >= availableAmt - 0.005 && eligibleAvail > 0)) {
+          notices.push(code + ' ' + o.name + '：仅 ¥' + eligibleAvail.toFixed(2) + ' 持有满 ' + hardGuard + ' 天且未被待确认流水占用，卖出金额已按可卖份额下调');
+          o.amount = round2(eligibleAvail);
           o.status = 'ok';
           o.feeRate = fc.feeRate;
           o.feeAmount = round2(o.amount * fc.feeRate);

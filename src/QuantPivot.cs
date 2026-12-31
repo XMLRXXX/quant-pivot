@@ -19,8 +19,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("枢机 QuantPivot")]
 [assembly: System.Reflection.AssemblyProduct("枢机 QuantPivot")]
 [assembly: System.Reflection.AssemblyDescription("A股/美股/基金盯盘与量化辅助桌面看板")]
-[assembly: System.Reflection.AssemblyVersion("3.7.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("3.7.1.0")]
+[assembly: System.Reflection.AssemblyVersion("3.7.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("3.7.2.0")]
 
 namespace QuantPivot
 {

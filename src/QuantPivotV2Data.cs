@@ -196,6 +196,45 @@ namespace QuantPivot
             f.annDate = h.annDate ?? ""; f.annTitle = h.annTitle ?? ""; f.annCode = h.annCode ?? ""; f.annNote = h.annNote ?? ""; f.giantRedemptionDate = h.giantRedemptionDate ?? "";
         }
 
+        public static string NormalizeTradeType(string type)
+        {
+            string raw = (type ?? "").Trim().ToLowerInvariant().Replace(" ", "").Replace("_", "").Replace("-", "");
+            if (raw.Length == 0) return "buy";
+            switch (raw)
+            {
+                case "buy":
+                case "subscribe":
+                case "purchase":
+                case "买入":
+                case "申购":
+                case "加仓":
+                    return "buy";
+                case "sell":
+                case "redeem":
+                case "redemption":
+                case "卖出":
+                case "赎回":
+                case "减仓":
+                    return "sell";
+                case "dividend":
+                case "reinvest":
+                case "分红":
+                case "红利再投":
+                    return "dividend";
+                case "cashdividend":
+                case "cash":
+                case "现金分红":
+                    return "cashdividend";
+                case "calibrate":
+                case "calibration":
+                case "校准":
+                case "修正":
+                    return "calibrate";
+                default:
+                    return raw; // 未知类型保留，不自动当买入
+            }
+        }
+
         static void Normalize(PortfolioData data)
         {
             if (data == null) return;
@@ -257,7 +296,7 @@ namespace QuantPivot
             {
                 if (t == null) continue;
                 if (t.id == null) t.id = Guid.NewGuid().ToString("N");
-                if (t.type == null) t.type = "buy";
+                t.type = NormalizeTradeType(t.type);
                 if (t.date == null) t.date = DateTime.Now.ToString("yyyy-MM-dd");
                 if (t.confirmDate == null) t.confirmDate = "";
                 if (string.IsNullOrEmpty(t.status)) t.status = "confirmed";
@@ -298,18 +337,23 @@ namespace QuantPivot
             Normalize(data);
             st.AllFunds = new List<PortfolioFund>(data.funds);
 
-            Dictionary<string, OpeningPosition> openingMap = new Dictionary<string, OpeningPosition>();
+            Dictionary<string, FundPosition> openingMap = new Dictionary<string, FundPosition>();
             foreach (OpeningPosition op in data.openings)
             {
                 if (op == null || string.IsNullOrEmpty(op.code)) continue;
-                openingMap[op.code] = op; // latest opening wins
+                FundPosition p;
+                if (!openingMap.TryGetValue(op.code, out p)) { p = new FundPosition(); p.code = op.code; openingMap[op.code] = p; }
+                // 同一基金允许多条期初记录：与 Android 一致累加，不能由最后一条覆盖
+                p.amount += op.amount;
+                p.holdingProfit += op.holdingProfit;
+                p.yesterdayPnl += op.yesterdayPnl;
             }
             foreach (PortfolioFund f in data.funds)
             {
                 if (f == null || string.IsNullOrEmpty(f.code)) continue;
                 FundPosition p = new FundPosition();
                 p.code = f.code;
-                OpeningPosition op;
+                FundPosition op;
                 if (openingMap.TryGetValue(f.code, out op) && op != null)
                 {
                     p.amount = op.amount;
@@ -338,7 +382,7 @@ namespace QuantPivot
                     p.code = t.code;
                     st.Positions[t.code] = p;
                 }
-                string type = (t.type ?? "").ToLowerInvariant();
+                string type = NormalizeTradeType(t.type);
                 string status = string.IsNullOrEmpty(t.status) ? "confirmed" : t.status.Trim().ToLowerInvariant();
                 if (status != "confirmed") continue; // 仅已确认流水计入持仓；待确认/已撤单/失败均不计入
                 double amt = t.amount;
@@ -377,6 +421,7 @@ namespace QuantPivot
                 {
                     p.amount = Math.Max(0, amt);
                     p.holdingProfit = (double.IsNaN(t.profit) || double.IsInfinity(t.profit)) ? 0 : t.profit;
+                    p.yesterdayPnl = t.yesterdayPnl.HasValue && !double.IsNaN(t.yesterdayPnl.Value) && !double.IsInfinity(t.yesterdayPnl.Value) ? t.yesterdayPnl.Value : 0;
                 }
             }
 
@@ -509,7 +554,7 @@ namespace QuantPivot
         {
             TradeRecord t = new TradeRecord();
             t.id = Guid.NewGuid().ToString("N");
-            t.code = code; t.type = type; t.amount = amount; t.profit = profit;
+            t.code = code; t.type = NormalizeTradeType(type); t.amount = amount; t.profit = profit;
             t.date = string.IsNullOrEmpty(date) ? DateTime.Now.ToString("yyyy-MM-dd") : date;
             t.note = note ?? "";
             long stamp = DateTime.Now.Ticks;
@@ -543,7 +588,7 @@ namespace QuantPivot
                 if (excludeId != null && t.id == excludeId) continue;
                 string st = string.IsNullOrEmpty(t.status) ? "confirmed" : t.status.Trim().ToLowerInvariant();
                 if (st != "pending") continue;
-                string ty = (t.type ?? "").Trim().ToLowerInvariant();
+                string ty = NormalizeTradeType(t.type);
                 if (ty == "sell" || ty == "cashdividend") sum += Math.Max(0, t.amount);
             }
             return sum;

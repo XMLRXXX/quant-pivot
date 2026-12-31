@@ -369,7 +369,7 @@ namespace QuantPivot
             DateTime d = applyDate;
             if (d.TimeOfDay >= new TimeSpan(15, 0, 0)) d = d.Date.AddDays(1);
             DateTime baseDay = QpTradeCalendar.NextTradingDay(d);
-            return QpTradeCalendar.AddTradingDays(baseDay, ConfirmDays(f) + RedemptionArrivalDays(f));
+            return QpTradeCalendar.AddTradingDays(baseDay, RedemptionArrivalDays(f));
         }
         public static string SettlementDatesText(PortfolioFund f, DateTime now)
         {

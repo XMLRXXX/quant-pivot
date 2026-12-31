@@ -933,7 +933,7 @@ namespace QuantPivot
                 qgood.up = 4500; qgood.down = 2200; qgood.zt = 60; qgood.dt = 5; qgood.amount = 9000;
                 qgood.mainFlow = 10; qgood.pctGrid = 1; qgood.pctMetal = 0.5; qgood.pctGold = 0.3; qgood.pctNdx = 0.4;
                 qgood.boardSource = "东财";
-                qgood.funds.Add(new FundRow { code = "025832", name = "测试基金", pct = 0.2 });
+                qgood.funds.Add(new FundRow { code = "910003", name = "测试基金", pct = 0.2 });
                 QpDataQuality.FinalizeSnapshot(qgood, asOf, "东方财富指数", "em", "东方财富涨跌停池");
                 check("v37 quality report PASS + registry TTL", qgood.quality != null && qgood.quality.level == "PASS" && qgood.quality.score == 100 && qgood.dataSources.Count >= 6
                     && qgood.schemaVersion == QpDataQuality.SchemaVersion && QpDataSourceRegistry.TtlFor("K线/趋势") == 3600,
@@ -969,12 +969,12 @@ namespace QuantPivot
                     "locked=" + fcDef.locked + " eligible=" + fcDef.eligible.ToString("F2", CultureInfo.InvariantCulture) + " rate=" + fcDef.feeRate.ToString("F3", CultureInfo.InvariantCulture) + " note=" + fcDef.feeNote);
                 // v3.3: 期初快照（销售平台建账）date 只是快照基准日，不是买入日，不能按持有 1 天冻结
                 PortfolioData snapD = new PortfolioData(); snapD.openingDate = "2026-12-30";
-                snapD.funds.Add(new PortfolioFund { code = "025832", name = "天弘电网A", addedDate = "2026-12-30" });
-                snapD.funds.Add(new PortfolioFund { code = "016452", name = "南方纳指100A", addedDate = "2026-12-30" });
-                snapD.openings.Add(new OpeningPosition { code = "025832", amount = 796.34, date = "2026-12-30", note = "期初快照（销售平台）" });
-                snapD.openings.Add(new OpeningPosition { code = "016452", amount = 1537.77, date = "2026-12-30", note = "期初快照（销售平台）" });
+                snapD.funds.Add(new PortfolioFund { code = "910003", name = "测试权益A", addedDate = "2026-12-30" });
+                snapD.funds.Add(new PortfolioFund { code = "910004", name = "测试海外A", addedDate = "2026-12-30" });
+                snapD.openings.Add(new OpeningPosition { code = "910003", amount = 796.34, date = "2026-12-30", note = "期初快照（销售平台）" });
+                snapD.openings.Add(new OpeningPosition { code = "910004", amount = 1537.77, date = "2026-12-30", note = "期初快照（销售平台）" });
                 PortfolioState snapSt = PortfolioStore.BuildState(snapD);
-                double snapDays = PlanEngine.HoldingTradingDays(snapD, "025832", asOf);
+                double snapDays = PlanEngine.HoldingTradingDays(snapD, "910003", asOf);
                 check("v37 snapshot opening excluded from holding days", Math.Abs(snapDays) < 1e-9, "days=" + snapDays.ToString("F1", CultureInfo.InvariantCulture));
                 QpFeeCheck fsA = QpFeeGuard.Evaluate(snapD, snapSt, snapD.funds[0], 231.52m, asOf, 7, false);
                 QpFeeCheck fsQ = QpFeeGuard.Evaluate(snapD, snapSt, snapD.funds[1], 300m, asOf, 7, true);
@@ -983,18 +983,67 @@ namespace QuantPivot
                 check("v33 QDII opening snapshot not frozen", !fsQ.locked && fsQ.eligible == 1537.77m && Math.Abs(fsQ.heldDays - 7.0) < 1e-9 && Math.Abs(fsQ.feeRate - 0.005) < 1e-9 && fsQ.settlementDays == 10,
                     "locked=" + fsQ.locked + " held=" + fsQ.heldDays.ToString("F1", CultureInfo.InvariantCulture) + " eligible=" + fsQ.eligible.ToString("F2", CultureInfo.InvariantCulture) + " rate=" + fsQ.feeRate.ToString("F3", CultureInfo.InvariantCulture));
                 // v3.3: 期初快照 + 快照后新买入（未满 7 天）混合：只允许期初部分可卖，新买入仍冻结
-                snapD.trades.Add(new TradeRecord { id = "t1", date = "2026-12-31", code = "025832", type = "buy", amount = 100, createdAt = 1 });
+                snapD.trades.Add(new TradeRecord { id = "t1", date = "2026-12-31", code = "910003", type = "buy", amount = 100, createdAt = 1 });
                 PortfolioState snapSt2 = PortfolioStore.BuildState(snapD);
                 QpFeeCheck fsM = QpFeeGuard.Evaluate(snapD, snapSt2, snapD.funds[0], 850m, asOf, 7, false);
                 check("v33 snapshot + new buy keeps 7d guard", fsM.locked && Math.Abs(fsM.eligible - 796.34m) < 0.02m && fsM.snapshotHeld == false,
                     "locked=" + fsM.locked + " eligible=" + fsM.eligible.ToString("F2", CultureInfo.InvariantCulture));
                 // v3.3: 显式 snapshot 标记（真实 portfolio.json 写入）同样生效
                 PortfolioData snapD2 = new PortfolioData(); snapD2.openingDate = "2026-12-30";
-                snapD2.funds.Add(new PortfolioFund { code = "025832", name = "天弘电网A" });
-                snapD2.openings.Add(new OpeningPosition { code = "025832", amount = 796.34, date = "2026-12-30", note = "期初快照（销售平台）", snapshot = true });
+                snapD2.funds.Add(new PortfolioFund { code = "910003", name = "测试权益A" });
+                snapD2.openings.Add(new OpeningPosition { code = "910003", amount = 796.34, date = "2026-12-30", note = "期初快照（销售平台）", snapshot = true });
                 PortfolioState snapSt3 = PortfolioStore.BuildState(snapD2);
                 QpFeeCheck fsE = QpFeeGuard.Evaluate(snapD2, snapSt3, snapD2.funds[0], 231.52m, asOf, 7, false);
                 check("v33 explicit snapshot flag not frozen", !fsE.locked && fsE.eligible == 796.34m && fsE.snapshotHeld, "locked=" + fsE.locked + " eligible=" + fsE.eligible.ToString("F2", CultureInfo.InvariantCulture));
+                // v3.7.2 全盘复核：别名流水、重复期初、校准昨日收益、在途资产与待确认卖出占用
+                PortfolioData openD = new PortfolioData();
+                openD.funds.Add(new PortfolioFund { code = "910010", name = "测试基金" });
+                openD.openings.Add(new OpeningPosition { code = "910010", amount = 100, holdingProfit = 2, yesterdayPnl = 1, date = "2026-01-01" });
+                openD.openings.Add(new OpeningPosition { code = "910010", amount = 200, holdingProfit = 3, yesterdayPnl = 2, date = "2026-01-02" });
+                PortfolioState openSt = PortfolioStore.BuildState(openD);
+                check("v372 multiple openings sum", Math.Abs(openSt.Positions["910010"].amount - 300) < 0.001 && Math.Abs(openSt.Positions["910010"].holdingProfit - 5) < 0.001 && Math.Abs(openSt.Positions["910010"].yesterdayPnl - 3) < 0.001,
+                    "amount=" + openSt.Positions["910010"].amount.ToString("F2", CultureInfo.InvariantCulture));
+                PortfolioData aliasD = new PortfolioData();
+                aliasD.funds.Add(new PortfolioFund { code = "910010", name = "测试基金" });
+                aliasD.openings.Add(new OpeningPosition { code = "910010", amount = 1000, holdingProfit = 100, yesterdayPnl = 2, date = "2026-01-01" });
+                aliasD.trades.Add(new TradeRecord { id = "alias-redeem", code = "910010", type = "redeem", amount = 200, date = "2026-01-02", status = "confirmed" });
+                aliasD.trades.Add(new TradeRecord { id = "alias-cash", code = "910010", type = "现金分红", amount = 50, date = "2026-01-03", status = "confirmed" });
+                aliasD.trades.Add(new TradeRecord { id = "alias-cal", code = "910010", type = "calibrate", amount = 800, profit = 88, yesterdayPnl = 7, date = "2026-01-04", status = "confirmed" });
+                aliasD.trades.Add(new TradeRecord { id = "alias-pending", code = "910010", type = "赎回", amount = 100, date = "2026-01-05", status = "pending" });
+                PortfolioState aliasSt = PortfolioStore.BuildState(aliasD);
+                check("v372 aliases + calibrate yesterday + pending reserve", aliasD.trades[0].type == "sell" && aliasD.trades[1].type == "cashdividend" && PortfolioStore.NormalizeTradeType("mystery") == "mystery"
+                    && Math.Abs(aliasSt.Positions["910010"].amount - 800) < 0.001 && Math.Abs(aliasSt.Positions["910010"].holdingProfit - 88) < 0.001 && Math.Abs(aliasSt.Positions["910010"].yesterdayPnl - 7) < 0.001
+                    && Math.Abs(PortfolioStore.PendingOutReserved(aliasD, "910010", null) - 100) < 0.001,
+                    "amount=" + aliasSt.Positions["910010"].amount.ToString("F2", CultureInfo.InvariantCulture) + " yesterday=" + aliasSt.Positions["910010"].yesterdayPnl.ToString("F2", CultureInfo.InvariantCulture));
+
+                PortfolioData occD = new PortfolioData(); occD.openingDate = "2026-01-01";
+                occD.funds.Add(new PortfolioFund { code = "100001", name = "测试核心A" });
+                occD.openings.Add(new OpeningPosition { code = "100001", amount = 1000, date = "2026-01-01" });
+                occD.trades.Add(new TradeRecord { id = "pending-sell", code = "100001", type = "sell", amount = 500, date = "2026-12-31", status = "pending" });
+                PortfolioState occSt = PortfolioStore.BuildState(occD);
+                PlanConfig occCfg = new PlanConfig(); occCfg.isDefault = false; occCfg.cash = 0; occCfg.defenseRatio = 0.30; occCfg.defenseNoBuy = false;
+                occCfg.minDiff = 1; occCfg.minTrade = 1; occCfg.minRedeemAmount = 0.01; occCfg.maxOrders = 10; occCfg.enableShortTerm = false; occCfg.feeGuardDays = 0;
+                occCfg.maxFundPct = 100; occCfg.maxClusterPct = 100; occCfg.targets.Add(new PlanTarget { code = "100001", weight = 100, strategyType = "core" });
+                PlanResult occPr = PlanEngine.Build(occCfg, occSt, occD, "防守", sseries, asOf, false, ctxOk);
+                decimal occSell = 0; foreach (PlanOrder oo in occPr.orders) if (oo.side == "sell") occSell += oo.amount;
+                check("v372 pending sell occupancy in plan", occPr.ok && occSell <= 500.01m, "newSell=" + occSell.ToString("F2", CultureInfo.InvariantCulture) + " expected<=500");
+                PortfolioData pbD = new PortfolioData(); pbD.openingDate = "2026-01-01";
+                pbD.funds.Add(new PortfolioFund { code = "100001", name = "测试核心A" });
+                pbD.openings.Add(new OpeningPosition { code = "100001", amount = 100, date = "2026-01-01" });
+                pbD.trades.Add(new TradeRecord { id = "pending-buy", code = "100001", type = "buy", amount = 1000, date = "2026-12-31", status = "pending" });
+                PortfolioState pbSt = PortfolioStore.BuildState(pbD);
+                PlanConfig pbCfg = new PlanConfig(); pbCfg.isDefault = false; pbCfg.cash = 10000; pbCfg.minDiff = 1; pbCfg.minTrade = 1; pbCfg.maxOrders = 10; pbCfg.maxFundPct = 100; pbCfg.maxClusterPct = 100;
+                pbCfg.targets.Add(new PlanTarget { code = "100001", weight = 100, strategyType = "core" });
+                PlanResult pbPr = PlanEngine.Build(pbCfg, pbSt, pbD, "进攻", sseries, asOf, false, ctxOk);
+                check("v372 pending buy keeps gross assets", pbPr.ok && Math.Abs(pbPr.totalAssets - 10100) < 0.02 && Math.Abs(pbPr.cash - 9000) < 0.02 && pbPr.ruleVersion == "3.9",
+                    "assets=" + pbPr.totalAssets.ToString("F2", CultureInfo.InvariantCulture) + " cash=" + pbPr.cash.ToString("F2", CultureInfo.InvariantCulture) + " rules=" + pbPr.ruleVersion);
+                DateTime redeemAfter = QpFeeGuard.EstimateRedeemArrival(openD.funds[0], new DateTime(2026, 12, 30, 15, 1, 0));
+                DateTime redeemNext = QpFeeGuard.EstimateRedeemArrival(openD.funds[0], new DateTime(2026, 12, 31, 14, 59, 0));
+                PortfolioFund qdiiTestF = new PortfolioFund { name = "测试海外A", fundType = "qdii", qdii = true };
+                DateTime redeemQdii = QpFeeGuard.EstimateRedeemArrival(qdiiTestF, new DateTime(2026, 12, 31, 14, 0, 0));
+                check("v372 redeem arrival T+7/T+10 from application", redeemAfter == redeemNext && redeemNext == new DateTime(2027, 1, 12) && redeemQdii == new DateTime(2027, 1, 15),
+                    "normal=" + redeemNext.ToString("yyyy-MM-dd") + " qdii=" + redeemQdii.ToString("yyyy-MM-dd"));
+
                 string txt = PlanText.Build(pr3);
                 check("v3 plan text", txt.IndexOf("免责声明") >= 0 && txt.IndexOf("数据审计") >= 0 && txt.IndexOf("¥") >= 0 && txt.IndexOf("冻结") >= 0, "len=" + txt.Length);
                 RecoveryConfig rcfg = new RecoveryConfig();

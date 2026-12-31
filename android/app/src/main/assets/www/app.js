@@ -4,7 +4,7 @@
   const Q = window.QP;
   const L = window.QPLedger;
   const Bridge = Q.getBridge();
-  const APP_VERSION = '1.3.7';
+  const APP_VERSION = '1.3.8';
 
   const S = function (inner) {
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
@@ -1785,7 +1785,7 @@
       '</section>' +
 
       '<section class="card"><div class="about-head"><img class="about-logo" src="logo.png" alt="QuantPivot"><div><div class="about-title">枢机 QuantPivot</div><div class="about-sub">Android 独立版 v' + APP_VERSION + ' · 构建 ' + Q.esc(String(dev.versionCode || '1')) + '</div></div></div>' +
-        '<div class="about-desc">本机离线运行，账本、规则与操作单和桌面端 v3.8 同口径复算。</div>' +
+        '<div class="about-desc">本机离线运行，账本、规则与操作单和桌面端 v3.9 同口径复算。</div>' +
         '<div class="rules-list note-top">' +
           '<div class="rule-row"><div class="rule-k">设备</div><div class="rule-v">' + Q.esc([dev.manufacturer, dev.model].filter(Boolean).join(' ') || 'Android') + ' · Android ' + Q.esc(dev.android || '—') + '</div></div>' +
           '<div class="rule-row"><div class="rule-k">版本</div><div class="rule-v">v' + Q.esc(dev.versionName || APP_VERSION) + '（versionCode ' + Q.esc(String(dev.versionCode || '1')) + '）</div></div>' +
@@ -2933,7 +2933,7 @@
       status: 'confirmed', fee: fee, dcaPlanId: p.id, dcaPeriod: info.period
     });
     if (!Array.isArray(plan.dcaRuns)) plan.dcaRuns = [];
-    plan.dcaRuns.push({ id: runId, planId: p.id, period: info.period, date: today, amount: Q.round2(p.amount), nav: nav > 0 ? nav : 0, shares: nav > 0 ? Q.round2(p.amount / nav * 10000) / 10000 : 0, tradeId: tradeId, note: '定投扣款' });
+    plan.dcaRuns.push({ id: runId, planId: p.id, period: info.period, date: today, amount: Q.round2(p.amount), nav: nav > 0 ? nav : 0, shares: nav > 0 ? Q.round2(Math.max(0, p.amount - fee) / nav * 10000) / 10000 : 0, tradeId: tradeId, note: '定投扣款' });
     L.recalculate(state.data); saveAllData(); rebaseSnapshot(); recomputePlan();
     renderAll(false); renderSheet();
     toast('已记定投 ' + info.period + '：' + Q.fmtMoney(p.amount) + (fee > 0 ? '（申购费约 ¥' + fee.toFixed(2) + '）' : ''));
@@ -3459,7 +3459,9 @@
     const amount = numVal('exec-amount', '实际金额', { min: 0.01 });
     if (o.side === 'sell') {
       const h = (state.data.config.holdings || []).filter(function (x) { return x.code === o.code; })[0];
-      if (amount > Q.num(h.amount) + 0.005) throw new Error('卖出金额不能超过当前持仓 ¥' + Q.fmtMoney(Q.num(h.amount)));
+      const reserved = pendingOutReserved(o.code);
+      const available = Math.max(0, Q.num(h.amount) - reserved);
+      if (amount > available + 0.005) throw new Error('卖出金额不能超过可用持仓 ' + Q.fmtMoney(available) + '（待确认占用 ' + Q.fmtMoney(reserved) + '）');
     }
     const date = strVal('exec-date') || L.todayStr();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('日期格式应为 YYYY-MM-DD');

@@ -698,7 +698,8 @@ namespace QuantPivot
             }
             if (st != "pending") return;
             PortfolioFund f = PortfolioStore.FindFund(data, code);
-            if (t.type == "sell" || t.type == "cashDividend")
+            string tradeType = PortfolioStore.NormalizeTradeType(t.type);
+            if (tradeType == "sell" || tradeType == "cashdividend")
             {
                 PortfolioState cur = PortfolioStore.BuildState(data);
                 FundPosition pos = PortfolioStore.GetPosition(cur, code);

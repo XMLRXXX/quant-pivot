@@ -919,7 +919,7 @@ namespace QuantPivot
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
             tip = new Label();
-            tip.Text = "搜索代码 / 名称（含美股：苹果、英伟达、NDX）；或输入「加仓 017141」「操作单」「美股」「涨跌停」";
+            tip.Text = "搜索代码 / 名称（含美股：苹果、英伟达、NDX）；或输入「加仓 510300」「操作单」「美股」「涨跌停」";
             tip.Font = UiTheme.Px(11.5f, FontStyle.Regular, k);
             tip.ForeColor = P.muted; tip.BackColor = P.page;
             tip.AutoSize = false; tip.TextAlign = ContentAlignment.MiddleLeft; tip.AutoEllipsis = true;

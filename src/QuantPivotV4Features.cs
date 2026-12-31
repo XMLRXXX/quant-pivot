@@ -124,7 +124,7 @@ namespace QuantPivot
             if (cfg.dcaRuns == null) cfg.dcaRuns = new List<DcaRun>();
             DcaRun run = new DcaRun();
             run.id = Guid.NewGuid().ToString("N"); run.planId = p.id; run.period = period; run.date = today;
-            run.amount = Math.Round(p.amount, 2); run.nav = nav; run.shares = nav > 0 ? Math.Round(p.amount / nav, 4) : 0;
+            run.amount = Math.Round(p.amount, 2); run.nav = nav; run.shares = nav > 0 ? Math.Round(Math.Max(0, p.amount - fee) / nav, 4) : 0;
             run.tradeId = t.id; run.note = "定投扣款";
             cfg.dcaRuns.Add(run);
             return run;

@@ -139,7 +139,7 @@ namespace QuantPivot
 
     class PlanResult
     {
-        public string ruleVersion = "3.6";
+        public string ruleVersion = "3.9";
         public string date = "";
         public string generatedAt = "";
         public string band = "中性";
@@ -749,7 +749,7 @@ namespace QuantPivot
             r.date = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             r.generatedAt = now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             if (st == null || st.ActiveFunds.Count == 0) { r.ok = false; r.error = "暂无持仓，无法生成操作单"; return r; }
-            r.ruleVersion = "3.6";
+            r.ruleVersion = "3.9";
             r.targetWeightSum = PlanStore.TargetWeightSum(cfg);
             string configErr = PlanStore.ValidateConfig(cfg, st);
             if (!string.IsNullOrEmpty(configErr))
@@ -774,6 +774,7 @@ namespace QuantPivot
             if (r.targetRatio <= 0 || r.targetRatio > 1.2) r.targetRatio = 0.85;
 
             decimal cash = GetCash(cfg);
+            decimal ledgerCash = cash;
             decimal pendingBuy = 0m;
             if (data != null && data.trades != null)
                 foreach (TradeRecord pt in data.trades)
@@ -789,7 +790,8 @@ namespace QuantPivot
                 r.notices.Add("待确认买入占用现金 ¥" + pendingBuy.ToString("N2", CultureInfo.InvariantCulture) + "，操作单可用现金已按 ¥" + cash.ToString("N2", CultureInfo.InvariantCulture) + " 计算");
             }
             r.cash = (double)cash;
-            double totalAssets = st.TotalAmount + (double)cash;
+            // 待确认买入只占用可用现金，在途资产仍属于总资产
+            double totalAssets = st.TotalAmount + (double)ledgerCash;
             r.totalAssets = totalAssets;
             if (totalAssets <= 0.01) { r.ok = false; r.error = "总资产为0，无法计算目标金额"; return r; }
             double reserve = Math.Max(0, cfg.minCashReserve);
@@ -845,6 +847,21 @@ namespace QuantPivot
                 if (pos != null) groupExposure[g] += pos.amount;
             }
 
+            Dictionary<string, double> pendingOutByCode = new Dictionary<string, double>();
+            if (data != null && data.trades != null)
+            {
+                foreach (TradeRecord pt in data.trades)
+                {
+                    if (pt == null || string.IsNullOrEmpty(pt.code) || pt.amount <= 0) continue;
+                    string pst = string.IsNullOrEmpty(pt.status) ? "confirmed" : pt.status.Trim().ToLowerInvariant();
+                    if (pst != "pending") continue;
+                    string pty = PortfolioStore.NormalizeTradeType(pt.type);
+                    if (pty != "sell" && pty != "cashdividend") continue;
+                    if (!pendingOutByCode.ContainsKey(pt.code)) pendingOutByCode[pt.code] = 0;
+                    pendingOutByCode[pt.code] += pt.amount;
+                }
+            }
+
             Dictionary<string, PlanOrder> sells = new Dictionary<string, PlanOrder>();
             List<PlanOrder> blocked = new List<PlanOrder>();
             List<KeyValuePair<PortfolioFund, double>> buyWants = new List<KeyValuePair<PortfolioFund, double>>();
@@ -855,6 +872,8 @@ namespace QuantPivot
                 if (f == null || string.IsNullOrEmpty(f.code)) continue;
                 FundPosition pos = PortfolioStore.GetPosition(st, f.code);
                 double cur = pos == null ? 0 : pos.amount;
+                double pendingOut = pendingOutByCode.ContainsKey(f.code) ? pendingOutByCode[f.code] : 0;
+                double availableCur = Math.Max(0, cur - pendingOut);
                 double profit = pos == null ? 0 : pos.holdingProfit;
                 double w = PlanStore.WeightOf(cfg, f.code);
                 double targetAmt = Math.Round(targetEquity * w / 100.0, 2);
@@ -886,7 +905,7 @@ namespace QuantPivot
                     }
                     else if (sd.action == "sell" && sd.sellRatio > 0)
                     {
-                        decimal stAmt = Money2(cur * sd.sellRatio);
+                        decimal stAmt = Money2(Math.Min(cur * sd.sellRatio, availableCur));
                         if (stAmt > 0.005m)
                         {
                             PlanOrder o = new PlanOrder();
@@ -906,7 +925,7 @@ namespace QuantPivot
                 // 2.2) Rebalance sell (merge with stop signal: max amount, preserve stop priority)
                 if (diff < 0 && Math.Abs(diff) >= cfg.minDiff && Math.Abs(wDiff) >= cfg.band)
                 {
-                    decimal amt = Money2(Math.Min(-diff, cur));
+                    decimal amt = Money2(Math.Min(Math.Min(-diff, cur), availableCur));
                     if (amt > 0.005m)
                     {
                         PlanOrder existing;
@@ -952,11 +971,24 @@ namespace QuantPivot
                     continue;
                 }
                 bool qdii = QpFeeGuard.IsQdii(f);
-                if (o.amount > Money2(o.currentAmount)) o.amount = Money2(o.currentAmount);
+                decimal currentAmount = Money2(o.currentAmount);
+                decimal pendingOut = Money2(pendingOutByCode.ContainsKey(o.code) ? pendingOutByCode[o.code] : 0);
+                decimal availableAmount = Money2(Math.Max(0, (double)(currentAmount - pendingOut)));
+                if (availableAmount <= 0.005m)
+                {
+                    r.notices.Add(o.code + " " + o.name + "：当前持仓均已有待确认卖出/现金分红占用，不重复生成卖单");
+                    continue;
+                }
+                if (o.amount > availableAmount)
+                {
+                    o.amount = availableAmount;
+                    o.detail += "；待确认卖出/现金分红占用 " + M(pendingOut) + "，本次最多可卖 " + M(availableAmount);
+                }
                 decimal minSell = (decimal)Math.Max(0, f.minRedeemAmount > 0 ? f.minRedeemAmount : cfg.minRedeemAmount);
-                bool fullRedeem = o.amount >= Money2(o.currentAmount) - 0.005m;
+                bool fullRedeem = o.amount >= availableAmount - 0.005m;
                 if (!fullRedeem && o.amount < minSell) continue;
                 QpFeeCheck fc = QpFeeGuard.Evaluate(data, st, f, o.amount, now, Math.Max(cfg.feeGuardDays, f.lockDays), qdii);
+                decimal eligibleAvailable = Math.Min(fc.eligible, availableAmount);
                 o.holdingDays = fc.heldDays;
                 if (fc.totalHeld <= 0.005m) continue;
                 if (f.redeemPaused)
@@ -970,10 +1002,10 @@ namespace QuantPivot
                 }
                 if (fc.locked)
                 {
-                    if (fc.eligible >= minSell || (fc.eligible >= fc.totalHeld - 0.005m && fc.eligible > 0m))
+                    if (eligibleAvailable >= minSell || (eligibleAvailable >= availableAmount - 0.005m && eligibleAvailable > 0m))
                     {
-                        r.notices.Add(o.code + " " + o.name + "：仅 " + M(fc.eligible) + " 持有满 " + Math.Max(cfg.feeGuardDays, f.lockDays) + " 天，卖出金额已按可卖份额下调");
-                        o.amount = fc.eligible;
+                        r.notices.Add(o.code + " " + o.name + "：仅 " + M(eligibleAvailable) + " 持有满 " + Math.Max(cfg.feeGuardDays, f.lockDays) + " 天且未被待确认流水占用，卖出金额已按可卖份额下调");
+                        o.amount = eligibleAvailable;
                         o.feeRate = fc.feeRate;
                         o.feeAmount = Money2((double)o.amount * fc.feeRate);
                         o.feeNote = fc.feeNote;
