@@ -23,10 +23,16 @@ namespace QuantPivot
         public string indexName { get; set; }
         public bool archived { get; set; }
         public string addedDate { get; set; }
+        public string valuationType { get; set; }
+        public string valuationBoard { get; set; }
+        public string valuationName { get; set; }
+        public string proxyCode { get; set; }
+        public string proxyLabel { get; set; }
 
         public PortfolioFund()
         {
             code = ""; name = ""; group = "其他"; etfCode = ""; lookthroughCode = ""; etfName = ""; indexName = ""; addedDate = "";
+            valuationType = ""; valuationBoard = ""; valuationName = ""; proxyCode = ""; proxyLabel = "";
         }
     }
 
@@ -50,6 +56,7 @@ namespace QuantPivot
         public string type { get; set; }   // buy, sell, dividend, calibrate
         public double amount { get; set; }
         public double profit { get; set; } // calibrate: new holdingProfit
+        public double? yesterdayPnl { get; set; } // calibrate 可选：同时校准昨日收益
         public string note { get; set; }
         public long createdAt { get; set; }
         public TradeRecord() { id = ""; date = ""; code = ""; type = "buy"; note = ""; }
@@ -155,6 +162,11 @@ namespace QuantPivot
                 if (f.etfName == null) f.etfName = "";
                 if (f.indexName == null) f.indexName = "";
                 if (f.addedDate == null) f.addedDate = data.openingDate;
+                if (f.valuationType == null) f.valuationType = "";
+                if (f.valuationBoard == null) f.valuationBoard = "";
+                if (f.valuationName == null) f.valuationName = "";
+                if (f.proxyCode == null) f.proxyCode = "";
+                if (f.proxyLabel == null) f.proxyLabel = "";
             }
             foreach (OpeningPosition op in data.openings)
             {
@@ -298,6 +310,8 @@ namespace QuantPivot
                     h.amount = p.amount; h.holdingProfit = p.holdingProfit; h.yesterdayPnl = p.yesterdayPnl;
                     h.etfCode = f.etfCode ?? ""; h.lookthroughCode = f.lookthroughCode ?? "";
                     h.etfName = f.etfName ?? ""; h.indexName = f.indexName ?? "";
+                    h.valuationType = f.valuationType ?? ""; h.valuationBoard = f.valuationBoard ?? "";
+                    h.valuationName = f.valuationName ?? ""; h.proxyCode = f.proxyCode ?? ""; h.proxyLabel = f.proxyLabel ?? "";
                     st.ActiveHoldings.Add(h);
                     st.TotalAmount += p.amount;
                     st.TotalProfit += p.holdingProfit;
@@ -321,6 +335,8 @@ namespace QuantPivot
                 c.code = h.code; c.name = h.name; c.group = h.group;
                 c.amount = h.amount; c.holdingProfit = h.holdingProfit; c.yesterdayPnl = h.yesterdayPnl;
                 c.etfCode = h.etfCode; c.lookthroughCode = h.lookthroughCode; c.etfName = h.etfName; c.indexName = h.indexName;
+                c.valuationType = h.valuationType; c.valuationBoard = h.valuationBoard; c.valuationName = h.valuationName;
+                c.proxyCode = h.proxyCode; c.proxyLabel = h.proxyLabel;
                 list.Add(c);
             }
             cfg.holdings = list;

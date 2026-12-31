@@ -19,8 +19,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("枢机 QuantPivot")]
 [assembly: System.Reflection.AssemblyProduct("枢机 QuantPivot")]
 [assembly: System.Reflection.AssemblyDescription("A股/美股/基金盯盘与量化辅助桌面看板")]
-[assembly: System.Reflection.AssemblyVersion("3.4.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("3.4.0.0")]
+[assembly: System.Reflection.AssemblyVersion("3.5.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("3.5.0.0")]
 
 namespace QuantPivot
 {
@@ -167,10 +167,16 @@ namespace QuantPivot
         public string lookthroughCode { get; set; }
         public string etfName { get; set; }
         public string indexName { get; set; }
+        public string valuationType { get; set; }
+        public string valuationBoard { get; set; }
+        public string valuationName { get; set; }
+        public string proxyCode { get; set; }
+        public string proxyLabel { get; set; }
 
         public HoldingConfig()
         {
             code = ""; name = ""; group = ""; etfCode = ""; lookthroughCode = ""; etfName = ""; indexName = "";
+            valuationType = ""; valuationBoard = ""; valuationName = ""; proxyCode = ""; proxyLabel = "";
         }
     }
 
@@ -3311,6 +3317,23 @@ class Collector
             };
             page3.Controls.Add(clearKeyBtn);
 
+            Button syncBtn = new Button();
+            syncBtn.Text = "手机同步…";
+            syncBtn.Location = new Point(18, 548);
+            syncBtn.Size = new Size(112, 32);
+            syncBtn.Click += delegate
+            {
+                using (PhoneSyncForm sf = new PhoneSyncForm())
+                {
+                    if (sf.ShowDialog(this) == DialogResult.OK)
+                    {
+                        DialogResult = DialogResult.OK;
+                        Close();
+                    }
+                }
+            };
+            Controls.Add(syncBtn);
+
             Button saveBtn = new Button();
             saveBtn.Text = "保存";
             saveBtn.Location = new Point(414, 548);
@@ -3528,6 +3551,8 @@ class Collector
             settingsItem.Click += delegate { OpenSettings(0); };
             ToolStripMenuItem thsItem = new ToolStripMenuItem("同花顺 API Key…");
             thsItem.Click += delegate { OpenSettings(2); };
+            ToolStripMenuItem syncItem = new ToolStripMenuItem("手机同步…");
+            syncItem.Click += delegate { OpenPhoneSync(); };
             autoStartItem = new ToolStripMenuItem("开机自启动");
             autoStartItem.Click += delegate
             {
@@ -3542,6 +3567,7 @@ class Collector
             menu.Items.Add(openData);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(settingsItem);
+            menu.Items.Add(syncItem);
             menu.Items.Add(thsItem);
             menu.Items.Add(autoStartItem);
             menu.Items.Add(new ToolStripSeparator());
@@ -3575,6 +3601,14 @@ class Collector
         void OpenSettings(int tab)
         {
             using (SettingsForm f = new SettingsForm(tab))
+            {
+                if (f.ShowDialog() == DialogResult.OK) wakeEvent.Set();
+            }
+        }
+
+        void OpenPhoneSync()
+        {
+            using (PhoneSyncForm f = new PhoneSyncForm())
             {
                 if (f.ShowDialog() == DialogResult.OK) wakeEvent.Set();
             }

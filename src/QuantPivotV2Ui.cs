@@ -2156,7 +2156,7 @@ namespace QuantPivot
                 }
             }
             DrawKit.Left(g, "枢机", f15b, p.ink, 58, 14, 120, 22, false);
-            DrawKit.Left(g, "QuantPivot v3.4", f10, p.muted, 58, 35, 120, 16, false);
+            DrawKit.Left(g, "QuantPivot v3.5", f10, p.muted, 58, 35, 120, 16, false);
 
             string[] nav = { "总览", "行情", "持仓", "复盘", "操作", "资讯", "设置" };
             int[] navTargets = { 0, 1, 2, 3, 4, 5, 6 };
@@ -4020,7 +4020,7 @@ namespace QuantPivot
             float card5H = 46f + rowH + 14f;
             DrawKit.Card(g, p, x, y, sw, card5H);
             DrawKit.Left(g, "关于", f15b, p.ink, x + 20, y + 14, 100, 24, false);
-            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v3.4.0 · 行情/资讯/持仓/量化，不自动交易", "", "", "");
+            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v3.5.0 · 行情/资讯/持仓/量化/手机同步，不自动交易", "", "", "");
             return y + card5H;
         }
 

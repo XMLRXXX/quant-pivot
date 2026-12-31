@@ -1,8 +1,9 @@
-# 枢机（QuantPivot）v3.4
+# 枢机（QuantPivot）v3.5
 
-Windows 纯窗口桌面盯盘与量化辅助软件：A 股大盘打分 + 涨跌停池/涨跌分布 + 美股指数与个股（报价/资料/K 线）+ 支付宝场外基金持仓与穿透估算 + 股票/ETF/基金/美股搜索与自选 + 可交互 K 线 + 量化指标/信号扫描/策略回测/风险与穿透分析 + v3 风控闸门操作单 + 非持仓量化推荐 + 小资金渐进回本计划 + 规则前向验证/修订账本/压力测算 + 公开资讯中心 + Tushare 收盘日线备份校验。
+Windows 纯窗口桌面盯盘与量化辅助软件（附 Android 独立账本 App，同一 Wi-Fi 局域网双向同步）：A 股大盘打分 + 涨跌停池/涨跌分布 + 美股指数与个股（报价/资料/K 线）+ 支付宝场外基金持仓与穿透估算 + 股票/ETF/基金/美股搜索与自选 + 可交互 K 线 + 量化指标/信号扫描/策略回测/风险与穿透分析 + v3 风控闸门操作单 + 非持仓量化推荐 + 小资金渐进回本计划 + 规则前向验证/修订账本/压力测算 + 公开资讯中心 + Tushare 收盘日线备份校验 + 手机局域网同步。
 
-- 程序：`dist\QuantPivot.exe`（.NET Framework 4.x WinForms，单文件，免安装，约 666 KB，内嵌「K线脉冲」图标，版本 3.4.0）
+- 程序：`dist\QuantPivot.exe`（.NET Framework 4.x WinForms，单文件，免安装，约 711 KB，内嵌「K线脉冲」图标，版本 3.5.0）
+- 安卓端：`android/`（WebView 独立账本 App，v1.0.0，包名 `com.xmlrxxx.quantpivot`；Release 提供 `QuantPivot-Android-v1.0.0.apk`）
 - 运行目录：`dist\`（配置、账本、缓存都在此目录，可整体拷贝迁移）
 - 不自动下单：所有交易由用户在支付宝/券商 App 本人确认；软件输出的是按规则计算的参考操作单。
 - 主数据：
@@ -25,7 +26,7 @@ Windows 纯窗口桌面盯盘与量化辅助软件：A 股大盘打分 + 涨跌�
 | **复盘** | 日期切换、5 个 KPI、总分折线、当日持仓估算、拆解与触发数据；底部「**规则验证 · 前向统计**」：T+1/5/20/60 胜率、期望、样本数，假止损率、未通过买单影子收益、基金超额/修订偏差，以及「**压力测算 · 连续 10 笔止损**」剩余资产与回本需涨 |
 | **操作** | 三个 Tab：**今日操作单**（精确到 基金/方向/金额/目标权重/费用/持有天数/执行状态：可执行、已冻结、已核对、已执行、未通过区；显示档位与目标权益、规则核对、**修订历史 ›** 账本弹窗、目标配置对照；支持查看资讯、复制操作单、重新计算、规则设置）、**信号中心**（持仓代理 ETF/指数/自选/前十大重仓股量化扫描）、**策略回测**（沪深300 对照，T+1 执行、双边 0.25% 费用） |
 | **资讯** | 公告/快讯/政策·央行/研报/董秘问答筛选、每页 8 条、打开原文；左栏国债收益率（2Y/5Y/10Y/30Y 与 10Y−2Y）、集合竞价/盘前股本、ETF IOPV |
-| **设置** | 数据源与刷新（消息面偏置、量能目标与刷新间隔、A 股/板块数据说明、**美股/全球数据说明**、同花顺 Key、Tushare Token、数据目录）；提醒规则；外观主题（跟随/浅色/深色，v3.1 毛玻璃视觉）；持仓管理；操作单数据（清空历史）；**数据安全（本地备份）**；关于 |
+| **设置** | 数据源与刷新（消息面偏置、量能目标与刷新间隔、A 股/板块数据说明、**美股/全球数据说明**、同花顺 Key、Tushare Token、数据目录）；提醒规则；外观主题（跟随/浅色/深色，v3.1 毛玻璃视觉）；持仓管理；操作单数据（清空历史）；**数据安全（本地备份）**；**手机同步…（同一 Wi-Fi 局域网直连）**；关于 |
 
 主窗口纯窗口运行，无托盘、无气泡弹窗；提醒显示在总览「今日关注」。
 v3.1 视觉：主界面统一为半透明毛玻璃卡片/侧栏/按钮，带柔和环境光背景；弹窗按钮、卡片面板与标题条同步为玻璃质感，浅色/深色双主题对比度保持可读。
@@ -136,6 +137,14 @@ QuantPivot.exe --selftest out.txt                           全量自检（会�
 - **文案同步**：规则设置字段、操作页规则核对卡、未冻结卖单费用说明都明确显示“0=不冻结仅提示费用 / 未开启持有期冻结，仅提示费用，不拦卖单”；冻结提示中的天数改为读取配置值。
 - **自检扩展**：默认配置改为 0 校验、默认未满 7 天卖单不冻结但提示 1.50% 赎回费、显式设置 7 天保护仍会冻结。
 
+**v3.5 手机同步与 Android 独立账本 v1.0.0**
+
+- **手机端独立运行**：Android App 内置 H5 账本/规则/操作单引擎，持仓、流水、目标权重、规则、现金与自选全部保存在手机本机（不依赖导入导出或桌面常开），仍只计算、不自动下单。
+- **同一 Wi-Fi 双向同步**：手机「设置 → 开启同步」显示临时地址与 6 位配对码（2 分钟有效，仅内存保存同步数据）；桌面「设置 → 手机同步…」或托盘菜单连接并自动发现，先展示双方合并预览，确认后桌面先自动备份再写回，手机留回滚点可撤销。
+- **合并与兼容**：按记录字段合并账本/目标/自选，支持冲突策略切换；兼容旧版 Windows Ticks 与 Android 毫秒时间戳；同步只交换账本与配置，不传同花顺/Tushare Key。
+- **同步入口**：桌面设置页左下「手机同步…」与托盘菜单；Android 设置页「开启同步」。
+- **发布资产**：`QuantPivot.exe`（桌面 v3.5.0）与 `QuantPivot-Android-v1.0.0.apk`（公开演示种子，不携带任何个人持仓）。
+
 ## 六、源码与构建
 
 `build.ps1`（PowerShell 5.1 + csc v4.0.30319）：
@@ -156,6 +165,7 @@ QuantPivot.exe --selftest out.txt                           全量自检（会�
 - `src\QuantPivotV3Ledger.cs`：v3.1 修订账本、前向统计、压力测算、本地备份服务
 - `src\QuantPivotV3Recommend.cs`：非持仓基金量化推荐
 - `src\QuantPivotV3Recovery.cs` / `QuantPivotV3RecoveryUi.cs`：小资金渐进回本计划算法与弹窗
+- `src\QuantPivotV4Sync.cs`：`QpSyncEngine` 三方字段合并引擎 + `PhoneSyncForm` 手机同步弹窗（局域网发现、配对码、合并预览、备份写回）
 - `assets\app_icon.ico`：应用图标（K线脉冲）
 
 构建命令：
@@ -165,11 +175,21 @@ Set-Location '<项目目录>\QuantPivot'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
+
+**Android 端（`android/`，v1.0.0）**
+
+- 构建环境：JDK 17、Android SDK（build-tools 35.0.0、platform android-35），无需 Gradle；`tools\build_apk.sh` 用 aapt2/javac/d8/apksigner 打包。
+- 主要文件：`app/src/main/assets/www/`（`index.html`、`style.css`、`core.js`、`ledger.js`、`app.js`）；`assets/seed/` 为公开演示种子（3 只示例基金）；`LanSyncServer.java`（HTTP+UDP 39527 同步服务）；`MainActivity.java`（WebView、同步桥接、亮屏保活）。
+- 同步协议：`GET /qp/ping`、`GET /qp/data?code=`、`POST /qp/apply?code=`；UDP 39527 响应 `QPSYNC_DISCOVER_V1`；配对码 6 位、服务 2 分钟有效、单次应用后自动关闭。
+- 本地存储：H5 `localStorage` 前缀 `qp_file_`，保存 `portfolio.json / config.json / plan.json / watchlist.json / sync_base.json / rollback_0.json / snapshot_cache.json`。
+- 自建私用包时，可自行替换 `assets/seed/` 中的 JSON 后重新运行构建脚本；不要将真实持仓与密钥提交到公开仓库。
+
 注意：csc C# 5 语法（不能用 `$""`、`?.`、`nameof`、`out var`）；`/out` 含中文路径时先输出 ASCII 临时名再改名；编译前若 `dist\QuantPivot.exe` 正在运行需先关闭。
 
 ## 七、文档
 
 - `docs\使用说明.txt`：日常启动、页面操作、操作单执行流程、FAQ
+- `docs\v3.5_更新说明.md`：v3.5 手机局域网同步与 Android v1.0.0
 - `docs\v3.4_更新说明.md`：v3.4 与 v3.0–v3.3 面向用户的更新说明
 - `docs\v2.3_更新说明.md`：v2.3 新增功能、放置位置与用法
 - `docs\v2_ui_design.md`：v2 视觉设计规范（历史，部分内容延续）
