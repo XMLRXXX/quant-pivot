@@ -635,6 +635,58 @@ namespace QuantPivot
         public PlanConfig cfg;
     }
 
+    static class QpCircuitBreaker
+    {
+        public const int CooldownTradingDays = 5;
+        static string FilePath { get { return Path.Combine(Store.DataRoot, "circuit_breaker.json"); } }
+
+        public static string UntilText()
+        {
+            try
+            {
+                if (!File.Exists(FilePath)) return "";
+                string txt = File.ReadAllText(FilePath, Encoding.UTF8);
+                int p = txt.IndexOf("until=");
+                if (p < 0) return "";
+                string u = txt.Substring(p + 6).Split('\n')[0].Trim();
+                return u;
+            }
+            catch { return ""; }
+        }
+
+        public static bool IsActive()
+        {
+            string u = UntilText();
+            DateTime until;
+            if (!DateTime.TryParseExact(u, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out until)) return false;
+            return DateTime.Today <= until.Date;
+        }
+
+        public static string ActiveText()
+        {
+            if (!IsActive()) return "";
+            return "组合回撤 ≥15% 熔断冷静期中：禁止新增买入，冷静至 " + UntilText() + "（触发后 5 个交易日）";
+        }
+
+        public static void TripIfNeeded(double drawdownPct)
+        {
+            if (drawdownPct < 15.0 || IsActive()) return;
+            try
+            {
+                DateTime d = DateTime.Today.AddDays(1);
+                int added = 0;
+                while (added < CooldownTradingDays)
+                {
+                    if (d.DayOfWeek != DayOfWeek.Saturday && d.DayOfWeek != DayOfWeek.Sunday) added++;
+                    if (added < CooldownTradingDays) d = d.AddDays(1);
+                }
+                Directory.CreateDirectory(Store.DataRoot);
+                File.WriteAllText(FilePath, "trigger=" + DateTime.Today.ToString("yyyy-MM-dd") + "\nuntil=" + d.ToString("yyyy-MM-dd") + "\nreason=drawdown>=15%\n", Encoding.UTF8);
+            }
+            catch { }
+        }
+    }
+
     static class QpRiskGate
     {
         public const double GapBuffer = 0.015; // 1.5% 跳空/净值滞后缓冲
@@ -647,9 +699,12 @@ namespace QuantPivot
             double b = Math.Min(cash, gap);
             if (!double.IsNaN(drawdownPct))
             {
-                if (drawdownPct >= 10.0) b = 0;
+                // v3.6 三级回撤风控：≥5% 预算减半；≥10% 暂停新增；≥15% 熔断并冷静 5 个交易日
+                if (drawdownPct >= 15.0) { QpCircuitBreaker.TripIfNeeded(drawdownPct); b = 0; }
+                else if (drawdownPct >= 10.0) b = 0;
                 else if (drawdownPct >= 5.0) b *= 0.5;
             }
+            if (QpCircuitBreaker.IsActive()) b = 0;
             if (!double.IsNaN(dailyPnlPct) && dailyPnlPct <= -cfg.dailyLossLimitPct * 100.0) b = 0;
             if (!double.IsNaN(weeklyPnlPct) && weeklyPnlPct <= -cfg.weeklyLossLimitPct * 100.0) b *= 0.5;
             if (!double.IsNaN(monthlyPnlPct) && monthlyPnlPct <= -cfg.monthlyLossLimitPct * 100.0) b = 0;

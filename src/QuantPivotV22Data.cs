@@ -654,6 +654,10 @@ namespace QuantPivot
         public int days, trades;
         public double totalReturn = double.NaN, annReturn = double.NaN, maxDrawdown = double.NaN, sharpe = double.NaN, winRate = double.NaN;
         public double benchReturn = double.NaN, benchMaxDrawdown = double.NaN;
+        // v3.6 防过拟合：固定参数、前后分段样本外检验（不做参数寻优）
+        public bool hasOos;
+        public int splitDay;
+        public double isReturn = double.NaN, oosReturn = double.NaN, isBenchReturn = double.NaN, oosBenchReturn = double.NaN, isMaxDrawdown = double.NaN, oosMaxDrawdown = double.NaN;
         public List<double> equity = new List<double>();
         public List<double> bench = new List<double>();
     }
@@ -943,6 +947,18 @@ namespace QuantPivot
             }
             return mdd * 100.0;
         }
+        static double MaxDrawdown(List<double> a, int from, int to)
+        {
+            if (a == null || from < 0 || to >= a.Count || from > to) return double.NaN;
+            double peak = a[from], dd = 0;
+            for (int i = from; i <= to; i++)
+            {
+                if (a[i] > peak) peak = a[i];
+                if (peak > 0) { double d = (peak - a[i]) / peak * 100.0; if (d > dd) dd = d; }
+            }
+            return dd;
+        }
+
 
         static double Std(double[] a)
         {
@@ -1072,6 +1088,20 @@ namespace QuantPivot
             double sd = Std(rets.ToArray());
             res.sharpe = (double.IsNaN(sd) || sd < 1e-9) ? double.NaN : (res.annReturn - 1.5) / (sd * Math.Sqrt(252) * 100);
             res.winRate = closed > 0 ? (double)wins / closed * 100 : double.NaN;
+            // 固定切分：前 70% 样本内、后 30% 样本外；策略参数从未针对任一段调优
+            int split = (int)Math.Floor(n * 0.7);
+            if (split < 25) split = 25;
+            if (split > n - 8) split = n - 8;
+            if (split > 0 && split < n)
+            {
+                res.hasOos = true; res.splitDay = split;
+                res.isReturn = (eq[split - 1] - 1) * 100;
+                res.isBenchReturn = (bh[split - 1] - 1) * 100;
+                res.oosReturn = (eq[n - 1] / eq[split - 1] - 1) * 100;
+                res.oosBenchReturn = (bh[n - 1] / bh[split - 1] - 1) * 100;
+                res.isMaxDrawdown = MaxDrawdown(eq, 0, split - 1);
+                res.oosMaxDrawdown = MaxDrawdown(eq, split - 1, n - 1);
+            }
             res.equity = eq; res.bench = bh; res.ok = true;
             return res;
         }

@@ -1,10 +1,12 @@
-# 枢机 QuantPivot · Android 端 v1.0.0
+# 枢机 QuantPivot · Android 端 v1.1.0
 
-独立运行的安卓 WebView 基金账本与决策台：持仓、期初快照、流水、目标权重、操作单规则、现金与自选均保存在手机本机（`localStorage` 键前缀 `qp_file_`），只计算、不自动下单。
+独立运行的安卓 WebView 基金账本与决策台：总览、行情、持仓、操作、研究、设置六个 Tab；持仓、期初快照、流水、目标权重、操作单规则、现金与自选均保存在手机本机（`localStorage` 键前缀 `qp_file_`），只计算、不自动下单。
 
 ## 目录
 
-- `app/src/main/assets/www/`：H5 界面与计算引擎（`index.html`、`style.css`、`core.js`、`ledger.js`、`app.js`）
+- `app/src/main/assets/www/`：H5 界面与计算引擎（`index.html`、`style.css`、`core.js`、`ledger.js`、`app.js`、`research.js`）
+  - `research.js`：信号中心、策略回测（前 70% 样本内 / 后 30% 样本外）、复盘汇总、财经快讯、基金前十大穿透解析
+  - `core.js`：K 线抓取（支持 40–600 根）与技术指标（SMA/EMA/MACD/RSI/ATR）
 - `app/src/main/assets/seed/`：首次启动可选载入的演示账本（3 只示例基金，公开数据）
 - `app/src/main/java/com/xmlrxxx/quantpivot/MainActivity.java`：WebView 容器、原生桥接与同步前端控制
 - `app/src/main/java/com/xmlrxxx/quantpivot/LanSyncServer.java`：局域网同步服务（HTTP + UDP 39527 广播发现，6 位配对码，2 分钟有效）
@@ -23,6 +25,15 @@ bash tools/build_apk.sh
 ```
 
 输出：`build/QuantPivot-Android-<versionName>.apk`。请使用自己的签名 keystore；不要将 keystore、密码或真实持仓提交到仓库。
+
+
+## v1.1.0 新增
+
+- 底部导航新增「研究」Tab：信号中心（自选与持仓代理 K 线扫描）、策略回测（三套固定预设策略、T+1、双边 0.25%、样本内外对照与资金曲线）、复盘（今日操作/轨迹/账本质量/纪律核对）、资讯（东财快讯，新浪 7×24 兜底）。
+- 行情、持仓与基金详情新增「查看日 K 线 / 代理 K 线」弹层：最近 60 根 K 线、MA5/MA20、点击或前后步进查看单日 OHLC 与技术面。
+- 基金详情新增前十大股票穿透风险卡：使用最新季报前十大与截止日期；ETF 联接基金自动改用对应 ETF 前十大并标注，季报披露有滞后。
+- 设置页新增「消息面与量能目标」卡：消息面偏置（-15%~+15%）与量能目标（万亿）可在手机上直接修改保存。
+- 版本号升至 `versionCode=3` / `versionName=1.1.0`；仍只计算、不自动下单。
 
 ## 与桌面端同步
 

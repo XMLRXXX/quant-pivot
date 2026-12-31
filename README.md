@@ -1,8 +1,8 @@
-# 枢机（QuantPivot）v3.5
+# 枢机（QuantPivot）v3.6
 
-Windows 纯窗口桌面盯盘与量化辅助软件（附 Android 独立账本 App，同一 Wi-Fi 局域网双向同步）：A 股大盘打分 + 涨跌停池/涨跌分布 + 美股指数与个股（报价/资料/K 线）+ 支付宝场外基金持仓与穿透估算 + 股票/ETF/基金/美股搜索与自选 + 可交互 K 线 + 量化指标/信号扫描/策略回测/风险与穿透分析 + v3 风控闸门操作单 + 非持仓量化推荐 + 小资金渐进回本计划 + 规则前向验证/修订账本/压力测算 + 公开资讯中心 + Tushare 收盘日线备份校验 + 手机局域网同步。
+Windows 纯窗口桌面盯盘与量化辅助软件（附 Android 独立账本 App，同一 Wi-Fi 局域网双向同步）：A 股大盘打分 + 涨跌停池/涨跌分布 + 美股指数与个股（报价/资料/K 线）+ 支付宝场外基金持仓与穿透估算 + 股票/ETF/基金/美股搜索与自选 + 可交互 K 线 + 量化指标/信号扫描/策略回测/风险与穿透分析 + 回测样本外验证 + 数据质量中心 + 成本看板 + 组合回撤熔断 + v3 风控闸门操作单 + 非持仓量化推荐 + 小资金渐进回本计划 + 规则前向验证/修订账本/压力测算 + 公开资讯中心 + Tushare 收盘日线备份校验 + 手机局域网同步。
 
-- 程序：`dist\QuantPivot.exe`（.NET Framework 4.x WinForms，单文件，免安装，约 711 KB，内嵌「K线脉冲」图标，版本 3.5.0）
+- 程序：`dist\QuantPivot.exe`（.NET Framework 4.x WinForms，单文件，免安装，约 724 KB，内嵌「K线脉冲」图标，版本 3.6.0）
 - 安卓端：`android/`（WebView 独立账本 App，v1.0.0，包名 `com.xmlrxxx.quantpivot`；Release 提供 `QuantPivot-Android-v1.0.0.apk`）
 - 运行目录：`dist\`（配置、账本、缓存都在此目录，可整体拷贝迁移）
 - 不自动下单：所有交易由用户在支付宝/券商 App 本人确认；软件输出的是按规则计算的参考操作单。
@@ -13,7 +13,7 @@ Windows 纯窗口桌面盯盘与量化辅助软件（附 Android 独立账本 Ap
   - `plan.json`：操作单规则配置（目标权重、现金、持有保护等）；最近一次操作单结果存 `data\plan\result-YYYY-MM-DD.json`
   - `ths.key` / `tushare.key`：本机 DPAPI 加密的 API Key（勿上传/分享）
   - `data\YYYY-MM-DD\`：`latest.json`、`snapshots.csv`、`review.md`、`sources.log`
-  - `data\holdings_cache.json`：基金/ETF 前十大持仓缓存；`data\kline\`、`data\plan\`（含 `ledger\` 修订账本与 `audit.jsonl`）、`data\recovery\`、`data\backups\`、`data\news\`、`data\tushare\`
+  - `data\holdings_cache.json`：基金/ETF 前十大持仓缓存；`data\kline\`、`data\plan\`（含 `ledger\` 修订账本与 `audit.jsonl`）、`data\recovery\`、`data\backups\`、`data\news\`、`data\tushare\`、`data\circuit_breaker.json`（回撤熔断冷静期）
   - 设置页「数据安全 → 本地备份」可一键把配置/持仓/自选/计划/账本/回本计划复制到 `data\backups\qp-backup-时间戳\`（不备份 K 线缓存，不上传）
 
 ## 一、七个页面（左侧导航；`Ctrl+1…7` 切换，`F5` 刷新，`Ctrl+K` 快捷命令）
@@ -24,9 +24,9 @@ Windows 纯窗口桌面盯盘与量化辅助软件（附 Android 独立账本 Ap
 | **行情** | 左栏：搜索框（A 股/ETF/基金/**美股中文名或代码**，380ms 防抖）、搜索结果、**自选 / 持仓 / 美股**三个 Tab；右栏详情：价格、涨跌、K 线（日/周/月，可切 60 分）、指标叠加（MA/BOLL，点「日K」按钮）、副图（成交量/MACD/KDJ/RSI）、**可缩放与十字线**、关键数据栅格。美股 Tab 默认 7 个标的（NDX/SPX/DJI/NVDA/AAPL/TSLA/MSFT），隐藏 60 分 K 线，K 线来自新浪美股日线。场外基金显示净值日期 + 持仓估算。按钮：加入自选 / 加入持仓 / 查看持仓 |
 | **持仓** | KPI（总金额、今日估算、持有收益、昨日收益）、分组占比、持仓列表、右侧详情（估算、前十大持仓穿透明细——**点击前十大持仓行直接打开对应股票/ETF K 线**、风险与穿透附加卡：集中度/风格暴露/前十大穿透标的）。加仓/减仓/卖出/编辑/交易记录/归档/添加基金 |
 | **复盘** | 日期切换、5 个 KPI、总分折线、当日持仓估算、拆解与触发数据；底部「**规则验证 · 前向统计**」：T+1/5/20/60 胜率、期望、样本数，假止损率、未通过买单影子收益、基金超额/修订偏差，以及「**压力测算 · 连续 10 笔止损**」剩余资产与回本需涨 |
-| **操作** | 三个 Tab：**今日操作单**（精确到 基金/方向/金额/目标权重/费用/持有天数/执行状态：可执行、已冻结、已核对、已执行、未通过区；显示档位与目标权益、规则核对、**修订历史 ›** 账本弹窗、目标配置对照；支持查看资讯、复制操作单、重新计算、规则设置）、**信号中心**（持仓代理 ETF/指数/自选/前十大重仓股量化扫描）、**策略回测**（沪深300 对照，T+1 执行、双边 0.25% 费用） |
+| **操作** | 三个 Tab：**今日操作单**（精确到 基金/方向/金额/目标权重/费用/持有天数/执行状态：可执行、已冻结、已核对、已执行、未通过区；显示档位与目标权益、规则核对、**修订历史 ›** 账本弹窗、目标配置对照；支持查看资讯、复制操作单、重新计算、规则设置）、**信号中心**（持仓代理 ETF/指数/自选/前十大重仓股量化扫描）、**策略回测**（沪深300 对照，T+1 执行、双边 0.25% 费用，前 70% 样本内 / 后 30% 样本外对照） |
 | **资讯** | 公告/快讯/政策·央行/研报/董秘问答筛选、每页 8 条、打开原文；左栏国债收益率（2Y/5Y/10Y/30Y 与 10Y−2Y）、集合竞价/盘前股本、ETF IOPV |
-| **设置** | 数据源与刷新（消息面偏置、量能目标与刷新间隔、A 股/板块数据说明、**美股/全球数据说明**、同花顺 Key、Tushare Token、数据目录）；提醒规则；外观主题（跟随/浅色/深色，v3.1 毛玻璃视觉）；持仓管理；操作单数据（清空历史）；**数据安全（本地备份）**；**手机同步…（同一 Wi-Fi 局域网直连）**；关于 |
+| **设置** | 数据源与刷新（消息面偏置、量能目标与刷新间隔、A 股/板块数据说明、**美股/全球数据说明**、同花顺 Key、Tushare Token、数据目录）；提醒规则；外观主题（跟随/浅色/深色，v3.1 毛玻璃视觉）；持仓管理；操作单数据（清空历史）；**数据安全（本地备份）**；**手机同步…（同一 Wi-Fi 局域网直连）**；**数据质量与成本**（数据质量中心 / 成本看板）；关于 |
 
 主窗口纯窗口运行，无托盘、无气泡弹窗；提醒显示在总览「今日关注」。
 v3.1 视觉：主界面统一为半透明毛玻璃卡片/侧栏/按钮，带柔和环境光背景；弹窗按钮、卡片面板与标题条同步为玻璃质感，浅色/深色双主题对比度保持可读。
@@ -145,6 +145,15 @@ QuantPivot.exe --selftest out.txt                           全量自检（会�
 - **同步入口**：桌面设置页左下「手机同步…」与托盘菜单；Android 设置页「开启同步」。
 - **发布资产**：`QuantPivot.exe`（桌面 v3.5.0）与 `QuantPivot-Android-v1.0.0.apk`（公开演示种子，不携带任何个人持仓）。
 
+**v3.6 数据质量、成本看板、回测防过拟合与回撤熔断**
+
+- **数据质量中心**（设置 → 数据质量与成本 → 数据质量中心）：只读报告弹窗，汇总行情快照完整度/阶段/来源/告警、规则数据审计结论与缺失原因、本机账本数量与基准日、各持仓代理 K 线覆盖（≥60 根）、前十大穿透集中度与处理建议；支持一键复制。
+- **成本看板**（设置 → 数据质量与成本 → 成本看板）：列出今日操作单每笔预估赎回费/申购费估算、合计成本与占成交额比例、持有期费率阶梯、历史流水成本观察与成本纪律提醒；只读估算，不修改订单。
+- **策略回测样本外**（操作页 → 策略回测）：固定以前 70% 为样本内、后 30% 为样本外，不寻优参数；回测卡新增样本内/样本外收益、基准收益、超额、最大回撤等区间对照，明确标注历史回测不代表未来。
+- **组合回撤熔断**（风控闸门）：组合回撤达到 15% 触发熔断并进入 5 个交易日冷静期，冷静期内禁止新增买入；回撤 10% 暂停买入、5% 买入预算减半，熔断状态写入 `data\circuit_breaker.json`，操作单显示冷静期提示。
+- **版本与同步**：桌面端版本升至 v3.6.0，局域网同步写入的 `appVersion` 为 `desktop-3.6.0`。
+- **Android 端 v1.1.0**：新增「研究」Tab（信号中心、策略回测、复盘、资讯）；行情/持仓/基金支持交互日 K 线；基金详情新增前十大股票穿透（ETF 联接基金自动展示对应 ETF 前十大）；设置页新增消息面偏置与量能目标编辑；仍为独立本机账本，不自动下单。
+
 ## 六、源码与构建
 
 `build.ps1`（PowerShell 5.1 + csc v4.0.30319）：
@@ -166,6 +175,7 @@ QuantPivot.exe --selftest out.txt                           全量自检（会�
 - `src\QuantPivotV3Recommend.cs`：非持仓基金量化推荐
 - `src\QuantPivotV3Recovery.cs` / `QuantPivotV3RecoveryUi.cs`：小资金渐进回本计划算法与弹窗
 - `src\QuantPivotV4Sync.cs`：`QpSyncEngine` 三方字段合并引擎 + `PhoneSyncForm` 手机同步弹窗（局域网发现、配对码、合并预览、备份写回）
+- `src\QuantPivotV36Insights.cs`：v3.6 数据质量中心 / 成本看板只读报告与弹窗
 - `assets\app_icon.ico`：应用图标（K线脉冲）
 
 构建命令：
@@ -176,10 +186,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 
-**Android 端（`android/`，v1.0.0）**
+**Android 端（`android/`，v1.1.0）**
 
 - 构建环境：JDK 17、Android SDK（build-tools 35.0.0、platform android-35），无需 Gradle；`tools\build_apk.sh` 用 aapt2/javac/d8/apksigner 打包。
-- 主要文件：`app/src/main/assets/www/`（`index.html`、`style.css`、`core.js`、`ledger.js`、`app.js`）；`assets/seed/` 为公开演示种子（3 只示例基金）；`LanSyncServer.java`（HTTP+UDP 39527 同步服务）；`MainActivity.java`（WebView、同步桥接、亮屏保活）。
+- 主要文件：`app/src/main/assets/www/`（`index.html`、`style.css`、`core.js`、`ledger.js`、`app.js`、`research.js`）；`assets/seed/` 为公开演示种子（3 只示例基金）；`LanSyncServer.java`（HTTP+UDP 39527 同步服务）；`MainActivity.java`（WebView、同步桥接、亮屏保活）。
 - 同步协议：`GET /qp/ping`、`GET /qp/data?code=`、`POST /qp/apply?code=`；UDP 39527 响应 `QPSYNC_DISCOVER_V1`；配对码 6 位、服务 2 分钟有效、单次应用后自动关闭。
 - 本地存储：H5 `localStorage` 前缀 `qp_file_`，保存 `portfolio.json / config.json / plan.json / watchlist.json / sync_base.json / rollback_0.json / snapshot_cache.json`。
 - 自建私用包时，可自行替换 `assets/seed/` 中的 JSON 后重新运行构建脚本；不要将真实持仓与密钥提交到公开仓库。
@@ -189,6 +199,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ## 七、文档
 
 - `docs\使用说明.txt`：日常启动、页面操作、操作单执行流程、FAQ
+- `docs\v3.6_更新说明.md`：v3.6 桌面端数据质量/成本看板/回测样本外/回撤熔断与 Android v1.1.0
 - `docs\v3.5_更新说明.md`：v3.5 手机局域网同步与 Android v1.0.0
 - `docs\v3.4_更新说明.md`：v3.4 与 v3.0–v3.3 面向用户的更新说明
 - `docs\v2.3_更新说明.md`：v2.3 新增功能、放置位置与用法

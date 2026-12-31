@@ -7,7 +7,8 @@
   const INDEX_SECIDS = '1.000001,0.399001,0.399006,1.000300,1.000688,0.899050';
   const BOARD_SECIDS = '90.BK0457,90.BK1027,90.BK1287,90.BK1015,90.BK0732,90.BK1036,90.BK0459,90.BK1037,90.BK1038,90.BK1019,90.BK0538,90.BK0471,90.BK1237,90.BK0737,90.BK0448';
   const EM_ULIST = 'https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&invt=2&fields=f2,f3,f4,f6,f12,f14,f104,f105,f106,f62&secids=';
-  const EM_KLINE = 'https://push2his.eastmoney.com/api/qt/stock/kline/get?klt=101&fqt=1&lmt=160&end=20500101&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&secid=';
+  const EM_KLINE = 'https://push2his.eastmoney.com/api/qt/stock/kline/get?klt=101&fqt=1&lmt=';
+  const EM_KLINE_TAIL = '&end=20500101&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61&secid=';
   const EM_POOL = 'https://push2ex.eastmoney.com/getTopic';
   const POOL_QUERY = '?ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt&Pageindex=0&pagesize=1&sort=';
 
@@ -436,8 +437,9 @@
   }
 
   // ---------------- K-lines & fallback ----------------
-  async function fetchKlineEm(secid) {
-    const r = await nativeFetch(EM_KLINE + secid, { headers: { Referer: 'https://quote.eastmoney.com/' }, charset: 'UTF-8', timeout: 12000 });
+  async function fetchKlineEm(secid, count) {
+    const lim = Math.max(40, Math.min(600, Math.round(num(count)) || 160));
+    const r = await nativeFetch(EM_KLINE + lim + EM_KLINE_TAIL + secid, { headers: { Referer: 'https://quote.eastmoney.com/' }, charset: 'UTF-8', timeout: 12000 });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const j = JSON.parse(r.body);
     const kl = ((j || {}).data || {}).klines;
@@ -451,8 +453,9 @@
     if (!bars.length) throw new Error('K线解析失败');
     return { bars: bars, source: 'em' };
   }
-  async function fetchKlineSina(sym) {
-    const url = 'https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=' + sym + '&scale=240&ma=no&datalen=160';
+  async function fetchKlineSina(sym, count) {
+    const lim = Math.max(40, Math.min(600, Math.round(num(count)) || 160));
+    const url = 'https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=' + sym + '&scale=240&ma=no&datalen=' + lim;
     const r = await nativeFetch(url, { headers: { Referer: 'https://finance.sina.com.cn/' }, charset: 'UTF-8', timeout: 12000 });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const arr = JSON.parse(r.body);
@@ -463,8 +466,9 @@
     if (!bars.length) throw new Error('新浪K线解析失败');
     return { bars: bars, source: 'sina' };
   }
-  async function fetchKlineTencent(sym) {
-    const url = 'https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get?_var=kline_dayqfq&param=' + sym + ',day,,,160,qfq';
+  async function fetchKlineTencent(sym, count) {
+    const lim = Math.max(40, Math.min(600, Math.round(num(count)) || 160));
+    const url = 'https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get?_var=kline_dayqfq&param=' + sym + ',day,,,' + lim + ',qfq';
     const r = await nativeFetch(url, { headers: { Referer: 'https://gu.qq.com/' }, charset: 'UTF-8', timeout: 12000 });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const text = r.body || '';
@@ -491,11 +495,11 @@
     if (!bars.length) throw new Error('腾讯K线解析失败');
     return { bars: bars, source: 'tencent' };
   }
-  async function fetchKline(secid, sinaSym, tencentSym) {
+  async function fetchKline(secid, sinaSym, tencentSym, count) {
     // 腾讯 newfqkline 同时提供今日盘中日K与成交额(万元)，实测比东财 push2his 更稳定；东财/新浪依次兜底。
-    try { return await fetchKlineTencent(tencentSym); } catch (e) {
-      try { return await fetchKlineEm(secid); } catch (e1) {
-        try { return await fetchKlineSina(sinaSym); } catch (e2) { return { bars: [], source: 'none', error: String(e2) }; }
+    try { return await fetchKlineTencent(tencentSym, count); } catch (e) {
+      try { return await fetchKlineEm(secid, count); } catch (e1) {
+        try { return await fetchKlineSina(sinaSym, count); } catch (e2) { return { bars: [], source: 'none', error: String(e2) }; }
       }
     }
   }
@@ -1849,6 +1853,7 @@
     parseTencentMap: parseTencentMap, parseTencentLine: parseTencentLine,
     parseSinaQuoteText: parseSinaQuoteText,
     roleLabel: roleLabel, isQdii: isQdii, valuationTypeOf: valuationTypeOf, valuationLabelOf: valuationLabelOf,
-    resolveProxy: resolveProxy, analyzeBars: analyzeBars
+    resolveProxy: resolveProxy, analyzeBars: analyzeBars,
+    fetchKline: fetchKline, smaSeries: smaSeries, emaSeries: emaSeries, macdSeries: macdSeries, rsiAt: rsiAt, atrAt: atrAt
   };
 })(window);

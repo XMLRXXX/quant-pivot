@@ -518,6 +518,20 @@ namespace QuantPivot
             PortfolioState st = PortfolioStore.BuildState(data);
             Palette lp = UiTheme.Build(false), dp = UiTheme.Build(true);
             PlanConfig pc = PlanStore.LoadConfig(data);
+            try
+            {
+                QuoteSnapshot qs = HistoryStore.LoadLatest();
+                List<WatchItem> wl = WatchStore.Load();
+                PlanResult qpr = null;
+                try { qpr = PlanService.BuildNow(pc, data, st, qs, false); } catch { }
+                string qtxt = QpInsights.BuildQuality(cfg, qs, st, data, wl, qpr);
+                using (QpInsightForm d = new QpInsightForm("数据质量中心", qtxt)) ShotDialog(d, Path.Combine(dir, "quality.png"));
+                string ctxt = QpInsights.BuildCost(cfg, pc, data, qpr);
+                using (QpInsightForm d = new QpInsightForm("成本看板", ctxt)) ShotDialog(d, Path.Combine(dir, "cost.png"));
+                File.WriteAllText(Path.Combine(dir, "quality.txt"), qtxt, Encoding.UTF8);
+                File.WriteAllText(Path.Combine(dir, "cost.txt"), ctxt, Encoding.UTF8);
+            }
+            catch (Exception ex) { File.WriteAllText(Path.Combine(dir, "insight_error.txt"), ex.ToString(), Encoding.UTF8); }
             using (PlanRulesDialog d = new PlanRulesDialog(pc, data, st, lp)) ShotDialog(d, Path.Combine(dir, "rules_light.png"));
             using (PlanRulesDialog d = new PlanRulesDialog(pc, data, st, dp)) ShotDialog(d, Path.Combine(dir, "rules_dark.png"));
             RecoveryConfig rcfg = RecoveryService.LoadOrInit(st, pc.cash);
@@ -1591,6 +1605,26 @@ namespace QuantPivot
                 Invalidate();
                 return;
             }
+            if (action == "quality_open")
+            {
+                try
+                {
+                    string txt = QpInsights.BuildQuality(config, snapshot, pstate, portfolio, watchlist, planResult);
+                    using (QpInsightForm dlg = new QpInsightForm("数据质量中心", txt)) dlg.ShowDialog(this);
+                }
+                catch (Exception ex) { ShowToast("打开数据质量中心失败：" + ex.Message); }
+                return;
+            }
+            if (action == "cost_open")
+            {
+                try
+                {
+                    string txt = QpInsights.BuildCost(config, PlanStore.LoadConfig(portfolio), portfolio, planResult);
+                    using (QpInsightForm dlg = new QpInsightForm("成本看板", txt)) dlg.ShowDialog(this);
+                }
+                catch (Exception ex) { ShowToast("打开成本看板失败：" + ex.Message); }
+                return;
+            }
 
             if (action == "set_news")
             {
@@ -2156,7 +2190,7 @@ namespace QuantPivot
                 }
             }
             DrawKit.Left(g, "枢机", f15b, p.ink, 58, 14, 120, 22, false);
-            DrawKit.Left(g, "QuantPivot v3.5", f10, p.muted, 58, 35, 120, 16, false);
+            DrawKit.Left(g, "QuantPivot v3.6", f10, p.muted, 58, 35, 120, 16, false);
 
             string[] nav = { "总览", "行情", "持仓", "复盘", "操作", "资讯", "设置" };
             int[] navTargets = { 0, 1, 2, 3, 4, 5, 6 };
@@ -4017,10 +4051,19 @@ namespace QuantPivot
             DrawSettingRow(g, p, x, ry, sw, "本地备份", QpBackupService.LastBackupText() + " · 含持仓/自选/计划/账本", "备份", "set_backup", "");
 
             y += cardBackupH + gap;
+            float cardInsightH = 46f + 2 * rowH + 14f;
+            DrawKit.Card(g, p, x, y, sw, cardInsightH);
+            DrawKit.Left(g, "数据质量与成本", f15b, p.ink, x + 20, y + 14, 180, 24, false);
+            ry = y + 46;
+            string qBrief = snapshot == null ? "等待行情快照" : ("完整度 " + snapshot.dataComplete + "/5" + (planResult == null ? "" : " · 审计 " + planResult.dataStatus));
+            DrawSettingRow(g, p, x, ry, sw, "数据质量中心", qBrief + " · 缺失项/K线覆盖/穿透集中度", "查看", "quality_open", ""); ry += rowH;
+            string cBrief = "赎回费阶梯 · 今日预估费用" + ((planConfig != null && planConfig.feeGuardDays > 0) ? " · 持有保护开启" : " · 仅提示赎回费");
+            DrawSettingRow(g, p, x, ry, sw, "成本看板", cBrief, "查看", "cost_open", "");
+            y += cardInsightH + gap;
             float card5H = 46f + rowH + 14f;
             DrawKit.Card(g, p, x, y, sw, card5H);
             DrawKit.Left(g, "关于", f15b, p.ink, x + 20, y + 14, 100, 24, false);
-            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v3.5.0 · 行情/资讯/持仓/量化/手机同步，不自动交易", "", "", "");
+            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v3.6.0 · 行情/资讯/持仓/量化/回测样本外/数据质量/成本/手机同步，不自动交易", "", "", "");
             return y + card5H;
         }
 

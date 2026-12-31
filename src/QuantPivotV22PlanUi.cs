@@ -636,10 +636,10 @@ namespace QuantPivot
             float y = by + ch0 + 12f;
             float leftW = 300f;
             float rightW = cw - leftW - 14f;
-            float cardH = 320f;
+            float cardH = 372f;
             DrawKit.Card(g, p, cx, y, leftW, cardH);
             DrawKit.Card(g, p, cx + leftW + 14f, y, rightW, cardH);
-            DrawKit.Left(g, "回测结果", f15b, p.ink, cx + 16, y + 12, 110, 22, false);
+            DrawKit.Left(g, "回测结果 · 固定参数", f15b, p.ink, cx + 16, y + 12, 190, 22, false);
             if (backtestLoading || backtestResult == null)
             {
                 DrawKit.Center(g, "正在回测…", f13, p.muted, cx, y + 120, leftW, 30, false);
@@ -651,7 +651,7 @@ namespace QuantPivot
             else
             {
                 BacktestResult r = backtestResult;
-                string[,] rows = new string[9, 2];
+                string[,] rows = new string[11, 2];
                 rows[0, 0] = "策略总收益"; rows[0, 1] = PctText(r.totalReturn);
                 rows[1, 0] = "沪深300 同期"; rows[1, 1] = PctText(r.benchReturn);
                 rows[2, 0] = "策略年化"; rows[2, 1] = PctText(r.annReturn);
@@ -659,24 +659,31 @@ namespace QuantPivot
                 rows[4, 0] = "最大回撤（基准）"; rows[4, 1] = PctText(r.benchMaxDrawdown);
                 rows[5, 0] = "夏普（rf 1.5%）"; rows[5, 1] = Num(r.sharpe, "F2");
                 rows[6, 0] = "胜率 / 交易次数"; rows[6, 1] = (Ok(r.winRate) ? r.winRate.ToString("F0", CultureInfo.InvariantCulture) + "%" : "—") + " / " + r.trades;
-                rows[7, 0] = "样本交易日"; rows[7, 1] = r.days + " 天";
-                rows[8, 0] = "费用假设"; rows[8, 1] = "双边各 0.25%";
-                for (int i = 0; i < 9; i++)
+                rows[7, 0] = "样本内前 70%"; rows[7, 1] = r.hasOos ? PctText(r.isReturn) + " · 回撤 " + PctText(r.isMaxDrawdown) : "—";
+                rows[8, 0] = "样本外后 30%"; rows[8, 1] = r.hasOos ? PctText(r.oosReturn) + " · 回撤 " + PctText(r.oosMaxDrawdown) : "—";
+                rows[9, 0] = "样本外 vs 基准"; rows[9, 1] = r.hasOos ? PctText(r.oosReturn - r.oosBenchReturn) : "—";
+                rows[10, 0] = "样本交易日 / 费用"; rows[10, 1] = r.days + " 天 · 双边各 0.25%";
+                for (int i = 0; i < 11; i++)
                 {
-                    float ry = y + 46 + i * 28f;
-                    DrawKit.Left(g, rows[i, 0], f11, p.muted, cx + 16, ry, 140, 22, false);
-                    Color vc = i <= 3 && i != 2 ? UpDownColor(p, i == 0 ? r.totalReturn : (i == 1 ? r.benchReturn : (i == 3 ? r.maxDrawdown : 0))) : p.ink;
+                    float ry = y + 42 + i * 28f;
+                    DrawKit.Left(g, rows[i, 0], f11, p.muted, cx + 16, ry, 150, 22, false);
+                    Color vc = p.ink;
+                    if (i == 0 || i == 1 || i == 7 || i == 8 || i == 9)
+                    {
+                        double vv = i == 0 ? r.totalReturn : (i == 1 ? r.benchReturn : (i == 7 ? r.isReturn : (i == 8 ? r.oosReturn : (r.hasOos ? r.oosReturn - r.oosBenchReturn : 0))));
+                        vc = UpDownColor(p, vv);
+                    }
                     if (i == 3 || i == 4) vc = p.fall;
-                    DrawKit.Right(g, rows[i, 1], f12b, vc, cx + leftW - 116, ry, 100, 22, false);
+                    DrawKit.Right(g, rows[i, 1], f11b, vc, cx + leftW - 166, ry, 150, 22, false);
                 }
             }
             float rx = cx + leftW + 14f;
             DrawKit.Left(g, "资金曲线（起始=1.0）", f15b, p.ink, rx + 16, y + 12, 190, 22, false);
-            RectangleF er = new RectangleF(rx + 16, y + 44, rightW - 32, 228);
+            RectangleF er = new RectangleF(rx + 16, y + 44, rightW - 32, 246);
             V22DrawEquityChart(g, p, er, backtestResult != null && backtestResult.ok ? backtestResult.equity : null, backtestResult != null && backtestResult.ok ? backtestResult.bench : null);
-            DrawKit.Left(g, "规则：日线收盘出信号 → 次日收盘执行（T+1），避免未来函数；双边各 0.25% 费用估算。", f10, p.muted, rx + 16, y + 280, rightW - 32, 16, true);
-            DrawKit.Left(g, "历史回测不代表未来，也不保证实盘收益；场外基金还有 15:00 截止、T+1/QDII T+2 确认与赎回费约束。", f11, p.muted, cx + 16, y + cardH + 14, cw - 32, 22, true);
-            return y + cardH + 48f;
+            DrawKit.Left(g, "防过拟合：三套预设固定参数不做寻优；前 70% 样本内、后 30% 样本外单独看。T+1 收盘出信号→次日收盘执行，双边各 0.25% 费用估算。", f10, p.muted, rx + 16, y + 300, rightW - 32, 36, true);
+            DrawKit.Left(g, "规则变动后请重新做样本外验证；历史回测不代表未来，不保证实盘收益；场外基金还有 15:00 截止、确认日与赎回费约束。", f11, p.muted, cx + 16, y + cardH + 14, cw - 32, 36, true);
+            return y + cardH + 62f;
         }
 
         // ======================= self test hooks =======================

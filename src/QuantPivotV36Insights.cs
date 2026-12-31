@@ -1,0 +1,263 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Windows.Forms;
+
+namespace QuantPivot
+{
+    // v3.6 数据质量中心 / 成本看板 / 执行偏差：只读报告弹窗
+    class QpInsightForm : Form
+    {
+        TextBox box;
+        public QpInsightForm(string title, string text)
+        {
+            Text = title + " · 枢机 QuantPivot";
+            StartPosition = FormStartPosition.CenterParent;
+            MinimumSize = new Size(600, 460);
+            Size = new Size(780, 640);
+            BackColor = Color.FromArgb(246, 248, 252);
+            Font = new Font("Microsoft YaHei UI", 10f);
+            MaximizeBox = true;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+
+            Panel top = new Panel();
+            top.Dock = DockStyle.Top;
+            top.Height = 52;
+            top.BackColor = Color.White;
+            Label lb = new Label();
+            lb.Text = title;
+            lb.Font = new Font("Microsoft YaHei UI", 12f, FontStyle.Bold);
+            lb.ForeColor = Color.FromArgb(24, 34, 48);
+            lb.AutoSize = false;
+            lb.SetBounds(18, 12, 420, 30);
+            top.Controls.Add(lb);
+            Button copy = new Button();
+            copy.Text = "复制全部";
+            copy.SetBounds(554, 9, 92, 34);
+            copy.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            copy.FlatStyle = FlatStyle.Flat;
+            copy.FlatAppearance.BorderColor = Color.FromArgb(200, 210, 224);
+            copy.BackColor = Color.White;
+            copy.ForeColor = Color.FromArgb(38, 52, 72);
+            copy.Click += delegate { try { Clipboard.SetText(box.Text); } catch { } };
+            top.Controls.Add(copy);
+            Button close = new Button();
+            close.Text = "关闭";
+            close.SetBounds(656, 9, 92, 34);
+            close.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            close.FlatStyle = FlatStyle.Flat;
+            close.FlatAppearance.BorderColor = Color.FromArgb(47, 92, 148);
+            close.BackColor = Color.FromArgb(29, 78, 216);
+            close.ForeColor = Color.White;
+            close.Click += delegate { Close(); };
+            top.Controls.Add(close);
+
+            box = new TextBox();
+            box.Multiline = true;
+            box.ReadOnly = true;
+            box.ScrollBars = ScrollBars.Both;
+            box.WordWrap = false;
+            box.BorderStyle = BorderStyle.None;
+            box.BackColor = Color.White;
+            box.ForeColor = Color.FromArgb(28, 38, 54);
+            box.Font = new Font("Microsoft YaHei UI", 10f);
+            box.Dock = DockStyle.Fill;
+            box.Text = text ?? "";
+            box.TabStop = false;
+            box.KeyDown += delegate(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) Close(); };
+            Shown += delegate { try { box.Select(0, 0); box.SelectionLength = 0; } catch { } };
+
+            Panel wrap = new Panel();
+            wrap.Dock = DockStyle.Fill;
+            wrap.Padding = new Padding(18, 14, 18, 18);
+            wrap.BackColor = Color.FromArgb(246, 248, 252);
+            wrap.Controls.Add(box);
+            Controls.Add(wrap);
+            Controls.Add(top);
+        }
+    }
+
+    static class QpInsights
+    {
+        static string D(double v, int digits)
+        {
+            return double.IsNaN(v) ? "—" : v.ToString("F" + digits, CultureInfo.InvariantCulture);
+        }
+
+        static string Money(double v)
+        {
+            return double.IsNaN(v) ? "—" : "¥" + v.ToString("N2", CultureInfo.InvariantCulture);
+        }
+
+        public static string BuildQuality(AppConfig cfg, QuoteSnapshot s, PortfolioState st, PortfolioData pf, List<WatchItem> watch, PlanResult pr)
+        {
+            StringBuilder b = new StringBuilder();
+            b.AppendLine("枢机 · 数据质量中心（v3.6）");
+            b.AppendLine("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            b.AppendLine();
+            b.AppendLine("【一、行情快照】");
+            if (s == null) b.AppendLine("  快照：尚未加载（等待首次刷新或检查网络）");
+            else
+            {
+                b.AppendLine("  快照时间：" + (string.IsNullOrEmpty(s.time) ? "—" : s.time) + "　交易日：" + (s.tradingDay ? "是" : "否") + "　阶段：" + (string.IsNullOrEmpty(s.phase) ? "—" : s.phase));
+                b.AppendLine("  完整度：" + s.dataComplete + " / 5" + (string.IsNullOrEmpty(s.dataMissing) ? "（五项齐全）" : "　缺失：" + s.dataMissing));
+                b.AppendLine("  来源摘要：" + (string.IsNullOrEmpty(s.sourceSummary) ? "—" : s.sourceSummary));
+                b.AppendLine("  同花顺：" + (string.IsNullOrEmpty(s.thsStatus) ? "未配置" : s.thsStatus) + (string.IsNullOrEmpty(s.thsDetail) ? "" : " · " + s.thsDetail));
+                b.AppendLine("  告警：" + (string.IsNullOrEmpty(s.warnings) ? "无" : s.warnings.Replace("\r", " ").Replace("\n", "；")));
+                b.AppendLine("  指数：上证 " + D(s.shPrice, 2) + "（" + D(s.shPct, 2) + "%）　沪深300 " + D(s.hs300Price, 2) + "（" + D(s.hs300Pct, 2) + "%）　MA20 " + D(s.ma20, 2));
+                b.AppendLine("  量能：成交 " + D(s.amount / 100000000.0, 2) + " 万亿　预估 " + D(s.estAmount / 100000000.0, 2) + " 万亿　5日均 " + D(s.avg5Amount / 100000000.0, 2) + " 万亿");
+            }
+            b.AppendLine();
+            b.AppendLine("【二、规则数据审计】");
+            if (pr == null) b.AppendLine("  操作单尚未生成");
+            else
+            {
+                b.AppendLine("  审计结论：" + (string.IsNullOrEmpty(pr.dataStatus) ? "—" : pr.dataStatus) + "　可执行：" + (pr.actionable ? "是" : "否") + "　数据陈旧：" + (pr.stale ? "是" : "否"));
+                b.AppendLine("  时间窗口：" + (string.IsNullOrEmpty(pr.windowStatus) ? "—" : pr.windowStatus));
+                if (pr.dataReasons != null && pr.dataReasons.Count > 0)
+                    foreach (string r in pr.dataReasons) b.AppendLine("  · " + r);
+                else b.AppendLine("  审计原因：无");
+                b.AppendLine("  买入预算：" + Money(pr.buyBudget) + "　执行单：" + pr.executableCount + " 笔　冻结：" + pr.lockedCount + " 笔　未通过：" + (pr.blockedOrders == null ? 0 : pr.blockedOrders.Count) + " 笔");
+                b.AppendLine("  现金：" + Money(pr.cash) + "　总资产：" + Money(pr.totalAssets) + "　目标权益：" + Money(pr.targetEquity));
+            }
+            b.AppendLine();
+            b.AppendLine("【三、本机账本】");
+            if (st == null || pf == null) b.AppendLine("  账本未加载");
+            else
+            {
+                int fundCount = pf.funds == null ? 0 : pf.funds.Count;
+                int tradeCount = pf.trades == null ? 0 : pf.trades.Count;
+                int openingCount = pf.openings == null ? 0 : pf.openings.Count;
+                b.AppendLine("  持仓基金：" + (st.ActiveFunds == null ? 0 : st.ActiveFunds.Count) + " 只　归档：" + (st.ArchivedFunds == null ? 0 : st.ArchivedFunds.Count) + " 只　档案：" + fundCount + " 只");
+                b.AppendLine("  自选：" + (watch == null ? 0 : watch.Count) + " 个　期初快照：" + openingCount + " 条　交易流水：" + tradeCount + " 笔");
+                b.AppendLine("  持仓金额：" + Money(st.TotalAmount) + "　累计收益：" + Money(st.TotalProfit) + "　昨日收益：" + Money(st.TotalYesterday));
+                b.AppendLine("  持仓基准日：" + (string.IsNullOrEmpty(cfg.holdingsBaseDate) ? (string.IsNullOrEmpty(pf.openingDate) ? "—" : pf.openingDate) : cfg.holdingsBaseDate));
+            }
+            b.AppendLine();
+            b.AppendLine("【四、代理 K 线覆盖】");
+            int covered = 0, total = 0, cacheFiles = 0;
+            try { if (Directory.Exists(KlineService.Dir)) cacheFiles = Directory.GetFiles(KlineService.Dir, "*.json").Length; } catch { }
+            if (st != null && st.ActiveFunds != null)
+            {
+                total = st.ActiveFunds.Count;
+                foreach (PortfolioFund f in st.ActiveFunds)
+                {
+                    string market, code, label;
+                    if (!KlineService.ResolveFundProxy(f, out market, out code, out label))
+                    {
+                        b.AppendLine("  · " + f.code + " " + (f.name ?? "") + "：未配置 ETF/代理，K线覆盖不足（只阻止该基金买入）");
+                        continue;
+                    }
+                    KlineSeries ks = null;
+                    try { ks = KlineService.LoadCached(market, code, "day"); } catch { }
+                    int cnt = ks != null && ks.bars != null ? ks.bars.Count : 0;
+                    bool ok = ks != null && ks.ok && cnt >= 60;
+                    if (ok) covered++;
+                    b.AppendLine("  · " + f.code + " " + (f.name ?? "") + " → " + label + "：" + (ok ? "已覆盖 " : "不足 ") + cnt + " 根" + (ok ? "" : "（需≥60）"));
+                }
+            }
+            b.AppendLine("  覆盖：" + covered + " / " + total + " 只　本地 K 线缓存文件：" + cacheFiles + " 个");
+            b.AppendLine();
+            b.AppendLine("【五、前十大穿透集中度】");
+            if (pr == null || pr.lookthrough == null || pr.lookthrough.Count == 0) b.AppendLine("  暂无穿透数据（等待持仓估值或持仓分解缓存）");
+            else
+            {
+                int lim = Math.Min(10, pr.lookthrough.Count);
+                for (int i = 0; i < lim; i++)
+                {
+                    LookStock lk = pr.lookthrough[i];
+                    b.AppendLine("  " + (i + 1) + ". " + lk.code + " " + (lk.name ?? "") + "　组合暴露 " + D(lk.exposure, 2) + "%　涉及 " + lk.fundCount + " 只基金");
+                }
+                if (!double.IsNaN(pr.overlapExposure)) b.AppendLine("  重叠暴露：" + D(pr.overlapExposure, 2) + "%");
+            }
+            b.AppendLine();
+            b.AppendLine("【六、处理建议】");
+            if (s == null || s.dataComplete < 5) b.AppendLine("  · 刷新行情或切换网络；数据不齐时操作单会降级为不可执行。");
+            if (pr != null && pr.dataStatus != "PASS") b.AppendLine("  · 审计为 " + pr.dataStatus + "：优先核对手动补录与缓存时间，不要强行下单。");
+            if (total > 0 && covered < total) b.AppendLine("  · 有 " + (total - covered) + " 只基金代理 K 线不足 60 根：等待缓存刷新或补充对应 ETF 代码。");
+            if (pr != null && pr.lookthrough != null && pr.lookthrough.Count > 0 && pr.lookthrough[0].exposure >= 15) b.AppendLine("  · 单一个股穿透暴露较高，注意与同行业基金形成风险簇。");
+            b.AppendLine("  · 本页只读数据检查，不修改账本与操作单。");
+            return b.ToString();
+        }
+
+        public static string BuildCost(AppConfig cfg, PlanConfig pcfg, PortfolioData pf, PlanResult pr)
+        {
+            StringBuilder b = new StringBuilder();
+            b.AppendLine("枢机 · 成本看板（v3.6）");
+            b.AppendLine("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            b.AppendLine();
+            b.AppendLine("【一、今日操作单预估费用】");
+            if (pr == null) b.AppendLine("  操作单尚未生成");
+            else
+            {
+                double buyAmt = 0, sellAmt = 0, feeSum = 0;
+                int buyN = 0, sellN = 0;
+                b.AppendLine("  执行单明细：");
+                AppendOrderFees(b, pr.orders, ref buyAmt, ref sellAmt, ref feeSum, ref buyN, ref sellN, true);
+                b.AppendLine("  未通过区明细：");
+                AppendOrderFees(b, pr.blockedOrders, ref buyAmt, ref sellAmt, ref feeSum, ref buyN, ref sellN, false);
+                double buyEst = buyAmt * 0.0015;
+                b.AppendLine("  合计：买入 " + buyN + " 笔 " + Money(buyAmt) + "　卖出 " + sellN + " 笔 " + Money(sellAmt));
+                b.AppendLine("  已计入赎回费/费用：" + Money(feeSum) + "　按 0.15% 估算申购费：" + Money(buyEst));
+                double turnover = buyAmt + sellAmt;
+                if (turnover > 0.005) b.AppendLine("  预估总成本（赎回费 + 申购费估算）：" + Money(feeSum + buyEst) + "　占本次成交额 " + D((feeSum + buyEst) / turnover * 100.0, 2) + "%");
+                else b.AppendLine("  预估总成本：—（今日无可执行成交额）");
+                b.AppendLine("  口径说明：C 类份额销售服务费已在每日净值中扣除，不在本表重复计入；支付宝实际确认金额与费率以成交回单为准。");
+            }
+            b.AppendLine();
+            b.AppendLine("【二、持有期与赎回费规则】");
+            b.AppendLine("  持有期保护：" + (pcfg != null && pcfg.feeGuardDays > 0 ? "开启（" + pcfg.feeGuardDays + " 个自然日内禁止同基金反向买入）" : "关闭（默认，仅逐笔提示预估赎回费）"));
+            b.AppendLine("  赎回费阶梯（按每笔买入份额先进先出估算，最终以支付宝为准）：");
+            b.AppendLine("  · 持有 <7 天：1.50%");
+            b.AppendLine("  · 7 天 ≤ 持有 <30 天：0.75%（多数混合/股票基金）");
+            b.AppendLine("  · 30 天 ≤ 持有 <180 天：0.50%");
+            b.AppendLine("  · 180 天 ≤ 持有 <365 天：0.25% 或 0（视份额与基金条款）");
+            b.AppendLine("  · 持有 ≥365 天：通常 0；C 类按销售服务费计。");
+            b.AppendLine();
+            b.AppendLine("【三、历史流水成本观察】");
+            if (pf == null || pf.trades == null) b.AppendLine("  暂无流水");
+            else
+            {
+                double buyTotal = 0, sellTotal = 0, dividend = 0;
+                int buyN = 0, sellN = 0, divN = 0, calN = 0;
+                foreach (TradeRecord t in pf.trades)
+                {
+                    if (t == null) continue;
+                    string ty = (t.type ?? "").ToLowerInvariant();
+                    if (ty == "buy") { buyTotal += t.amount; buyN++; }
+                    else if (ty == "sell") { sellTotal += t.amount; sellN++; }
+                    else if (ty == "dividend") { dividend += t.amount; divN++; }
+                    else if (ty == "calibrate") calN++;
+                }
+                b.AppendLine("  买入：" + buyN + " 笔 " + Money(buyTotal) + "　卖出：" + sellN + " 笔 " + Money(sellTotal));
+                b.AppendLine("  分红：" + divN + " 笔 " + Money(dividend) + "　校准：" + calN + " 笔");
+                b.AppendLine("  规模参考（按 0.15% 申购估算，不代表实扣）：" + Money(buyTotal * 0.0015) + "；实际以支付宝回单为准。");
+                b.AppendLine("  提示：同一基金持有未满 7 天卖出会触发 1.50% 赎回费，通常显著高于波段收益，操作前先看「持有约 N 天」。");
+            }
+            b.AppendLine();
+            b.AppendLine("【四、成本纪律提醒】");
+            b.AppendLine("  · 单笔小额调仓前先算：预估费用 ≥ 目标差额 × 1% 时，宁可放宽带宽减少换手。");
+            b.AppendLine("  · 场外基金 15:00 前提交按当日净值，之后顺延下一交易日；QDII 通常 T+2 确认。");
+            b.AppendLine("  · 本页为成本估算与流水汇总，不修改订单，也不构成投资建议。");
+            return b.ToString();
+        }
+
+        static void AppendOrderFees(StringBuilder b, List<PlanOrder> list, ref double buyAmt, ref double sellAmt, ref double feeSum, ref int buyN, ref int sellN, bool executable)
+        {
+            if (list == null || list.Count == 0) { b.AppendLine("    （无）"); return; }
+            foreach (PlanOrder o in list)
+            {
+                if (o == null) continue;
+                bool isBuy = o.side == "buy";
+                double fee = (double)o.feeAmount; double amt = (double)o.amount;
+                if (isBuy) { buyAmt += amt; buyN++; }
+                else { sellAmt += amt; sellN++; if (fee > 0) feeSum += fee; }
+                b.AppendLine("    " + (isBuy ? "买" : "卖") + " " + o.code + " " + (o.name ?? "") + "　" + Money(amt) + "　费用 " + (fee > 0 ? Money(fee) : "—") + (string.IsNullOrEmpty(o.feeNote) ? "" : "　" + o.feeNote));
+            }
+        }
+    }
+}

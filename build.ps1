@@ -1,4 +1,4 @@
-﻿# 编译 枢机 v2（QuantPivot）
+# 编译 枢机 v2（QuantPivot）
 # 用法： powershell -ExecutionPolicy Bypass -File build.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -25,7 +25,8 @@ $sources = @(
     (Join-Path $root 'src\QuantPivotV3Recommend.cs'),
     (Join-Path $root 'src\QuantPivotV3Recovery.cs'),
     (Join-Path $root 'src\QuantPivotV3RecoveryUi.cs'),
-    (Join-Path $root 'src\QuantPivotV4Sync.cs')
+    (Join-Path $root 'src\QuantPivotV4Sync.cs'),
+    (Join-Path $root 'src\QuantPivotV36Insights.cs')
 )
 $icon = Join-Path $root 'assets\app_icon.ico'
 $dist = Join-Path $root 'dist'

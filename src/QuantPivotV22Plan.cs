@@ -1049,7 +1049,9 @@ namespace QuantPivot
             if (ctx != null && ctx.historyWarnings != null)
                 foreach (string w in ctx.historyWarnings) if (!string.IsNullOrEmpty(w) && !r.notices.Contains(w)) r.notices.Add(w);
             if (!double.IsNaN(drawdownPct) && drawdownPct >= 5.0)
-                r.notices.Add("组合自高点回撤 " + drawdownPct.ToString("F1", CultureInfo.InvariantCulture) + "%：" + (drawdownPct >= 10 ? "暂停新增买入" : "次日买入预算减半，降杠杆预警"));
+                r.notices.Add("组合自高点回撤 " + drawdownPct.ToString("F1", CultureInfo.InvariantCulture) + "%：" + (drawdownPct >= 15 ? "熔断，禁止新增买入并冷静 5 个交易日" : (drawdownPct >= 10 ? "暂停新增买入" : "次日买入预算减半，降杠杆预警")));
+            string cbn = QpCircuitBreaker.ActiveText();
+            if (!string.IsNullOrEmpty(cbn) && (double.IsNaN(drawdownPct) || drawdownPct < 15)) r.notices.Add(cbn);
             if (!double.IsNaN(dailyPnlPct) && dailyPnlPct <= -cfg.dailyLossLimitPct * 100)
                 r.notices.Add("单日亏损 " + dailyPnlPct.ToString("F2", CultureInfo.InvariantCulture) + "% 触及 -" + (cfg.dailyLossLimitPct * 100).ToString("F0", CultureInfo.InvariantCulture) + "% 限额：今日暂停新增风险");
             if (!double.IsNaN(weeklyPnlPct) && weeklyPnlPct <= -cfg.weeklyLossLimitPct * 100)
