@@ -18,11 +18,18 @@ namespace QuantPivot
         string klineMaMode = "ma";
         KlineSeries klineSeries;
         bool klineLoading;
+        bool klineLiveLoading;
         int klineSeq;
         string klineProxyLabel = "";
         string klineEmptyReason = "";
-        int klineCount = 60;
+        int klineCount = 120;
         int klineHoverIdx = -1;
+        int klinePanOffset = 0;
+        int klineLiveCount = 0;
+        DateTime klineLastLive = DateTime.MinValue;
+        bool klineDragging = false;
+        float klineDragX = 0f;
+        int klineDragStartOffset = 0;
         RectangleF klineRect = RectangleF.Empty;
         RectangleF klinePlotRect = RectangleF.Empty;
         int klineStartIndex = 0;
@@ -80,6 +87,27 @@ namespace QuantPivot
                 if (IsHandleCreated && !curOffscreen) BeginInvoke(a);
             }
             catch { }
+        }
+
+        int V22DefaultVisibleCount(string period)
+        {
+            if (period == "min") return 320;
+            if (period == "m1") return 120;
+            return 120;
+        }
+
+        void V22ResetKlineView()
+        {
+            klinePanOffset = 0;
+            klineHoverIdx = -1;
+            klineDragging = false;
+            klineCount = V22DefaultVisibleCount(klinePeriod);
+        }
+
+        int V22KlineMaxCount()
+        {
+            if (klineSeries == null || klineSeries.bars == null || klineSeries.bars.Count == 0) return klineCount;
+            return Math.Min(KlineService.MaxHistoryBars, klineSeries.bars.Count);
         }
 
         void V22EnsureInit()
@@ -265,6 +293,27 @@ namespace QuantPivot
                     kind = "etf"; isProxy = true;
                     return true;
                 }
+                // 自选/搜索里的场外基金不在持仓账本时，按名称或自选名称匹配代理 ETF/指数（仅用于看图，不改账本）
+                string fundName = activeItem.name ?? "";
+                if (string.IsNullOrEmpty(fundName) || fundName == activeItem.code)
+                {
+                    try
+                    {
+                        foreach (WatchItem w in WatchStore.Load())
+                        {
+                            if (w != null && w.code == activeItem.code && !string.IsNullOrEmpty(w.name)) { fundName = w.name; break; }
+                        }
+                    }
+                    catch { }
+                }
+                PortfolioFund synth = new PortfolioFund();
+                synth.code = activeItem.code;
+                synth.name = fundName;
+                if (KlineService.ResolveFundProxy(synth, out m, out c, out label))
+                {
+                    kind = "etf"; isProxy = true;
+                    return true;
+                }
                 return false;
             }
             m = activeItem.market; c = activeItem.code; kind = activeItem.kind;
@@ -284,7 +333,12 @@ namespace QuantPivot
             else
             {
                 klineEmptyReason = ""; klineProxyLabel = label;
-                try { klineSeries = KlineService.LoadOrFetch(m, c, kind == "stock" || kind == "index" || kind == "etf" ? kind : "etf", klinePeriod, klinePeriod == "m60" ? 120 : (klinePeriod == "month" ? 60 : 160), false); }
+                int count = KlineService.DefaultCount(klinePeriod);
+                try
+                {
+                    klineSeries = KlineService.LoadOrFetch(m, c, kind == "stock" || kind == "index" || kind == "etf" ? kind : "etf", klinePeriod, count, false);
+                    if (klineSeries != null && klineSeries.ok) klineLastLive = DateTime.Now;
+                }
                 catch (Exception ex) { KlineSeries ks = new KlineSeries(); ks.ok = false; ks.error = ex.Message; klineSeries = ks; }
                 klineLoading = false;
             }
@@ -309,7 +363,7 @@ namespace QuantPivot
             klineLoading = true; klineSeries = null; klineHoverIdx = -1;
             Invalidate();
             string period = klinePeriod;
-            int count = period == "m60" ? 120 : (period == "month" ? 60 : 160);
+            int count = KlineService.DefaultCount(period);
             ThreadPool.QueueUserWorkItem(delegate
             {
                 KlineSeries ks = null;
@@ -320,7 +374,57 @@ namespace QuantPivot
                     if (seq != klineSeq || closing) return;
                     klineSeries = ks;
                     klineLoading = false;
+                    if (ks != null && ks.ok) { klineLastLive = DateTime.Now; klineLiveCount = 1; }
                     Invalidate();
+                });
+            });
+        }
+
+        // 交易时段准实时刷新：分钟周期 5 秒、日K 30 秒，静默更新当前最新一根，不闪烁、不重置自选/周期/hover
+        bool V22KlineLivePolling()
+        {
+            if (closing || page != 1 || activeItem == null) return false;
+            if (activeItem.market == "us") return false;
+            if (klinePeriod != "day" && !KlineService.IsIntradayPeriod(klinePeriod)) return false;
+            if (WindowState == FormWindowState.Minimized) return false;
+            return KlineService.IsTradingTime(DateTime.Now);
+        }
+
+        void V22TickKlineLive()
+        {
+            if (!V22KlineLivePolling()) return;
+            if (klineLoading || klineLiveLoading) return;
+            int quiet = KlineService.IsIntradayPeriod(klinePeriod) ? 5 : 30;
+            if (klineLiveCount == 0) quiet = 1; // 非交易日/首次进入后遇到开盘，尽快刷新
+            if ((DateTime.Now - klineLastLive).TotalSeconds < quiet) return;
+            V22StartKlineLiveFetch();
+        }
+
+        void V22StartKlineLiveFetch()
+        {
+            if (activeItem == null || klineLiveLoading) return;
+            string m, c, kind, label; bool proxy;
+            if (!V22ResolveKlineTarget(out m, out c, out kind, out label, out proxy)) return;
+            int seq = ++klineSeq;
+            string period = klinePeriod;
+            int count = KlineService.DefaultCount(period);
+            klineLiveLoading = true;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                KlineSeries ks = null;
+                try { ks = KlineService.LoadOrFetch(m, c, kind == "stock" || kind == "index" || kind == "etf" ? kind : "etf", period, count, true); }
+                catch (Exception ex) { ks = new KlineSeries(); ks.ok = false; ks.error = ex.Message; }
+                V22Post(delegate
+                {
+                    klineLiveLoading = false;
+                    if (seq != klineSeq || closing) return;
+                    if (ks != null)
+                    {
+                        klineSeries = ks;
+                        klineLiveCount++;
+                        if (ks.ok) klineLastLive = DateTime.Now;
+                        Invalidate();
+                    }
                 });
             });
         }
@@ -369,8 +473,10 @@ namespace QuantPivot
         {
             if (resetPeriod)
             {
-                klinePeriod = "day"; klineSub = "vol"; klineMaMode = "ma"; klineCount = 60; klineHoverIdx = -1;
+                klinePeriod = "day"; klineSub = "vol"; klineMaMode = "ma";
+                klineLiveCount = 0; klineLastLive = DateTime.MinValue;
             }
+            V22ResetKlineView();
             StartKlineFetch();
             StartProfileFetch();
             StartMacroFetch();
@@ -401,7 +507,21 @@ namespace QuantPivot
 
         bool V22HandleMouseMove(PointF lp)
         {
-            if (page != 1 || klinePlotRect.Width <= 0 || klineVisibleCount <= 0) return false;
+            if (page != 1 || klineRect.Width <= 0) return false;
+            if (klineDragging)
+            {
+                int total = klineSeries != null && klineSeries.bars != null ? klineSeries.bars.Count : 0;
+                if (total <= 0 || klineVisibleCount <= 0 || klinePlotRect.Width <= 0) return true;
+                float pxPerBar = klinePlotRect.Width / (float)klineVisibleCount;
+                int delta = (int)Math.Round((klineDragX - lp.X) / Math.Max(0.5f, pxPerBar));
+                int maxOff = Math.Max(0, total - klineCount);
+                int no = klineDragStartOffset + delta;
+                if (no < 0) no = 0;
+                if (no > maxOff) no = maxOff;
+                if (no != klinePanOffset) { klinePanOffset = no; klineHoverIdx = -1; Invalidate(); }
+                return true;
+            }
+            if (klinePlotRect.Width <= 0 || klineVisibleCount <= 0) return false;
             bool inside = lp.X >= klinePlotRect.X && lp.X <= klinePlotRect.Right && lp.Y >= klineRect.Y && lp.Y <= klineRect.Bottom;
             int idx = -1;
             if (inside && klineSeries != null && klineSeries.bars != null)
@@ -425,10 +545,20 @@ namespace QuantPivot
         {
             if (page != 1 || klineRect.Width <= 0) return false;
             if (lp.X < klineRect.X || lp.X > klineRect.Right || lp.Y < klineRect.Y || lp.Y > klineRect.Bottom) return false;
-            int maxCount = klineSeries != null && klineSeries.bars != null ? Math.Min(160, klineSeries.bars.Count) : 160;
-            int step = delta > 0 ? -10 : 10;
-            int nc = Math.Max(25, Math.Min(Math.Max(25, maxCount), klineCount + step));
-            if (nc != klineCount) { klineCount = nc; klineHoverIdx = -1; Invalidate(); }
+            int total = klineSeries != null && klineSeries.bars != null ? klineSeries.bars.Count : 0;
+            int maxCount = total > 0 ? Math.Min(KlineService.MaxHistoryBars, total) : klineCount;
+            int step = Math.Max(5, klineCount / 10);
+            if (delta > 0) step = -step;
+            int nc = klineCount + step;
+            if (nc < 20) nc = 20;
+            if (nc > Math.Max(20, maxCount)) nc = Math.Max(20, maxCount);
+            if (nc != klineCount)
+            {
+                klineCount = nc;
+                int maxOff = Math.Max(0, total - klineCount);
+                if (klinePanOffset > maxOff) klinePanOffset = maxOff;
+                klineHoverIdx = -1; Invalidate();
+            }
             return true;
         }
 
@@ -548,12 +678,25 @@ namespace QuantPivot
             }
             if (action == "kline_period")
             {
-                if (tag == "day" || tag == "week" || tag == "month" || tag == "m60")
+                if (KlineService.IsSupportedPeriod(tag))
                 {
-                    if (klinePeriod != tag) { klinePeriod = tag; klineHoverIdx = -1; StartKlineFetch(); }
+                    if (klinePeriod != tag)
+                    {
+                        klinePeriod = tag;
+                        klineLiveCount = 0; klineLastLive = DateTime.MinValue;
+                        V22ResetKlineView();
+                        StartKlineFetch();
+                    }
                 }
                 return true;
             }
+            if (action == "kline_all")
+            {
+                int maxCount = V22KlineMaxCount();
+                if (maxCount > 0) { klineCount = maxCount; klinePanOffset = 0; klineHoverIdx = -1; Invalidate(); }
+                return true;
+            }
+            if (action == "kline_latest") { klinePanOffset = 0; klineHoverIdx = -1; Invalidate(); return true; }
             if (action == "kline_sub") { if (tag == "vol" || tag == "macd" || tag == "kdj" || tag == "rsi") { klineSub = tag; Invalidate(); } return true; }
             if (action == "kline_ma") { if (tag == "ma" || tag == "boll") { klineMaMode = tag; Invalidate(); } return true; }
             if (action == "kline_export") { V22ExportKline(); return true; }
@@ -699,7 +842,18 @@ namespace QuantPivot
             PortfolioFund f = PortfolioStore.FindFund(portfolio, o.code);
             if (f == null) { ShowToast("持仓中未找到该基金"); return; }
             double amt = (double)o.amount;
-            using (FundTradeDialog dlg = new FundTradeDialog(config, portfolio, o.code, f.name, o.side, amt, null))
+            string presetNote = "";
+            if (o.side == "sell")
+            {
+                if (o.stopKind == "takeProfit") presetNote = "计划卖出·止盈";
+                else if (o.stopKind == "trailing") presetNote = "计划卖出·移动止盈";
+                else if (o.stopKind == "timeStop") presetNote = "计划卖出·时间止损";
+                else if (o.stopKind == "atrStop") presetNote = "计划卖出·ATR止损";
+                else if (o.stopKind == "stop") presetNote = "计划卖出·止损";
+                else presetNote = "计划再平衡卖出";
+            }
+            else if (o.side == "buy") presetNote = string.IsNullOrEmpty(o.batchNote) ? "计划买入" : ("计划买入·" + o.batchNote);
+            using (FundTradeDialog dlg = new FundTradeDialog(config, portfolio, o.code, f.name, o.side, amt, null, presetNote))
             {
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
@@ -1118,38 +1272,99 @@ namespace QuantPivot
                 }
             }
 
-            // chart header
+            // chart header：第1行标题+穿透标签+质量徽标；第2行周期/缩放+均线；第3行副图+实时状态；第4行图例
             float chartY = topY + 160f;
             DrawKit.HLine(g, p.line, hx, chartY - 8, hx + innerW);
-            DrawKit.Left(g, "K线图 · " + KlineService.PeriodLabel(klinePeriod), f13b, p.ink, hx, chartY, 130, 24, false);
+            DrawKit.Left(g, "K线图 · " + KlineService.PeriodLabel(klinePeriod), f13b, p.ink, hx, chartY, 104, 24, false);
+            Color kqCol = p.muted;
+            string kqText = "";
+            if (klineSeries != null && klineSeries.ok)
+            {
+                int bc = klineSeries.bars == null ? 0 : klineSeries.bars.Count;
+                if (klineSeries.qualityLevel == "WARN") { kqText = "WARN · " + bc + "根"; kqCol = p.warn; }
+                else { kqText = "PASS · " + bc + "根"; kqCol = p.rise; }
+            }
+            else if (klineSeries != null && !klineSeries.ok && !klineLoading)
+            {
+                kqText = "FAIL"; kqCol = p.fall;
+            }
+            if (kqText.Length > 0)
+                DrawKit.Right(g, kqText, f10, kqCol, hx + innerW - 128f, chartY, 128f, 24, true);
             if (isFund && !string.IsNullOrEmpty(klineProxyLabel))
-                DrawKit.Left(g, "代理：" + klineProxyLabel, f10, p.muted, hx + 112, chartY, Math.Max(80, innerW - 320), 24, true);
-            float tabX = hx + innerW;
-            string[] periods = { "m60", "month", "week", "day" };
-            string[] plabels = { "60分", "月K", "周K", "日K" };
-            float tw = 42f;
+            {
+                float proxyW = innerW - 104f - 132f;
+                if (proxyW > 80f) DrawKit.Left(g, "场内穿透：" + klineProxyLabel.Replace("（代理）", ""), f10, p.muted, hx + 104f, chartY, proxyW, 24, true);
+            }
+            float row2Y = chartY + 27f;
+            string[] periods = { "min", "m1", "m5", "m15", "m30", "m60", "day", "week", "month" };
+            string[] plabels = { "分时", "1分", "5分", "15分", "30分", "60分", "日K", "周K", "月K" };
+            float tw = 32f;
+            float pX = hx;
             for (int i = 0; i < periods.Length; i++)
             {
-                if (activeItem.market == "us" && periods[i] == "m60") continue;
-                tabX -= tw;
-                V22DrawSmallTab(g, p, plabels[i], tabX, chartY + 1, tw - 2, 24, klinePeriod == periods[i], "kline_period", periods[i]);
+                if (activeItem.market == "us" && KlineService.IsIntradayPeriod(periods[i])) continue;
+                V22DrawSmallTab(g, p, plabels[i], pX, row2Y, tw - 2, 24, klinePeriod == periods[i], "kline_period", periods[i]);
+                pX += tw;
             }
-            tabX -= 8;
-            string[] mas = { "boll", "ma" }; string[] mlabels = { "BOLL", "MA" }; float mw = 42f;
-            for (int i = 0; i < mas.Length; i++)
+            if (klinePeriod != "min" && klineSeries != null && klineSeries.ok && klineSeries.bars != null && klineSeries.bars.Count > 0)
             {
-                tabX -= mw;
-                V22DrawSmallTab(g, p, mlabels[i], tabX, chartY + 1, mw - 2, 24, klineMaMode == mas[i], "kline_ma", mas[i]);
+                bool allShown = klineCount >= Math.Min(KlineService.MaxHistoryBars, klineSeries.bars.Count);
+                pX += 4f;
+                V22DrawSmallTab(g, p, "全部", pX, row2Y, 36, 24, allShown, "kline_all", "all");
             }
-            // sub tabs
-            float subTabY = chartY + 28f;
+            float maX = hx + innerW;
+            if (klinePeriod != "min")
+            {
+                string[] mas = { "boll", "ma" }; string[] mlabels = { "BOLL", "MA" }; float mw = 38f;
+                for (int i = 0; i < mas.Length; i++)
+                {
+                    maX -= mw;
+                    V22DrawSmallTab(g, p, mlabels[i], maX, row2Y, mw - 2, 24, klineMaMode == mas[i], "kline_ma", mas[i]);
+                }
+            }
+            // sub tabs + 实时状态
+            float subTabY = chartY + 55f;
             string[] subs = { "vol", "macd", "kdj", "rsi" }; string[] sl = { "成交量", "MACD", "KDJ", "RSI" };
             for (int i = 0; i < subs.Length; i++)
                 V22DrawSmallTab(g, p, sl[i], hx + i * 54f, subTabY, 52, 24, klineSub == subs[i], "kline_sub", subs[i]);
-            DrawKit.Right(g, "滚轮缩放 · 移动十字线", f10, p.muted, hx + innerW - 200, subTabY, 184, 24, true);
 
-            // legend
-            float legendY = chartY + 56f;
+            string liveText = "";
+            Color liveCol = p.muted;
+            if (klineLoading) { liveText = "K线加载中…"; }
+            else if (klineSeries == null) { liveText = "滚轮缩放 · 拖动平移"; }
+            else if (!klineSeries.ok) { liveText = "数据异常 · 已阻断显示"; liveCol = p.fall; }
+            else if (activeItem.market == "us")
+            {
+                liveText = "已加载 " + klineSeries.bars.Count + " 根 · 更新 " + klineSeries.fetchedAtText;
+            }
+            else if (klinePeriod == "day" || KlineService.IsIntradayPeriod(klinePeriod))
+            {
+                bool trading = KlineService.IsTradingTime(DateTime.Now);
+                if (V22KlineLivePolling())
+                {
+                    int sec = KlineService.IsIntradayPeriod(klinePeriod) ? 5 : 30;
+                    liveText = "实时 " + sec + "秒 · 更新 " + klineSeries.fetchedAtText;
+                    liveCol = p.rise;
+                }
+                else
+                {
+                    liveText = (trading ? "待刷新" : "非交易时段") + " · 更新 " + klineSeries.fetchedAtText;
+                }
+            }
+            else
+            {
+                liveText = "已加载 " + klineSeries.bars.Count + " 根 · 更新 " + klineSeries.fetchedAtText;
+            }
+            if (klineSeries != null && klineSeries.ok && klineSeries.qualityLevel == "WARN" && !string.IsNullOrEmpty(klineSeries.qualityNote))
+            {
+                liveText = "WARN · " + klineSeries.qualityNote;
+                liveCol = p.warn;
+            }
+            if (liveText.Length > 0)
+                DrawKit.Right(g, liveText, f10, liveCol, hx + innerW - 260f, subTabY, 256f, 24, true);
+
+            // legend（整行展示 OHLC + 涨跌 + 量，质量/休眠提示见上方徽标与实时状态）
+            float legendY = chartY + 83f;
             string legend = "—";
             if (klineSeries != null && klineSeries.ok && klineSeries.bars != null && klineSeries.bars.Count > 0)
             {
@@ -1158,12 +1373,11 @@ namespace QuantPivot
                 string dt = hb.date ?? "";
                 if (dt.Length > 16) dt = dt.Substring(0, 16);
                 legend = dt + "  开 " + Num(hb.open, "F2") + "  高 " + Num(hb.high, "F2") + "  低 " + Num(hb.low, "F2") + "  收 " + Num(hb.close, "F2") + "  " + PctText(hb.pct) + "  量 " + V22FmtVol(hb.volume);
-                if (klineSeries.period != "day" && klineSeries.period != "m60") { }
             }
             DrawKit.Left(g, legend, f11, p.ink2, hx, legendY, innerW, 18, true);
 
             // chart rect
-            RectangleF chartRect = new RectangleF(hx, legendY + 22f, innerW, 244f);
+            RectangleF chartRect = new RectangleF(hx, legendY + 20f, innerW, 244f);
             V22DrawKlineChart(g, p, chartRect, klineSeries);
 
             // data grid
@@ -1176,7 +1390,7 @@ namespace QuantPivot
             {
                 QuoteDetail q = activeQuote;
                 FundRow fr = FindFundRow(activeItem.code);
-                labs.AddRange(new string[] { "最新净值", "净值日期", "前净值", "盘中估算", "估算收益", "持仓金额", "持有收益", "持有收益率", "对应ETF", "代理K线", "数据来源", "估值依据" });
+                labs.AddRange(new string[] { "最新净值", "净值日期", "前净值", "盘中估算", "估算收益", "持仓金额", "持有收益", "持有收益率", "对应ETF", "场内穿透K线", "数据来源", "估值依据" });
                 double estPct = fr == null ? double.NaN : fr.pct;
                 double amt = ppos == null ? 0 : ppos.amount;
                 double hp = ppos == null ? 0 : ppos.holdingProfit;
@@ -1188,8 +1402,12 @@ namespace QuantPivot
                 vals.Add(ppos == null ? "—" : Money(amt));
                 vals.Add(ppos == null ? "—" : Signed(hp, 2));
                 vals.Add(ppos != null && amt - hp > 0.01 ? PctText(hp / (amt - hp) * 100.0) : "—");
-                vals.Add(pf == null || string.IsNullOrEmpty(pf.etfCode) ? "—" : pf.etfCode + (string.IsNullOrEmpty(pf.etfName) ? "" : " " + pf.etfName));
-                vals.Add(string.IsNullOrEmpty(klineProxyLabel) ? "—" : klineProxyLabel);
+                string proxyShort = (klineProxyLabel ?? "").Replace("（代理）", "").Trim();
+                string etfText = (pf != null && !string.IsNullOrEmpty(pf.etfCode))
+                    ? (pf.etfCode + (string.IsNullOrEmpty(pf.etfName) ? "" : " " + pf.etfName))
+                    : (!string.IsNullOrEmpty(proxyShort) ? proxyShort : "—");
+                vals.Add(etfText);
+                vals.Add(string.IsNullOrEmpty(proxyShort) ? "—" : proxyShort);
                 vals.Add(q == null ? "—" : q.source);
                 vals.Add(fr == null ? "—" : BasisText(fr, pf));
             }
@@ -1246,6 +1464,12 @@ namespace QuantPivot
                 vals.Add(q == null ? "—" : q.timeText);
             }
             int cols = 4;
+            labs.Add("K线源");
+            vals.Add(klineSeries == null ? (klineLoading ? "加载中…" : "—") : (klineSeries.ok ? (klineSeries.source + (string.IsNullOrEmpty(klineSeries.adjust) ? "" : " · " + klineSeries.adjust)) : (string.IsNullOrEmpty(klineSeries.error) ? "—" : klineSeries.error)));
+            labs.Add("K线校验");
+            vals.Add(klineSeries == null ? "—" : (string.IsNullOrEmpty(klineSeries.qualityLevel) ? "—" : (klineSeries.qualityLevel + (string.IsNullOrEmpty(klineSeries.qualityNote) ? "" : " · " + klineSeries.qualityNote))));
+            labs.Add("K线根数");
+            vals.Add(klineSeries != null && klineSeries.ok && klineSeries.bars != null ? (klineSeries.bars.Count + " 根 · 显示 " + Math.Min(klineCount, klineSeries.bars.Count)) : "—");
             float cellW = (innerW - 18f) / cols;
             float cellH = 46f;
             int rows = (labs.Count + cols - 1) / cols;
@@ -1270,7 +1494,7 @@ namespace QuantPivot
                 DrawKit.Left(g, tech.score.ToString(CultureInfo.InvariantCulture), f36b, scCol, hx + 14, qy + 28, 76, 44, false);
                 DrawPill(g, p, tech.rating, scCol, tech.score >= 70 ? p.riseSoft : (tech.score <= 40 ? p.fallSoft : p.warnSoft), hx + 88, qy + 34, 24);
                 DrawKit.Left(g, "动作：" + tech.action, f11b, p.ink2, hx + 88, qy + 64, 110, 18, true);
-                DrawKit.Left(g, isFund && !string.IsNullOrEmpty(klineProxyLabel) ? "基于代理K线" : "基于日线K线", f10, p.muted, hx + 14, qy + 76, 120, 16, true);
+                DrawKit.Left(g, isFund && !string.IsNullOrEmpty(klineProxyLabel) ? "基于场内穿透K线" : ("基于" + KlineService.PeriodLabel(klineSeries.period) + "K线"), f10, p.muted, hx + 14, qy + 76, 140, 16, true);
                 float ix = hx + 190f;
                 float iw = innerW - 204f;
                 if (iw < 150f) { ix = hx + 14f; iw = innerW - 28f; }

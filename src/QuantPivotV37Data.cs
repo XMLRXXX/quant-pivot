@@ -20,6 +20,14 @@ namespace QuantPivot
         public int priority = 1;
         public int ttlSec = 120;
         public string fallback = "";
+        // v4.2 能力声明：证据卡/路由审计只承认这里显式声明的字段、单位、复权口径、时区与限流。
+        public string datasets = "";
+        public string fields = "";
+        public string unit = "";
+        public string adjust = "";
+        public string timezone = "Asia/Shanghai";
+        public string rateLimit = "";
+        public bool critical = true;
     }
 
     class QpSourceTrace
@@ -86,28 +94,48 @@ namespace QuantPivot
                 if (specs == null)
                 {
                     specs = new List<QpSourceSpec>();
-                    specs.Add(New("em_index", "东方财富指数", "index", "指数快照/涨跌家数/成交额", 1, 120, "腾讯行情 → 同花顺 → 新浪实时"));
-                    specs.Add(New("tencent_index", "腾讯行情", "index", "指数兜底", 2, 120, "东财限流兜底"));
-                    specs.Add(New("ths_index", "同花顺行情", "index", "指数与交易日历", 2, 120, "东财限流兜底"));
-                    specs.Add(New("sina_index", "新浪行情", "index", "指数兜底", 3, 120, "东财/腾讯/同花顺兜底"));
-                    specs.Add(New("em_kline", "东方财富K线", "kline", "MA20/5日均额", 1, 3600, "同花顺K线 → 新浪K线 → Tushare缓存"));
-                    specs.Add(New("ths_kline", "同花顺K线", "kline", "指数K线", 2, 3600, "东财K线兜底"));
-                    specs.Add(New("sina_kline", "新浪K线", "kline", "指数K线", 3, 3600, "东财/同花顺兜底"));
-                    specs.Add(New("tushare_kline", "Tushare缓存", "kline", "指数K线离线兜底", 4, 3600, "本地缓存"));
-                    specs.Add(New("em_pool", "东方财富涨跌停池", "breadth", "涨停/跌停/涨跌分布", 1, 120, "涨跌分布接口聚合"));
-                    specs.Add(New("em_flow", "东方财富资金流", "flow", "主力净流入", 1, 120, "无（可选指标）"));
-                    specs.Add(New("em_boards", "东方财富行业/概念", "boards", "板块涨跌与四线", 1, 300, "新浪行业/概念"));
-                    specs.Add(New("sina_boards", "新浪行业/概念", "boards", "板块近似映射", 2, 300, "东财限流时近似映射"));
-                    specs.Add(New("em_nav", "场外基金估值", "funds", "持仓穿透/ETF/净值", 1, 300, "持仓股票透视 → 对应ETF → 指数代理"));
+                    specs.Add(New("em_index", "东方财富指数", "index", "指数快照/涨跌家数/成交额", 1, 120, "腾讯行情 → 同花顺 → 新浪实时",
+                        "指数快照;涨跌家数", "指数代码/名称/点位/涨跌幅/成交额;涨跌家数", "点/%;亿元", "不适用", "东财公开行情", "无显式限流；被限流时降级"));
+                    specs.Add(New("tencent_index", "腾讯行情", "index", "指数兜底", 2, 120, "东财限流兜底",
+                        "指数快照;涨跌家数", "指数/名称/点位/涨跌幅", "点/%", "不适用", "腾讯公开行情", "无显式限流"));
+                    specs.Add(New("ths_index", "同花顺行情", "index", "指数与交易日历", 2, 120, "东财限流兜底",
+                        "指数快照;涨跌家数", "指数/点位/涨跌幅;交易日历", "点/%", "不适用", "同花顺公开行情/需配置", "同花顺接口限流"));
+                    specs.Add(New("sina_index", "新浪行情", "index", "指数兜底", 3, 120, "东财/腾讯/同花顺兜底",
+                        "指数快照", "指数/点位/涨跌幅", "点/%", "不适用", "新浪公开行情", "无显式限流"));
+                    specs.Add(New("em_kline", "东方财富K线", "kline", "MA20/5日均额", 1, 3600, "同花顺K线 → 新浪K线 → Tushare缓存",
+                        "K线/趋势;5日均额", "日期/OHLC/成交量/成交额", "元/点", "日K前复权", "东财K线接口", "无显式限流；失败降级"));
+                    specs.Add(New("ths_kline", "同花顺K线", "kline", "指数K线", 2, 3600, "东财K线兜底",
+                        "K线/趋势", "日期/OHLC/成交量", "点", "日K前复权（以源为准）", "同花顺K线接口", "需配置/接口限流"));
+                    specs.Add(New("sina_kline", "新浪K线", "kline", "指数K线", 3, 3600, "东财/同花顺兜底",
+                        "K线/趋势", "日期/OHLC/成交量", "点", "不复权（备用源口径）", "新浪K线接口", "无显式限流"));
+                    specs.Add(New("tushare_kline", "Tushare缓存", "kline", "指数K线离线兜底", 4, 3600, "本地缓存（不再请求）",
+                        "K线/趋势", "日期/OHLC/成交额", "点/千元", "以缓存元数据为准", "本地缓存", "离线只读"));
+                    specs.Add(New("em_pool", "东方财富涨跌停池", "breadth", "涨停/跌停/涨跌分布", 1, 120, "涨跌分布接口聚合",
+                        "涨停跌停/情绪", "涨停家数/跌停家数", "家", "不适用", "东财行情接口", "无显式限流"));
+                    specs.Add(New("em_flow", "东方财富资金流", "flow", "主力净流入", 1, 120, "无（可选指标）",
+                        "主力资金流", "主力净流入", "亿元", "不适用", "东财资金流接口", "无显式限流；缺失不阻断"));
+                    specs.Add(New("em_boards", "东方财富行业/概念", "boards", "板块涨跌与四线", 1, 300, "新浪行业/概念",
+                        "行业/概念/四线", "板块名称/涨跌幅;四线涨跌幅", "%", "不适用", "东财行业/概念接口", "无显式限流；失败降级"));
+                    specs.Add(New("sina_boards", "新浪行业/概念", "boards", "板块近似映射", 2, 300, "东财限流时近似映射",
+                        "行业/概念/四线", "板块名称/涨跌幅（近似映射）", "%", "近似映射", "新浪行业/概念接口", "无显式限流"));
+                    specs.Add(New("em_nav", "场外基金估值", "funds", "持仓穿透/ETF/净值", 1, 300, "持仓股票透视 → 对应ETF → 指数代理",
+                        "持仓估值", "基金代码/名称/估算涨跌/净值/净值日/金额", "%/元", "基金净值（非复权）", "东财基金估值/持仓穿透", "无显式限流；失败降级"));
+                    specs.Add(New("tushare_fund_nav", "Tushare 基金净值", "fund_nav", "第三净值核验/备用", 2, 86400, "可选；未配置 Token 显示 UNCONFIGURED",
+                        "基金净值核验", "ts_code/nav_date/unit_nav/accum_nav", "元", "单位净值（不复权）", "Tushare fund_nav", "按积分/频次限流"));
+                    specs.Add(New("tushare_fund_portfolio", "Tushare 基金季报持仓", "fund_portfolio", "季报前十大持仓", 2, 86400, "可选；未配置 Token 显示 UNCONFIGURED",
+                        "基金季报持仓", "ann_date/end_date/symbol/mkweight", "%", "季报披露口径", "Tushare fund_portfolio", "按积分/频次限流"));
                 }
                 return specs;
             }
         }
 
-        static QpSourceSpec New(string id, string name, string kind, string metrics, int priority, int ttl, string fallback)
+        static QpSourceSpec New(string id, string name, string kind, string metrics, int priority, int ttl, string fallback,
+            string datasets, string fields, string unit, string adjust, string timezone, string rateLimit)
         {
             QpSourceSpec s = new QpSourceSpec();
             s.id = id; s.name = name; s.kind = kind; s.metrics = metrics; s.priority = priority; s.ttlSec = ttl; s.fallback = fallback;
+            s.datasets = datasets; s.fields = fields; s.unit = unit; s.adjust = adjust; s.timezone = timezone; s.rateLimit = rateLimit;
+            s.critical = !(id == "tushare_fund_nav" || id == "tushare_fund_portfolio" || id == "em_flow");
             return s;
         }
 
@@ -567,6 +595,30 @@ namespace QuantPivot
             traces.Add(Trace("持仓估值", "东方财富行业/持仓穿透", fUsed, 300, fundsOk ? "PASS" : "WARN", "持仓列表穿透估算"));
             if (!fundsOk) { score -= 10; reasons.Add("持仓估值缺失"); }
 
+            // 2.1) 双源核验（v4.1 P0）：新鲜冲突才触发质量 WARN；未核验不扣分、不阻断
+            try
+            {
+                QpCrossCheckReport xr = QpCrossCheckService.LoadLatest();
+                if (xr == null || xr.items == null || xr.items.Count == 0)
+                {
+                    items.Add(Item("双源核验", "UNVERIFIED", "交易所官方/新浪备源", false, 86400, "尚未核验（不阻断）"));
+                }
+                else
+                {
+                    bool xfresh = QpCrossCheckService.IsFresh(xr, now);
+                    string xstatus = xr.warnCount > 0 ? (xfresh ? "WARN" : "UNVERIFIED") : (xr.passCount > 0 ? "PASS" : "UNVERIFIED");
+                    string xmsg = xr.SummaryText() + (xfresh ? "" : "（报告已过期，不扣分）");
+                    items.Add(Item("双源核验", xstatus, "交易所官方/新浪备源", xstatus == "WARN", 86400, xmsg));
+                    string xrReason;
+                    if (QpCrossCheckService.IsFreshWarn(xr, now, out xrReason))
+                    {
+                        score = Math.Max(0, score - 15);
+                        reasons.Insert(0, xrReason);
+                    }
+                }
+            }
+            catch { }
+
             // 3) 完整度 / 告警 / 来源降级
             if (s.dataComplete <= 2) { hardFail = true; score -= 25; reasons.Add("核心数据完整度仅 " + s.dataComplete + "/5"); }
             else if (s.dataComplete < 5) { score -= 8; reasons.Add("数据完整度 " + s.dataComplete + "/5" + (string.IsNullOrEmpty(s.dataMissing) ? "" : "（缺 " + s.dataMissing + "）")); }
@@ -626,6 +678,7 @@ namespace QuantPivot
             if (string.IsNullOrEmpty(s.snapshotSource)) s.snapshotSource = string.IsNullOrEmpty(indexUsed) ? "无" : indexUsed;
             List<string> notes = CleanSnapshot(s, now);
             s.quality = Build(s, now, indexUsed, klineSrc, poolUsed, notes);
+            try { QpDataRoutingService.ObserveQuality(s.quality, now); } catch { }
         }
     }
 }

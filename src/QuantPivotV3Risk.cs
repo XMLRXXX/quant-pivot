@@ -25,6 +25,7 @@ namespace QuantPivot
         public string snapshotTradeDate = "";
         public int scTotal = 50;
         public int dataComplete = 5;
+        public double scoreCoverage = 0; // 0–100，市场评分可用维度权重覆盖率
         public string dataMissing = "";
         public string sourceSummary = "";
         public string warnings = "";
@@ -907,6 +908,11 @@ namespace QuantPivot
         public double riskUsed, targetAmount;
         public bool hasSellConflict;
         public int daysSinceLastSell = -1;
+        public int tradingDaysSinceLastSell = -1;
+        public bool lastSellWasStop;
+        public double top2Exposure;
+        public double existingRisk;
+        public double perDollarRiskOverride = double.NaN;
         public bool defense;
         public bool auditAllowBuy;
         public string auditReason = "";
@@ -972,41 +978,100 @@ namespace QuantPivot
     }
 
     class QpBatchInfo
-  {
-      public int days = 3, day = 1, remainDays = 3;
-      public string startDate = "";
-      public double pct = 33.0;
-  }
+    {
+        public int days = 1, day = 1, remainDays = 1;
+        public string startDate = "";
+        public string mode = "auto";
+        public double pct = 100.0;
+        public double gapRatioPct = 0;
+        public double totalGap = 0;
+        public double totalAssets = 0;
+        public bool changed = false;
+    }
 
-  static class QpBatchPlan
-  {
-      public static QpBatchInfo Resolve(PlanConfig cfg, DateTime now)
-      {
-          if (cfg == null) cfg = new PlanConfig();
-          QpBatchInfo bi = new QpBatchInfo();
-          double pct = cfg.dailyBuyPct;
-          if (pct <= 0 || pct > 100) pct = PlanConfig.DefaultDailyBuyPct;
-          bi.pct = pct;
-          bi.days = Math.Max(1, (int)Math.Round(100.0 / pct, MidpointRounding.AwayFromZero));
-          DateTime today = now.Date;
-          DateTime start;
-          if (string.IsNullOrEmpty(cfg.batchStartDate) || !DateTime.TryParseExact(cfg.batchStartDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out start))
-          {
-              start = today;
-              cfg.batchStartDate = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-          }
-          int elapsed = Math.Max(0, QpTradeCalendar.CountTradingDays(start, today));
-          if (elapsed >= bi.days)
-          {
-              start = today; elapsed = 0;
-              cfg.batchStartDate = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-          }
-          bi.startDate = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-          bi.day = Math.Min(bi.days, elapsed + 1);
-          bi.remainDays = Math.Max(1, bi.days - bi.day + 1);
-          return bi;
-      }
-  }
+    static class QpBatchPlan
+    {
+        public static int ClampDays(int d) { return Math.Max(1, Math.Min(10, d)); }
+
+        public static int FixedDaysFromPct(double pct)
+        {
+            if (pct <= 0 || pct > 100) pct = PlanConfig.DefaultDailyBuyPct;
+            return ClampDays((int)Math.Round(100.0 / pct, MidpointRounding.AwayFromZero));
+        }
+
+        // 自动分批：组合总买入缺口≤总资产3%当日一次；3%–10%分2交易日；>10%分3交易日
+        public static int ChooseAutoDays(double gap, double totalAssets)
+        {
+            if (totalAssets <= 0.005 || gap <= 0.01) return 1;
+            double pct = gap / totalAssets * 100.0;
+            if (pct <= 3.0) return 1;
+            if (pct <= 10.0) return 2;
+            return 3;
+        }
+
+        static int ModeDays(PlanConfig cfg, double totalAssets, double gap)
+        {
+            string mode = (cfg == null || string.IsNullOrEmpty(cfg.batchMode)) ? "auto" : cfg.batchMode.Trim().ToLowerInvariant();
+            if (mode == "once") return 1;
+            if (mode == "fixed")
+                return ClampDays(cfg.batchFixedDays > 0 ? cfg.batchFixedDays : FixedDaysFromPct(cfg.dailyBuyPct));
+            if (totalAssets <= 0.005) return 3; // 兼容旧调用：未提供资产规模时按默认3日
+            return ChooseAutoDays(gap, totalAssets);
+        }
+
+        public static QpBatchInfo Resolve(PlanConfig cfg, DateTime now)
+        {
+            return Resolve(cfg, now, 0, 1);
+        }
+
+        public static QpBatchInfo Resolve(PlanConfig cfg, DateTime now, double totalAssets, double gap)
+        {
+            if (cfg == null) cfg = new PlanConfig();
+            QpBatchInfo bi = new QpBatchInfo();
+            bi.mode = string.IsNullOrEmpty(cfg.batchMode) ? "auto" : cfg.batchMode.Trim().ToLowerInvariant();
+            if (bi.mode != "once" && bi.mode != "fixed") bi.mode = "auto";
+            bi.totalAssets = Math.Max(0, totalAssets);
+            bi.totalGap = Math.Max(0, gap);
+            bi.gapRatioPct = totalAssets > 0.005 ? Math.Max(0, gap) / totalAssets * 100.0 : 0;
+            DateTime today = now.Date;
+            string todayStr = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string oldStart = cfg.batchStartDate ?? "";
+            int oldPlanned = cfg.batchPlannedDays;
+
+            // 无买入缺口：不保留“进行中的分批”；总资产未知时保留配置由调用方另行处理
+            if (gap <= 0.01 && totalAssets > 0.005)
+            {
+                bi.days = 1; bi.day = 1; bi.remainDays = 1; bi.pct = 100.0; bi.startDate = "";
+                if (cfg.batchStartDate != "") { cfg.batchStartDate = ""; bi.changed = true; }
+                if (cfg.batchPlannedDays != 0) { cfg.batchPlannedDays = 0; bi.changed = true; }
+                return bi;
+            }
+
+            DateTime start = today;
+            bool validStart = !string.IsNullOrEmpty(oldStart) && DateTime.TryParseExact(oldStart, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out start);
+            int elapsed = validStart ? Math.Max(0, QpTradeCalendar.CountTradingDays(start, today)) : 0;
+            int planned = (oldPlanned >= 1 && oldPlanned <= 10) ? oldPlanned : 0;
+            bool expired = validStart && planned > 0 && elapsed >= planned;
+            bool needStart = !validStart || planned <= 0 || expired || gap <= 0.01;
+
+            if (needStart)
+            {
+                int days = ModeDays(cfg, totalAssets, gap);
+                start = today; elapsed = 0; planned = days;
+                if (oldStart != todayStr) bi.changed = true;
+                if (oldPlanned != planned) bi.changed = true;
+                cfg.batchStartDate = todayStr;
+                cfg.batchPlannedDays = planned;
+            }
+            if (planned <= 0) planned = ModeDays(cfg, totalAssets, gap);
+            bi.days = ClampDays(planned);
+            bi.startDate = start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            bi.day = Math.Min(bi.days, elapsed + 1);
+            bi.remainDays = Math.Max(1, bi.days - bi.day + 1);
+            bi.pct = 100.0 / bi.days;
+            return bi;
+        }
+    }
 
   static class QpRiskGate
     {
@@ -1014,12 +1079,20 @@ namespace QuantPivot
 
         public static double BuildBuyBudget(double cash, double holdings, double targetEquity, PlanConfig cfg, double drawdownPct, double dailyPnlPct, double weeklyPnlPct, double monthlyPnlPct, DateTime now)
         {
+            // 旧签名兼容：目标权益已扣目标现金时，gap=min(可用现金, 目标权益−持仓)
+            return BuildBuyBudget(cash, holdings, targetEquity, double.NaN, cfg, drawdownPct, dailyPnlPct, weeklyPnlPct, monthlyPnlPct, now);
+        }
+
+        // v4：目标现金是独立仓位；买入预算=min(可用现金−目标现金, 正差额合计)，再按自动/固定跨日分批摊薄
+        public static double BuildBuyBudget(double cash, double holdings, double targetEquity, double targetCash, PlanConfig cfg, double drawdownPct, double dailyPnlPct, double weeklyPnlPct, double monthlyPnlPct, DateTime now)
+        {
             if (cfg == null) cfg = new PlanConfig();
             if (cash < 0) cash = 0;
             double gap = Math.Max(0, targetEquity - holdings);
-            double b = Math.Min(cash, gap);
-            // 跨日分批建仓：缺口按剩余交易日摊分（33% ≈ 3 批）；batchStartDate 持久化，次日仍按剩余缺口÷剩余天数
-            QpBatchInfo bi = QpBatchPlan.Resolve(cfg, now);
+            double b = !double.IsNaN(targetCash) && targetCash >= 0 ? Math.Max(0, Math.Min(cash - targetCash, gap)) : Math.Min(cash, gap);
+            // 跨日分批建仓：自动按缺口/总资产定 1/2/3 天；fixed 固定天数；once 一次；batchStartDate/batchPlannedDays 持久化
+            double totalAssets = holdings + cash;
+            QpBatchInfo bi = QpBatchPlan.Resolve(cfg, now, totalAssets, b);
             b = b / Math.Max(1, bi.remainDays);
             if (!double.IsNaN(drawdownPct))
             {
@@ -1057,6 +1130,14 @@ namespace QuantPivot
             {
                 e.gate = "FEE"; e.message = "该基金 " + Math.Max(1, cfg.feeGuardDays) + " 个自然日内有卖出记录（距今 " + c.daysSinceLastSell + " 天），防来回申赎费禁止再买"; return e;
             }
+            int cooldown = c.lastSellWasStop ? cfg.stopCooldownDays : cfg.rebalanceCooldownDays;
+            int cooldownElapsed = c.tradingDaysSinceLastSell >= 0 ? c.tradingDaysSinceLastSell : c.daysSinceLastSell;
+            if (cooldown > 0 && cooldownElapsed >= 0 && cooldownElapsed < cooldown)
+            {
+                e.gate = "COOLDOWN";
+                e.message = (c.lastSellWasStop ? "止损/止盈后冷静期 " : "再平衡卖出后冷静期 ") + cooldown + " 个交易日（已过 " + cooldownElapsed + " 日），暂不买回";
+                return e;
+            }
             if (!string.IsNullOrEmpty(c.budgetBlockReason))
             {
                 e.gate = "RISK"; e.message = c.budgetBlockReason + "；当日买入预算 ¥" + Math.Max(0, c.buyBudget).ToString("N2", CultureInfo.InvariantCulture) + "，未生成可执行买单"; return e;
@@ -1076,22 +1157,40 @@ namespace QuantPivot
             {
                 e.gate = "RR"; e.message = "含费盈亏比 R:R " + (double.IsNaN(c.rr) ? "—" : c.rr.ToString("F2", CultureInfo.InvariantCulture)) + " < 2.0（止损 " + c.stopDistPct.ToString("F1", CultureInfo.InvariantCulture) + "% + 费用/跳空缓冲）"; return e;
             }
-            double maxFundAdd = c.totalAssets * cfg.maxFundPct / 100.0 - c.cur;
+            string roleNorm = QpStopMatrix.NormalizeRole(c.role);
+            bool coreRole = roleNorm == "core" || roleNorm == "value";
+            double fundCapPct = coreRole ? cfg.coreMaxFundPct : cfg.satMaxFundPct;
+            if (fundCapPct <= 0) fundCapPct = cfg.maxFundPct > 0 ? cfg.maxFundPct : (coreRole ? 40.0 : 20.0);
+            double maxFundAdd = c.totalAssets * fundCapPct / 100.0 - c.cur;
             double maxClusterAdd = c.totalAssets * cfg.maxClusterPct / 100.0 - c.groupExposure;
+            double maxTop2Add = double.PositiveInfinity;
+            if (cfg.top2MaxPct > 0 && c.top2Exposure >= 0) maxTop2Add = c.totalAssets * cfg.top2MaxPct / 100.0 - c.top2Exposure;
+            double maxRiskContribAdd = double.PositiveInfinity;
+            if (cfg.riskContribMaxPct > 0 && cfg.riskContribMaxPct < 99.9 && c.existingRisk > 0.01 && perDollarRisk > 0)
+            {
+                double rrShare = cfg.riskContribMaxPct / 100.0;
+                maxRiskContribAdd = rrShare / Math.Max(0.01, 1.0 - rrShare) * c.existingRisk / perDollarRisk;
+            }
             double need = Math.Max(0, c.targetAmount - c.cur);
             double maxRiskAmt = Math.Min(c.totalAssets * cfg.riskPerTradePct, Math.Max(0, c.totalAssets * cfg.maxDailyRiskPct - c.riskUsed));
             double riskCapAmount = perDollarRisk > 0 ? maxRiskAmt / perDollarRisk : 0;
-            double[] caps = new double[] { need, c.cashLeft, c.equityGapLeft, maxFundAdd, maxClusterAdd, riskCapAmount };
-            string[] gates = new string[] { "ENTRY", "BUDGET", "BUDGET", "CAP", "CAP", "RISK" };
+            double[] caps = new double[] { need, c.cashLeft, c.equityGapLeft, maxFundAdd, maxClusterAdd, maxTop2Add, maxRiskContribAdd, riskCapAmount };
+            string[] gates = new string[] { "ENTRY", "BUDGET", "BUDGET", "CAP", "CAP", "CAP", "CAP", "RISK" };
             int lim = 0;
             for (int i = 1; i < caps.Length; i++) if (caps[i] < caps[lim]) lim = i;
             double amt = caps[lim];
             if (amt < c.minTrade)
             {
                 e.gate = gates[lim];
-                if (e.gate == "CAP") e.message = lim == 3 ? "单只基金 " + cfg.maxFundPct.ToString("0.##", CultureInfo.InvariantCulture) + "% 上限已满，禁止加仓" : "同行业簇 " + cfg.maxClusterPct.ToString("0.##", CultureInfo.InvariantCulture) + "% 上限已满，禁止加仓";
+                if (e.gate == "CAP")
+                {
+                    if (lim == 3) e.message = (coreRole ? "核心" : "卫星") + "单只上限 " + fundCapPct.ToString("0.##", CultureInfo.InvariantCulture) + "%（占总资产）已满，只减不增";
+                    else if (lim == 4) e.message = "同主题/高相关簇 " + cfg.maxClusterPct.ToString("0.##", CultureInfo.InvariantCulture) + "% 上限已满，禁止加仓";
+                    else if (lim == 5) e.message = "前两大持仓合计 " + cfg.top2MaxPct.ToString("0.##", CultureInfo.InvariantCulture) + "% 上限已满，禁止加仓";
+                    else e.message = "单只风险贡献 " + cfg.riskContribMaxPct.ToString("0.##", CultureInfo.InvariantCulture) + "% 上限已满，禁止加仓";
+                }
                 else if (e.gate == "RISK") e.message = "单笔风险≤" + (cfg.riskPerTradePct * 100).ToString("F2", CultureInfo.InvariantCulture) + "% / 日风险≤" + (cfg.maxDailyRiskPct * 100).ToString("F2", CultureInfo.InvariantCulture) + "% 预算不足，按风险倒推可买金额低于最低 ¥" + c.minTrade.ToString("F0", CultureInfo.InvariantCulture);
-                else if (e.gate == "BUDGET") e.message = "当日买入预算" + (c.budgetReduced ? "（已按回撤/周亏损限额减半）" : "") + "不足：可用预算 ¥" + c.cashLeft.ToString("N2", CultureInfo.InvariantCulture) + " / 目标权益余量 ¥" + c.equityGapLeft.ToString("N2", CultureInfo.InvariantCulture) + "，低于单笔最低 ¥" + c.minTrade.ToString("F0", CultureInfo.InvariantCulture);
+                else if (e.gate == "BUDGET") e.message = "当日买入预算" + (c.budgetReduced ? "（已按回撤/周亏损限额折半）" : "") + "不足：可用预算 ¥" + c.cashLeft.ToString("N2", CultureInfo.InvariantCulture) + " / 目标权益余量 ¥" + c.equityGapLeft.ToString("N2", CultureInfo.InvariantCulture) + "，低于单笔最低 ¥" + c.minTrade.ToString("F0", CultureInfo.InvariantCulture);
                 else e.message = "低配差额不足最低交易金额";
                 return e;
             }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -77,6 +77,30 @@ namespace QuantPivot
                     catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
                     return;
                 }
+                if (args[i] == "--factorreport")
+                {
+                    string path = args.Length > i + 1 ? args[i + 1] : Path.Combine(Path.GetTempPath(), "QuantPivot.factor.txt");
+                    try { QpV41Cli.FactorReport(path); } catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
+                    return;
+                }
+                if (args[i] == "--factorresearch")
+                {
+                    string path = args.Length > i + 1 ? args[i + 1] : Path.Combine(Path.GetTempPath(), "QuantPivot.factorresearch.txt");
+                    try { QpV41Cli.FactorResearch(path); } catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
+                    return;
+                }
+                if (args[i] == "--factorrefresh")
+                {
+                    string path = args.Length > i + 1 ? args[i + 1] : Path.Combine(Path.GetTempPath(), "QuantPivot.factorrefresh.txt");
+                    try { QpV41Cli.FactorRefresh(path); } catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
+                    return;
+                }
+                if (args[i] == "--monitorreport")
+                {
+                    string path = args.Length > i + 1 ? args[i + 1] : Path.Combine(Path.GetTempPath(), "QuantPivot.monitor.txt");
+                    try { QpV43CenterService.MonitorReportFile(path); } catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
+                    return;
+                }
                 if (args[i] == "--uishot")
                 {
                     try { RunUiShot(args, i + 1); } catch (Exception ex) { try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "QuantPivot.uishot.error.txt"), ex.ToString()); } catch { } }
@@ -148,6 +172,7 @@ namespace QuantPivot
             if (s == "plan" || s == "operations" || s == "4") return 4;
             if (s == "news" || s == "5") return 5;
             if (s == "settings" || s == "6") return 6;
+            if (s == "guide" || s == "paper" || s == "7") return 7;
             return 0;
         }
 
@@ -308,7 +333,16 @@ namespace QuantPivot
             check("history dates", dates.Count >= 1, "count=" + dates.Count + (dates.Count > 0 ? " first=" + dates[0] : ""));
             QuoteSnapshot snap = dates.Count > 0 ? HistoryStore.LoadDate(dates[0]) : null;
             check("snapshot parse", snap != null && snap.funds != null && snap.funds.Count >= 1 && snap.shPrice > 1000, snap == null ? "null" : ("funds=" + snap.funds.Count + " sh=" + snap.shPrice));
-            check("snapshot tradingDay", snap != null && snap.tradingDay, snap == null ? "" : ("tradingDay=" + snap.tradingDay));
+            bool tdSeen = snap != null && snap.tradingDay;
+            if (!tdSeen)
+            {
+                foreach (string d in dates)
+                {
+                    QuoteSnapshot hd = HistoryStore.LoadDate(d);
+                    if (hd != null && hd.tradingDay) { tdSeen = true; break; }
+                }
+            }
+            check("snapshot tradingDay", snap != null && tdSeen, snap == null ? "" : ("latest=" + snap.tradingDay + " anyTradingDay=" + tdSeen));
             List<HistoryPoint> pts = HistoryStore.LoadPoints();
             check("history points", pts.Count >= 1, "count=" + pts.Count);
             List<double> shs = HistoryStore.LoadRecentShSeries(20);
@@ -466,6 +500,10 @@ namespace QuantPivot
             }
 
             MainForm.V22SelfTest(check);
+            QpV41SelfTest.Run(check);
+            QpV42SelfTest.Run(check);
+            QpV43SelfTest.Run(check);
+            PaperEngine.SelfTest(check);
             try
             {
                 using (MainForm mf = new MainForm(snap, false, cfg, data, st))
@@ -565,6 +603,14 @@ namespace QuantPivot
                 using (QpInsightForm d = new QpInsightForm("成本看板", ctxt)) ShotDialog(d, Path.Combine(dir, "cost.png"));
                 File.WriteAllText(Path.Combine(dir, "quality.txt"), qtxt, Encoding.UTF8);
                 File.WriteAllText(Path.Combine(dir, "cost.txt"), ctxt, Encoding.UTF8);
+                try
+                {
+                    using (QpFactorForm d = new QpFactorForm(cfg, qs, st, data, wl, qpr)) ShotDialog(d, Path.Combine(dir, "factors_light.png"));
+                    using (QpFactorForm d = new QpFactorForm(cfg, qs, st, data, wl, qpr)) { d.SelectTab(1); ShotDialog(d, Path.Combine(dir, "factors_cross.png")); }
+                    using (QpFactorForm d = new QpFactorForm(cfg, qs, st, data, wl, qpr)) { d.SelectTab(2); ShotDialog(d, Path.Combine(dir, "factors_research.png")); }
+                    using (QpFactorForm d = new QpFactorForm(cfg, qs, st, data, wl, qpr)) { d.SelectTab(3); ShotDialog(d, Path.Combine(dir, "factors_sources.png")); }
+                }
+                catch (Exception ex) { try { File.WriteAllText(Path.Combine(dir, "factor_error.txt"), ex.ToString(), Encoding.UTF8); } catch { } }
             }
             catch (Exception ex) { File.WriteAllText(Path.Combine(dir, "insight_error.txt"), ex.ToString(), Encoding.UTF8); }
             using (PlanRulesDialog d = new PlanRulesDialog(pc, data, st, lp)) ShotDialog(d, Path.Combine(dir, "rules_light.png"));
@@ -773,6 +819,7 @@ namespace QuantPivot
         TextBox searchBox;
         System.Windows.Forms.Timer searchTimer;
         System.Windows.Forms.Timer toastTimer;
+        System.Windows.Forms.Timer klineLiveTimer;
         bool suppressSearchEvent;
         bool startWorkerOnShow;
         string quoteQuery = "";
@@ -894,6 +941,10 @@ namespace QuantPivot
             searchTimer = new System.Windows.Forms.Timer();
             searchTimer.Interval = 380;
             searchTimer.Tick += delegate { searchTimer.Stop(); StartSearchNow(); };
+            klineLiveTimer = new System.Windows.Forms.Timer();
+            klineLiveTimer.Interval = 1000;
+            klineLiveTimer.Tick += delegate { try { V22TickKlineLive(); } catch { } };
+            klineLiveTimer.Start();
             toastTimer = new System.Windows.Forms.Timer();
             toastTimer.Interval = 3200;
             toastTimer.Tick += delegate { toastTimer.Stop(); toast = ""; Invalidate(); };
@@ -1129,6 +1180,7 @@ namespace QuantPivot
             reviewDirty = true;
             if (page == 3) reviewLoaded = false;
             CheckAlertSound(s);
+            try { QpV41Scheduler.MaybeRunInBackground(pstate, planResult); } catch { }
             Invalidate();
         }
 
@@ -1260,6 +1312,7 @@ namespace QuantPivot
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
+            if (klineDragging) { klineDragging = false; Cursor = Cursors.Default; }
             if (hoverKey != "") { hoverKey = ""; Cursor = Cursors.Default; Invalidate(); }
         }
 
@@ -1275,7 +1328,26 @@ namespace QuantPivot
             }
             if (e.Button != MouseButtons.Left) return;
             HitArea h = HitTest(lp);
-            if (h != null) HandleAction(h.Action, h.Tag);
+            if (h != null) { HandleAction(h.Action, h.Tag); return; }
+            if (page == 1 && klineRect.Width > 0 && lp.X >= klineRect.X && lp.X <= klineRect.Right && lp.Y >= klineRect.Y && lp.Y <= klineRect.Bottom)
+            {
+                klineDragging = true;
+                klineDragX = lp.X;
+                klineDragStartOffset = klinePanOffset;
+                Cursor = Cursors.SizeWE;
+                return;
+            }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            if (klineDragging)
+            {
+                klineDragging = false;
+                Cursor = Cursors.Default;
+                return;
+            }
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
@@ -1302,6 +1374,7 @@ namespace QuantPivot
             else if (e.Control && e.KeyCode == Keys.D5) GoPage(4);
             else if (e.Control && e.KeyCode == Keys.D6) GoPage(5);
             else if (e.Control && e.KeyCode == Keys.D7) GoPage(6);
+            else if (e.Control && e.KeyCode == Keys.D8) GoPage(7);
         }
 
         void V22OpenCommandPalette()
@@ -1318,6 +1391,10 @@ namespace QuantPivot
                     else if (dlg.Command == "us") { GoPage(1); quoteListTab = "us"; StartUsFetch(); V22HandleAction("select_us", "NDX"); }
                     else if (dlg.Command == "limit") { V22OpenLimitPool(); }
                     else if (dlg.Command == "sync") { OpenPhoneSyncDialog(); }
+                    else if (dlg.Command == "guide") { GoPage(7); v4PaperTab = "guide"; Invalidate(); }
+                    else if (dlg.Command == "paper") { GoPage(7); v4PaperTab = "paper"; Invalidate(); }
+                    else if (dlg.Command == "paper_buy") { GoPage(7); v4PaperTab = "paper"; V4HandleAction("paper_buy", ""); }
+                    else if (dlg.Command == "paper_sell") { GoPage(7); v4PaperTab = "paper"; V4HandleAction("paper_sell", ""); }
                     return;
                 }
                 if (dlg.TradeCode.Length == 6 && (dlg.TradeSide == "buy" || dlg.TradeSide == "sell"))
@@ -1359,7 +1436,7 @@ namespace QuantPivot
             closing = true;
             try { wake.Set(); } catch { }
             try { newsWake.Set(); } catch { }
-            try { searchTimer.Stop(); toastTimer.Stop(); } catch { }
+            try { searchTimer.Stop(); toastTimer.Stop(); if (klineLiveTimer != null) klineLiveTimer.Stop(); } catch { }
             base.OnFormClosing(e);
         }
 
@@ -1367,7 +1444,7 @@ namespace QuantPivot
         {
             if (disposing)
             {
-                try { if (searchTimer != null) searchTimer.Dispose(); if (toastTimer != null) toastTimer.Dispose(); if (scrollSettleTimer != null) scrollSettleTimer.Dispose(); } catch { }
+                try { if (searchTimer != null) searchTimer.Dispose(); if (toastTimer != null) toastTimer.Dispose(); if (scrollSettleTimer != null) scrollSettleTimer.Dispose(); if (klineLiveTimer != null) klineLiveTimer.Dispose(); } catch { }
                 try { if (liveChromeCache != null) liveChromeCache.Dispose(); if (liveContentCache != null) liveContentCache.Dispose(); if (backdropCache != null) backdropCache.Dispose(); } catch { }
                 try { if (searchBox != null) searchBox.Dispose(); } catch { }
                 Font[] fs = new Font[] { f10, f11, f12, f13, f14, f15, f16, f18, f20, f22, f24, f26, f28, f30, f32, f36, f42, f11b, f12b, f13b, f14b, f15b, f16b, f18b, f20b, f22b, f24b, f26b, f28b, f30b, f32b, f36b, f42b };
@@ -1417,6 +1494,13 @@ namespace QuantPivot
             {
                 V22EnsureInit();
                 if (planResult == null && !planLoading) StartPlanBuild(false);
+            }
+            if (p == 7)
+            {
+                V22EnsureInit();
+                V4EnsureGuideCfg();
+                if (planResult == null && !planLoading) StartPlanBuild(false);
+                if (v4PaperTab == "paper" && v4Paper == null && !v4PaperLoading) V4StartPaperRefresh(false, true);
             }
             if (p == 1)
             {
@@ -1522,6 +1606,7 @@ namespace QuantPivot
         void HandleAction(string action, string tag)
         {
             if (V22HandleAction(action, tag)) return;
+            if (V4HandleAction(action, tag)) return;
             if (action == "nav") { int p; if (int.TryParse(tag, out p)) GoPage(p); return; }
             if (action == "goto")
             {
@@ -1531,6 +1616,8 @@ namespace QuantPivot
                 else if (tag == "settings") GoPage(6);
                 else if (tag == "news") GoPage(5);
                 else if (tag == "plan") GoPage(4);
+                else if (tag == "guide") { v4PaperTab = "guide"; GoPage(7); }
+                else if (tag == "paper") { v4PaperTab = "paper"; GoPage(7); if (v4Paper == null && !v4PaperLoading) V4StartPaperRefresh(false, true); }
                 else GoPage(0);
                 return;
             }
@@ -1682,6 +1769,16 @@ namespace QuantPivot
                 catch (Exception ex) { ShowToast("打开数据质量中心失败：" + ex.Message); }
                 return;
             }
+            if (action == "factor_open")
+            {
+                try
+                {
+                    using (QpFactorForm dlg = new QpFactorForm(config, snapshot, pstate, portfolio, watchlist, planResult)) dlg.ShowDialog(this);
+                }
+                catch (Exception ex) { ShowToast("打开因子中心失败：" + ex.Message); }
+                Invalidate();
+                return;
+            }
             if (action == "cost_open")
             {
                 try
@@ -1690,6 +1787,28 @@ namespace QuantPivot
                     using (QpInsightForm dlg = new QpInsightForm("成本看板", txt)) dlg.ShowDialog(this);
                 }
                 catch (Exception ex) { ShowToast("打开成本看板失败：" + ex.Message); }
+                return;
+            }
+            if (action == "evidence_open")
+            {
+                try
+                {
+                    PlanConfig pc = PlanStore.LoadConfig(portfolio);
+                    string txt = QpV42CenterService.BuildCenterText(config, snapshot, pstate, portfolio, pc, planResult);
+                    using (QpInsightForm dlg = new QpInsightForm("证据卡与验证", txt)) dlg.ShowDialog(this);
+                }
+                catch (Exception ex) { ShowToast("打开证据卡与验证失败：" + ex.Message); }
+                return;
+            }
+            if (action == "monitor_open")
+            {
+                try
+                {
+                    string txt = QpV43CenterService.BuildMonitorCenter(config, snapshot, pstate, portfolio, DateTime.Now, true);
+                    using (QpInsightForm dlg = new QpInsightForm("监控中心", txt)) dlg.ShowDialog(this);
+                }
+                catch (Exception ex) { ShowToast("打开监控中心失败：" + ex.Message); }
+                Invalidate();
                 return;
             }
             if (action == "exch_fee_open")
@@ -1854,8 +1973,24 @@ namespace QuantPivot
         {
             page = pageIndex;
             scrollY = forcedScroll >= 0 ? forcedScroll : 0;
+            string shotPeriod = ""; bool shotAll = false;
+            if (!string.IsNullOrEmpty(variant) && variant.IndexOf('@') >= 0)
+            {
+                string[] vp = variant.Split('@');
+                variant = vp[0];
+                if (vp.Length > 1) shotPeriod = vp[1];
+                if (vp.Length > 2 && vp[2] == "all") shotAll = true;
+            }
             if (forcedScroll < 0 && page == 0 && variant == "scroll") scrollY = 220;
             if (page == 2 && !string.IsNullOrEmpty(variant)) selectedFund = variant;
+            if (page == 7)
+            {
+                v4PaperTab = variant == "paper" ? "paper" : "guide";
+                if (v4PaperTab == "paper" && v4Paper == null)
+                {
+                    try { v4Paper = PaperEngine.LoadSnapshot(portfolio, DateTime.Now); } catch { v4Paper = null; }
+                }
+            }
             if (page == 1)
             {
                 if (variant == "search")
@@ -1902,8 +2037,19 @@ namespace QuantPivot
                 else if (activeItem != null && activeQuote == null) TrySyncQuoteForShot();
             }
             if (page == 3) { reviewLoaded = false; reviewDirty = true; }
+            if (page == 1 && !string.IsNullOrEmpty(shotPeriod) && KlineService.IsSupportedPeriod(shotPeriod))
+            {
+                klinePeriod = shotPeriod;
+                klineLiveCount = 0; klineLastLive = DateTime.MinValue;
+                V22ResetKlineView();
+            }
             curOffscreen = true;
             try { V22PrepareShot(variant); } catch { }
+            if (page == 1 && shotAll && klineSeries != null && klineSeries.ok && klineSeries.bars != null)
+            {
+                klineCount = Math.Min(KlineService.MaxHistoryBars, klineSeries.bars.Count);
+                klinePanOffset = 0;
+            }
             using (Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb))
             using (Graphics g = Graphics.FromImage(bmp))
             {
@@ -1990,7 +2136,7 @@ namespace QuantPivot
             g.DrawImage(liveChromeCache, new Rectangle(0, 0, bw, bh), new Rectangle(0, 0, bw, bh), GraphicsUnit.Pixel);
             int topPx = (int)Math.Round(TB * k);
             int vpPx = bh - topPx;
-            if (vpPx > 0 && page >= 0 && page <= 6)
+            if (vpPx > 0 && page >= 0 && page <= 7)
             {
                 int sy = (int)Math.Round(scrollY * k);
                 if (sy < 0) sy = 0;
@@ -2076,7 +2222,7 @@ namespace QuantPivot
             int topPx = (int)Math.Round(TB * k);
             int vpPx = Math.Max(1, bh - topPx);
             float vpLogical = (float)vpPx / k;
-            bool hasPage = cw > 200 && ch > 100 && page >= 0 && page <= 6;
+            bool hasPage = cw > 200 && ch > 100 && page >= 0 && page <= 7;
             int maxNew = 0;
             List<HitArea> pageHits = new List<HitArea>();
 
@@ -2112,6 +2258,7 @@ namespace QuantPivot
                         else if (page == 4) bottom = V22DrawPlan(cg, p, cx, cy, cw, ch);
                         else if (page == 5) bottom = DrawNews(cg, p, cx, cy, cw, ch);
                         else if (page == 6) bottom = DrawSettings(cg, p, cx, cy, cw, ch);
+                        else if (page == 7) bottom = V4DrawGuidePage(cg, p, cx, cy, cw, ch);
                         hitScrollOffset = 0;
                         cg.Restore(st);
                     }
@@ -2174,7 +2321,7 @@ namespace QuantPivot
             float cy = TB + 18f;
             float cw = W - SW - 48f;
             float ch = H - TB - 18f - 24f;
-            if (cw > 200 && ch > 100 && page >= 0 && page <= 6)
+            if (cw > 200 && ch > 100 && page >= 0 && page <= 7)
             {
                 GraphicsState state = g.Save();
                 g.SetClip(new RectangleF(SW, TB, W - SW, H - TB));
@@ -2188,6 +2335,7 @@ namespace QuantPivot
                 else if (page == 4) bottom = V22DrawPlan(g, p, cx, cy, cw, ch);
                 else if (page == 5) bottom = DrawNews(g, p, cx, cy, cw, ch);
                 else if (page == 6) bottom = DrawSettings(g, p, cx, cy, cw, ch);
+                else if (page == 7) bottom = V4DrawGuidePage(g, p, cx, cy, cw, ch);
                 hitScrollOffset = 0;
                 g.Restore(state);
                 maxScroll = Math.Max(0, (int)Math.Ceiling(bottom + 24f - ch));
@@ -2266,10 +2414,10 @@ namespace QuantPivot
                 }
             }
             DrawKit.Left(g, "枢机", f15b, p.ink, 58, 14, 120, 22, false);
-            DrawKit.Left(g, "QuantPivot v3.7.2", f10, p.muted, 58, 35, 150, 16, false);
+            DrawKit.Left(g, "QuantPivot v4.3.0", f10, p.muted, 58, 35, 150, 16, false);
 
-            string[] nav = { "总览", "行情", "持仓", "复盘", "操作", "资讯", "设置" };
-            int[] navTargets = { 0, 1, 2, 3, 4, 5, 6 };
+            string[] nav = { "总览", "行情", "持仓", "复盘", "操作", "资讯", "设置", "指导" };
+            int[] navTargets = { 0, 1, 2, 3, 4, 5, 6, 7 };
             float navY = 86;
             for (int i = 0; i < nav.Length; i++)
             {
@@ -2345,7 +2493,7 @@ namespace QuantPivot
                     g.DrawLine(pen, cx - 4.5f, cy + 1.5f, cx + 4.5f, cy + 1.5f);
                     g.DrawLine(pen, cx - 4.5f, cy + 5, cx + 1.5f, cy + 5);
                 }
-                else
+                else if (idx == 6)
                 {
                     // settings sliders
                     g.DrawLine(pen, cx - 8, cy - 5, cx + 8, cy - 5);
@@ -2355,13 +2503,23 @@ namespace QuantPivot
                     g.FillEllipse(b, cx + 1, cy - 2.5f, 5, 5);
                     g.FillEllipse(b, cx - 5, cy + 2.5f, 5, 5);
                 }
+                else
+                {
+                    // guide / open book icon
+                    DrawKit.StrokeRound(g, new RectangleF(cx - 8, cy - 7, 16, 14), 2.5f, c, 1.5f);
+                    g.DrawLine(pen, cx, cy - 6, cx, cy + 6);
+                    g.DrawLine(pen, cx - 5, cy - 2.5f, cx - 2, cy - 2.5f);
+                    g.DrawLine(pen, cx - 5, cy + 1.5f, cx - 2, cy + 1.5f);
+                    g.DrawLine(pen, cx + 2, cy - 2.5f, cx + 5, cy - 2.5f);
+                    g.DrawLine(pen, cx + 2, cy + 1.5f, cx + 5, cy + 1.5f);
+                }
             }
         }
 
         void DrawTopbar(Graphics g, Palette p, float W, float H)
         {
             hitScrollOffset = 0;
-            string[] titles = { "总览", "行情", "持仓", "复盘", "操作", "资讯", "设置" };
+            string[] titles = { "总览", "行情", "持仓", "复盘", "操作", "资讯", "设置", "指导" };
             DrawKit.Left(g, titles[page], f22b, p.ink, SW + 24, 10, 300, 38, false);
 
             float bx = W - 24 - 62;
@@ -2829,8 +2987,23 @@ namespace QuantPivot
                 AddHit(chx, chy, chipW, 28, "open_security", stag);
             }
 
+            // v3.8 novice guide entry card (full left column width)
+            float gy = cy + (cardH * 2 + cardGap) + 14f;
+            float gh = 66f;
+            DrawKit.Card(g, p, cx, gy, leftW, gh);
+            GuideResult gpreview = V4BuildGuide();
+            Color glc = V4LightColor(gpreview.light);
+            Color glbg = p.dark ? UiTheme.A(glc, 44) : UiTheme.A(glc, 26);
+            float gpw = Math.Max(70f, DrawKit.Measure(g, gpreview.lightLabel, f11b) + 24f);
+            DrawKit.FillRound(g, new RectangleF(cx + 16, gy + 20, gpw, 24), 12, glbg);
+            DrawKit.Center(g, gpreview.lightLabel, f11b, glc, cx + 16, gy + 20, gpw, 24, false);
+            DrawKit.Left(g, "今天怎么操作？", f14b, p.ink, cx + 16 + gpw + 10, gy + 10, 130, 20, false);
+            DrawKit.Left(g, gpreview.headline, f11, p.ink2, cx + 16 + gpw + 10, gy + 32, leftW - gpw - 128, 20, true);
+            DrawBtn(g, p, "查看指导 →", cx + leftW - 104, gy + 16, 90, 30, "accent", "goto", "guide");
+            AddHit(cx, gy, leftW - 110, gh, "goto", "guide");
+
             // score breakdown
-            float sy = cy + (cardH * 2 + cardGap) + 14f;
+            float sy = gy + gh + 12f;
             float scH = 146f;
             DrawKit.Card(g, p, cx, sy, leftW, scH);
             DrawKit.Left(g, "分数拆解", f15b, p.ink, cx + 18, sy + 14, 120, 24, false);
@@ -4156,20 +4329,37 @@ namespace QuantPivot
             DrawSettingRow(g, p, x, ry, sw, "局域网同步", syncBrief, "打开", "phone_sync", ""); ry += rowH;
             DrawSettingRow(g, p, x, ry, sw, "同步范围", "账本 / 目标 / 规则 / 自选", "", "", "");
             y += cardSyncH + gap;
-            float cardInsightH = 46f + 3 * rowH + 14f;
+            float cardInsightH = 46f + 6 * rowH + 14f;
             DrawKit.Card(g, p, x, y, sw, cardInsightH);
             DrawKit.Left(g, "数据质量与成本", f15b, p.ink, x + 20, y + 14, 180, 24, false);
             ry = y + 46;
             string qBrief = snapshot == null ? "等待行情快照" : ("完整度 " + snapshot.dataComplete + "/5" + (snapshot.quality == null ? "" : " · 质量 " + snapshot.quality.score + "分 " + snapshot.quality.level) + (planResult == null ? "" : " · 审计 " + planResult.dataStatus));
             DrawSettingRow(g, p, x, ry, sw, "数据质量中心", qBrief, "查看", "quality_open", ""); ry += rowH;
+            string fBrief = QpCrossCheckService.BriefText();
+            DrawSettingRow(g, p, x, ry, sw, "因子与双源核验", fBrief, "打开", "factor_open", ""); ry += rowH;
             string cBrief = "赎回费阶梯 · 今日预估费用" + ((planConfig != null && planConfig.feeGuardDays > 0) ? " · 持有保护开启" : " · 仅提示赎回费");
             DrawSettingRow(g, p, x, ry, sw, "成本看板", cBrief, "查看", "cost_open", ""); ry += rowH;
+            DrawSettingRow(g, p, x, ry, sw, "证据卡与验证", "证据卡 3.0 · 策略守护 · 错题本", "打开", "evidence_open", ""); ry += rowH;
+            string mBrief = "情绪周期 · 主线识别 · 统一告警" + (File.Exists(QpMonitorService.LatestPath) ? "" : " · 尚未生成");
+            DrawSettingRow(g, p, x, ry, sw, "监控中心", mBrief, "打开", "monitor_open", ""); ry += rowH;
             DrawSettingRow(g, p, x, ry, sw, "场内交易费用估算", "股票 / 场内 ETF", "计算", "exch_fee_open", "");
             y += cardInsightH + gap;
+            V4EnsureGuideCfg();
+            float cardGuideH = 46f + 4 * rowH + 14f;
+            DrawKit.Card(g, p, x, y, sw, cardGuideH);
+            DrawKit.Left(g, "指导与模拟盘", f15b, p.ink, x + 20, y + 14, 180, 24, false);
+            ry = y + 46;
+            GuideResult gset = V4BuildGuide();
+            DrawSettingRow(g, p, x, ry, sw, "今日指导", gset.lightLabel + " · " + gset.headline, "查看", "goto", "guide"); ry += rowH;
+            DrawSettingRow(g, p, x, ry, sw, "模拟盘自动跟随", (v4GuideCfg.autoFollow ? "开启" : "关闭") + " · 仅跟随今日指导写入模拟盘", "切换", "paper_toggle_auto", ""); ry += rowH;
+            string runBrief = v4Paper != null && v4Paper.config != null ? (v4Paper.config.runId + " · " + v4Paper.config.ruleVersion + " · 起点 " + v4Paper.account.startDate) : "首次打开自动创建 · 初始 ¥10,000";
+            DrawSettingRow(g, p, x, ry, sw, "模拟盘", runBrief, "打开", "goto", "paper"); ry += rowH;
+            DrawSettingRow(g, p, x, ry, sw, "手机同步", "模拟盘默认不同步手机端（仅桌面本地）", "", "", "");
+            y += cardGuideH + gap;
             float card5H = 46f + rowH + 14f;
             DrawKit.Card(g, p, x, y, sw, card5H);
             DrawKit.Left(g, "关于", f15b, p.ink, x + 20, y + 14, 100, 24, false);
-            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v3.7.2 · 本机运行，不自动交易", "", "", "");
+            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v4.3.0 · 本机运行，不自动交易", "", "", "");
             return y + card5H;
         }
 

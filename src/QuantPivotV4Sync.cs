@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
@@ -48,7 +48,7 @@ namespace QuantPivot
             PlanConfig pcfg = PlanStore.LoadConfig(pdata);
             List<WatchItem> wl = WatchStore.Load();
             Dictionary<string, object> state = new Dictionary<string, object>();
-            state["appVersion"] = "desktop-3.7.2";
+            state["appVersion"] = "desktop-4.3.0";
             state["exportedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             state["config"] = ParseDict(Api.Serialize(cfg));
             state["portfolio"] = ParseDict(Api.Serialize(pdata));
@@ -177,7 +177,7 @@ namespace QuantPivot
 
             List<object> mWl = MergeWatchList(dWl, pWl, bWl, preferDesktop, r);
 
-            r.merged["appVersion"] = "desktop-3.7.2";
+            r.merged["appVersion"] = "desktop-4.3.0";
             r.merged["exportedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             r.merged["config"] = GetDict(desktop, "config") ?? new Dictionary<string, object>();
             r.merged["portfolio"] = mPf;

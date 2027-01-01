@@ -55,7 +55,8 @@ namespace QuantPivot
             klinePlotRect = RectangleF.Empty;
             if (ks == null)
             {
-                DrawKit.Center(g, klineLoading ? "K线加载中…" : "选择标的后加载K线", f12, p.muted, r.X, r.Y, r.Width, r.Height, false);
+                string emptyMsg = klineLoading ? "K线加载中…" : (string.IsNullOrEmpty(klineEmptyReason) ? "选择标的后加载K线" : klineEmptyReason);
+                DrawKit.Center(g, emptyMsg, f12, p.muted, r.X, r.Y, r.Width, r.Height, false);
                 return;
             }
             if (!ks.ok || ks.bars == null || ks.bars.Count < 2)
@@ -67,7 +68,13 @@ namespace QuantPivot
             int total = ks.bars.Count;
             int count = Math.Max(20, Math.Min(klineCount, total));
             if (count > total) count = total;
-            int start = total - count;
+            int maxOff = Math.Max(0, total - count);
+            if (klinePanOffset < 0) klinePanOffset = 0;
+            if (klinePanOffset > maxOff) klinePanOffset = maxOff;
+            int endExclusive = total - klinePanOffset;
+            int start = Math.Max(0, endExclusive - count);
+            count = endExclusive - start;
+            if (count < 2) { start = 0; endExclusive = total; count = total; klinePanOffset = 0; }
             float axisW = 46f, labelH = 16f;
             RectangleF plotAll = new RectangleF(r.X, r.Y, r.Width - axisW, r.Height - labelH);
             float priceH = (float)Math.Floor(plotAll.Height * 0.69f);
@@ -80,11 +87,11 @@ namespace QuantPivot
             double[] bu, bm, bl;
             Quant.BOLL(ks.bars, out bu, out bm, out bl);
             double mn = double.MaxValue, mx = double.MinValue;
-            for (int i = start; i < total; i++)
+            for (int i = start; i < endExclusive; i++)
             {
                 if (ks.bars[i].low < mn) mn = ks.bars[i].low;
                 if (ks.bars[i].high > mx) mx = ks.bars[i].high;
-                if (klineMaMode == "boll")
+                if (klineMaMode == "boll" && ks.period != "min")
                 {
                     if (i < bu.Length && !double.IsNaN(bu[i]) && bu[i] > mx) mx = bu[i];
                     if (i < bl.Length && !double.IsNaN(bl[i]) && bl[i] < mn) mn = bl[i];
@@ -94,70 +101,84 @@ namespace QuantPivot
             double pad = (mx - mn) * 0.05;
             mn -= pad; mx += pad;
             float step = priceRect.Width / count;
-            float bodyW = Math.Max(2f, step * 0.62f);
+            float bodyW = Math.Max(1.5f, Math.Min(12f, step * 0.62f));
 
-            // grid + y labels
+            // grid + y labels（窄幅/低价 ETF 自动提高小数位，避免 1.59/1.59 重复刻度）
             using (Pen grid = new Pen(p.line, 1f)) { grid.DashStyle = DashStyle.Dash; }
+            string yfmt = (mx - mn) < 0.15 ? "F3" : "F2";
             for (int i = 0; i <= 4; i++)
             {
                 float gy = priceRect.Y + priceRect.Height * i / 4f;
                 using (Pen grid = new Pen(p.line, 1f)) g.DrawLine(grid, priceRect.X, gy, priceRect.Right, gy);
                 double val = mx - (mx - mn) * i / 4.0;
-                DrawKit.Left(g, val.ToString("F2", CultureInfo.InvariantCulture), f10, p.muted, priceRect.Right + 6, gy - 8, axisW - 4, 16, false);
+                DrawKit.Left(g, val.ToString(yfmt, CultureInfo.InvariantCulture), f10, p.muted, priceRect.Right + 6, gy - 8, axisW - 4, 16, false);
             }
 
-            // candles
-            for (int i = 0; i < count; i++)
+            // 分时图：价格折线；其余周期：蜡烛图
+            if (ks.period == "min")
             {
-                Bar b = ks.bars[start + i];
-                float x = priceRect.X + (i + 0.5f) * step;
-                float yh = V22MapY(b.high, mn, mx, priceRect);
-                float yl = V22MapY(b.low, mn, mx, priceRect);
-                float yo = V22MapY(b.open, mn, mx, priceRect);
-                float yc = V22MapY(b.close, mn, mx, priceRect);
-                Color col = b.close >= b.open ? p.rise : p.fall;
-                using (Pen wick = new Pen(col, 1f)) g.DrawLine(wick, x, yh, x, yl);
-                float top = Math.Min(yo, yc);
-                float hgt = Math.Max(1f, Math.Abs(yc - yo));
-                using (SolidBrush body = new SolidBrush(col)) g.FillRectangle(body, x - bodyW / 2f, top, bodyW, hgt);
-            }
-
-            // overlays
-            if (klineMaMode == "boll")
-            {
-                V22DrawSeries(g, p.accent2, bu, start, count, mn, mx, priceRect, 1.2f);
-                V22DrawSeries(g, p.warn, bm, start, count, mn, mx, priceRect, 1.2f);
-                V22DrawSeries(g, p.fall, bl, start, count, mn, mx, priceRect, 1.2f);
+                V22DrawSeries(g, p.accent, c, start, count, mn, mx, priceRect, 1.6f);
             }
             else
             {
-                V22DrawSeries(g, p.accent2, ma5, start, count, mn, mx, priceRect, 1.2f);
-                V22DrawSeries(g, p.warn, ma10, start, count, mn, mx, priceRect, 1.2f);
-                V22DrawSeries(g, p.accent, ma20, start, count, mn, mx, priceRect, 1.4f);
-                V22DrawSeries(g, p.muted, ma60, start, count, mn, mx, priceRect, 1.1f);
+                for (int i = 0; i < count; i++)
+                {
+                    Bar b = ks.bars[start + i];
+                    float x = priceRect.X + (i + 0.5f) * step;
+                    float yh = V22MapY(b.high, mn, mx, priceRect);
+                    float yl = V22MapY(b.low, mn, mx, priceRect);
+                    float yo = V22MapY(b.open, mn, mx, priceRect);
+                    float yc = V22MapY(b.close, mn, mx, priceRect);
+                    Color col = b.close >= b.open ? p.rise : p.fall;
+                    using (Pen wick = new Pen(col, 1f)) g.DrawLine(wick, x, yh, x, yl);
+                    float top = Math.Min(yo, yc);
+                    float hgt = Math.Max(1f, Math.Abs(yc - yo));
+                    using (SolidBrush body = new SolidBrush(col)) g.FillRectangle(body, x - bodyW / 2f, top, bodyW, hgt);
+                }
             }
 
-            // signal markers (B/S) from historical rule
-            List<SignalPoint> marks = Quant.Markers(ks.bars);
-            foreach (SignalPoint sp in marks)
+            // overlays（分时图不叠均线/BOLL，保持分时曲线干净）
+            if (ks.period != "min")
             {
-                if (sp.index < start || sp.index >= total) continue;
-                int vi = sp.index - start;
-                float x = priceRect.X + (vi + 0.5f) * step;
-                if (sp.kind == "B")
+                if (klineMaMode == "boll")
                 {
-                    float y = V22MapY(ks.bars[sp.index].low, mn, mx, priceRect) + 4;
-                    DrawKit.Center(g, "B", f11b, p.rise, x - 8, Math.Min(priceRect.Bottom - 14, y), 16, 14, false);
+                    V22DrawSeries(g, p.accent2, bu, start, count, mn, mx, priceRect, 1.2f);
+                    V22DrawSeries(g, p.warn, bm, start, count, mn, mx, priceRect, 1.2f);
+                    V22DrawSeries(g, p.fall, bl, start, count, mn, mx, priceRect, 1.2f);
                 }
                 else
                 {
-                    float y = V22MapY(ks.bars[sp.index].high, mn, mx, priceRect) - 18;
-                    DrawKit.Center(g, "S", f11b, p.fall, x - 8, Math.Max(priceRect.Y, y), 16, 14, false);
+                    V22DrawSeries(g, p.accent2, ma5, start, count, mn, mx, priceRect, 1.2f);
+                    V22DrawSeries(g, p.warn, ma10, start, count, mn, mx, priceRect, 1.2f);
+                    V22DrawSeries(g, p.accent, ma20, start, count, mn, mx, priceRect, 1.4f);
+                    V22DrawSeries(g, p.muted, ma60, start, count, mn, mx, priceRect, 1.1f);
+                }
+            }
+
+            // signal markers (B/S) from historical rule（分时图不叠加日线级别 B/S）
+            if (ks.period != "min")
+            {
+                List<SignalPoint> marks = Quant.Markers(ks.bars);
+                foreach (SignalPoint sp in marks)
+                {
+                    if (sp.index < start || sp.index >= endExclusive) continue;
+                    int vi = sp.index - start;
+                    float x = priceRect.X + (vi + 0.5f) * step;
+                    if (sp.kind == "B")
+                    {
+                        float y = V22MapY(ks.bars[sp.index].low, mn, mx, priceRect) + 4;
+                        DrawKit.Center(g, "B", f11b, p.rise, x - 8, Math.Min(priceRect.Bottom - 14, y), 16, 14, false);
+                    }
+                    else
+                    {
+                        float y = V22MapY(ks.bars[sp.index].high, mn, mx, priceRect) - 18;
+                        DrawKit.Center(g, "S", f11b, p.fall, x - 8, Math.Max(priceRect.Y, y), 16, 14, false);
+                    }
                 }
             }
 
             // crosshair
-            if (klineHoverIdx >= start && klineHoverIdx < total)
+            if (klineHoverIdx >= start && klineHoverIdx < endExclusive)
             {
                 int vi = klineHoverIdx - start;
                 float cx = priceRect.X + (vi + 0.5f) * step;
@@ -181,7 +202,7 @@ namespace QuantPivot
             {
                 double[] dif, dea, hist; Quant.MACD(ks.bars, out dif, out dea, out hist);
                 double amax = 0.0001;
-                for (int i = start; i < total; i++) amax = Math.Max(amax, Math.Max(Math.Abs(dif[i]), Math.Max(Math.Abs(dea[i]), Math.Abs(hist[i]))));
+                for (int i = start; i < endExclusive; i++) amax = Math.Max(amax, Math.Max(Math.Abs(dif[i]), Math.Max(Math.Abs(dea[i]), Math.Abs(hist[i]))));
                 double smn = -amax, smx = amax;
                 RectangleF sr = new RectangleF(subRect.X, subRect.Y + 12, subRect.Width, subRect.Height - 12);
                 float zeroY = V22MapY(0, smn, smx, sr);
@@ -202,7 +223,7 @@ namespace QuantPivot
             {
                 double[] k, d, j; Quant.KDJ(ks.bars, out k, out d, out j);
                 double smn = 0, smx = 100;
-                for (int i = start; i < total; i++) { smn = Math.Min(smn, Math.Min(k[i], Math.Min(d[i], j[i]))); smx = Math.Max(smx, Math.Max(k[i], Math.Max(d[i], j[i]))); }
+                for (int i = start; i < endExclusive; i++) { smn = Math.Min(smn, Math.Min(k[i], Math.Min(d[i], j[i]))); smx = Math.Max(smx, Math.Max(k[i], Math.Max(d[i], j[i]))); }
                 RectangleF sr = new RectangleF(subRect.X, subRect.Y + 12, subRect.Width, subRect.Height - 12);
                 using (Pen refp = new Pen(p.line, 1f)) g.DrawLine(refp, sr.X, V22MapY(80, smn, smx, sr), sr.Right, V22MapY(80, smn, smx, sr));
                 using (Pen refp = new Pen(p.line, 1f)) g.DrawLine(refp, sr.X, V22MapY(20, smn, smx, sr), sr.Right, V22MapY(20, smn, smx, sr));
@@ -221,7 +242,7 @@ namespace QuantPivot
             else
             {
                 double vmax = 0.0001;
-                for (int i = start; i < total; i++) if (ks.bars[i].volume > vmax) vmax = ks.bars[i].volume;
+                for (int i = start; i < endExclusive; i++) if (ks.bars[i].volume > vmax) vmax = ks.bars[i].volume;
                 RectangleF sr = new RectangleF(subRect.X, subRect.Y + 12, subRect.Width, subRect.Height - 12);
                 for (int i = 0; i < count; i++)
                 {
@@ -235,16 +256,26 @@ namespace QuantPivot
             }
 
             // date axis labels
-            int[] picks = { start, start + count / 2, total - 1 };
+            int last = endExclusive - 1;
+            int mid = start + Math.Max(0, (count - 1) / 2);
+            int[] picks = { start, mid, last };
             float ly = r.Bottom - labelH;
             for (int i = 0; i < picks.Length; i++)
             {
+                if (picks[i] < 0 || picks[i] >= total) continue;
                 string dt = ks.bars[picks[i]].date ?? "";
-                if (ks.period == "m60" && dt.Length >= 16) dt = dt.Substring(5, 11);
+                if (ks.period == "min" && dt.Length >= 16) dt = dt.Substring(11, 5);
+                else if (KlineService.IsIntradayPeriod(ks.period) && dt.Length >= 16) dt = dt.Substring(5, 11);
                 else if (dt.Length >= 10) dt = dt.Substring(0, 10);
                 if (i == 0) DrawKit.Left(g, dt, f10, p.muted, plotAll.X, ly, plotAll.Width / 2f, labelH, false);
                 else if (i == 1) DrawKit.Center(g, dt, f10, p.muted, plotAll.X, ly, plotAll.Width, labelH, false);
                 else DrawKit.Right(g, dt, f10, p.muted, plotAll.X, ly, plotAll.Width, labelH, false);
+            }
+            // 历史区间/缩放状态水印（缩放/平移时提示当前窗口）
+            if (ks.period != "min" && (count < total))
+            {
+                string span = "显示 " + count + " / " + total + " 根 · " + ks.bars[start].date.Substring(0, Math.Min(10, ks.bars[start].date.Length)) + " ~ " + ks.bars[last].date.Substring(0, Math.Min(10, ks.bars[last].date.Length));
+                DrawKit.Right(g, span, f10, p.muted, plotAll.X, plotAll.Y + 2, plotAll.Width - 4, 14, true);
             }
         }
 
@@ -326,15 +357,20 @@ namespace QuantPivot
             catch { }
         }
         QpCardPanel cardBasic, cardShort, cardRisk, cardWeight;
-        QpText tbCash, tbMinCash, tbDailyBuy, tbBand, tbMinDiff, tbMinTrade, tbMaxOrders, tbGuard;
+        QpText tbCash, tbMinCash, tbCashAttack, tbCashNeutral, tbCashDefense, tbBatchDays, tbBand, tbCoreBand, tbMinDiff, tbMinTrade, tbMaxOrders, tbGuard, tbCooldownStop, tbCooldownReb;
         QpText[] basicFields;
         Label[] basicLabels;
-        QpText tbRiskTrade, tbRiskDaily, tbFundMax, tbClusterMax, tbTrail, tbDayLoss, tbWeekLoss, tbMonthLoss;
+        QpCheck cbCashAuto, cbBatchAuto;
+        Button btnAdoptCash;
+        QpText tbRiskTrade, tbRiskDaily, tbFundMax, tbSatMax, tbClusterMax, tbTop2Max, tbRiskContribMax, tbTrail, tbDayLoss, tbWeekLoss, tbMonthLoss;
         QpText[] riskFields;
         Label[] riskLabels;
         QpCheck cbRiskDefense, cbRiskTakeProfit;
         QpCheck cbShort;
         Label shortHint, sumLabel, errLabel;
+        Button btnSuggest;
+        string[] manualWeights;
+        bool weightModeInit;
         List<QpText> weightBoxes = new List<QpText>();
         List<Panel> weightRows = new List<Panel>();
         List<Label> weightNames = new List<Label>();
@@ -349,6 +385,7 @@ namespace QuantPivot
             P = pal ?? UiTheme.Build(false);
             k = UiTheme.DpiScale(this);
             src = cfg ?? new PlanConfig();
+            PlanStore.NormalizeConfig(src);
             pdata = data; pstate = st;
             if (st != null && st.ActiveFunds != null) funds = new List<PortfolioFund>(st.ActiveFunds);
 
@@ -393,7 +430,7 @@ namespace QuantPivot
             head.Controls.Add(title);
 
             Label sub = new Label();
-            sub.Text = "调整资金、目标权重与 v3 风控参数；保存后立即重算今日操作单";
+            sub.Text = "调整资金、目标权重、现金模式与 v4 风控/策略参数；保存后立即重算今日操作单";
             sub.Font = fSub; sub.ForeColor = P.muted; sub.BackColor = P.card;
             sub.AutoSize = false; sub.TextAlign = ContentAlignment.MiddleLeft;
             sub.Name = "headSub";
@@ -427,22 +464,34 @@ namespace QuantPivot
 
             tbCash = AddField(cardBasic, Fmt(src.cash));
             tbMinCash = AddField(cardBasic, Fmt(Math.Max(0, src.minCashReserve)));
-            tbDailyBuy = AddField(cardBasic, Fmt(src.dailyBuyPct));
+            tbCashAttack = AddField(cardBasic, (src.cashRatioAttack * 100).ToString("0.#", CultureInfo.InvariantCulture));
+            tbCashNeutral = AddField(cardBasic, (src.cashRatioNeutral * 100).ToString("0.#", CultureInfo.InvariantCulture));
+            tbCashDefense = AddField(cardBasic, (src.cashRatioDefense * 100).ToString("0.#", CultureInfo.InvariantCulture));
+            tbBatchDays = AddField(cardBasic, Math.Max(1, src.batchFixedDays).ToString(CultureInfo.InvariantCulture));
             tbBand = AddField(cardBasic, src.band.ToString("F1", CultureInfo.InvariantCulture));
+            tbCoreBand = AddField(cardBasic, src.coreBand.ToString("F1", CultureInfo.InvariantCulture));
             tbMinDiff = AddField(cardBasic, src.minDiff.ToString("F0", CultureInfo.InvariantCulture));
             tbMinTrade = AddField(cardBasic, src.minTrade.ToString("F0", CultureInfo.InvariantCulture));
             tbMaxOrders = AddField(cardBasic, src.maxOrders.ToString(CultureInfo.InvariantCulture));
             tbGuard = AddField(cardBasic, src.feeGuardDays.ToString(CultureInfo.InvariantCulture));
-            basicFields = new QpText[] { tbCash, tbMinCash, tbDailyBuy, tbBand, tbMinDiff, tbMinTrade, tbMaxOrders, tbGuard };
+            tbCooldownStop = AddField(cardBasic, src.stopCooldownDays.ToString(CultureInfo.InvariantCulture));
+            tbCooldownReb = AddField(cardBasic, src.rebalanceCooldownDays.ToString(CultureInfo.InvariantCulture));
+            basicFields = new QpText[] { tbCash, tbMinCash, tbCashAttack, tbCashNeutral, tbCashDefense, tbBatchDays, tbBand, tbCoreBand, tbMinDiff, tbMinTrade, tbMaxOrders, tbGuard, tbCooldownStop, tbCooldownReb };
             string[] names = new string[] {
-                "可用现金（元）",
-                "最低保留现金（元，不参与目标权益/买入预算；0=不保留）",
-                "单日建仓上限（% 当日可用买入预算，默认33≈分3批，100=不分批）",
-                "再平衡带宽（百分点，|偏离|≥此值）",
+                "可用现金（元；不猜支付宝余额，请手动核对）",
+                "最低保留现金（元，硬底线，可高于可用现金）",
+                "进攻档目标现金（% 总资产，推荐10）",
+                "中性档目标现金（% 总资产，推荐20）",
+                "防守档目标现金（% 总资产，推荐35）",
+                "固定分批交易日数（2–5；自动模式忽略，1=一次性）",
+                "卫星仓再平衡带宽（百分点，|偏离|≥此值）",
+                "核心仓再平衡带宽（百分点，默认5）",
                 "单只最小差额（元）",
                 "单笔最低金额（元）",
-                "单日最多可执行笔数",
-                "持有保护（天，0=不冻结仅提示费用，>0 低于此天数冻结卖出）"
+                "单日最多可执行笔数（卖单优先，不丢卖单）",
+                "持有保护（天；0=不冻结仅提示费用）",
+                "止损/止盈后冷静期（交易日，默认5）",
+                "普通再平衡卖出后冷静期（交易日，默认2）"
             };
             basicLabels = new Label[names.Length];
             for (int i = 0; i < names.Length; i++)
@@ -453,6 +502,18 @@ namespace QuantPivot
                 cardBasic.Controls.Add(lb);
                 basicLabels[i] = lb;
             }
+            cbCashAuto = new QpCheck(P, k, "自动配置模式（按当前持仓金额占比自动分配目标权重；只读预览，保留手工权重，可用现金仍需手填）", src.cashMode == "auto");
+            cbCashAuto.Font = UiTheme.Px(12.5f, FontStyle.Regular, k);
+            cbCashAuto.BackColor = P.card; cbCashAuto.ForeColor = P.ink;
+            cardBasic.Controls.Add(cbCashAuto);
+            cbBatchAuto = new QpCheck(P, k, "自动跨日分批（组合缺口≤3%总资产 1 天；3–10% 2 天；>10% 3 天；同基金同日合并 1 笔）", src.batchMode == "auto");
+            cbBatchAuto.Font = UiTheme.Px(12.5f, FontStyle.Regular, k);
+            cbBatchAuto.BackColor = P.card; cbBatchAuto.ForeColor = P.ink;
+            cardBasic.Controls.Add(cbBatchAuto);
+            btnAdoptCash = new QpButton("采用推荐现金 10/20/35%", P, false, false);
+            btnAdoptCash.Font = UiTheme.Px(12.5f, FontStyle.Bold, k);
+            btnAdoptCash.Click += delegate { tbCashAttack.Box.Text = "10"; tbCashNeutral.Box.Text = "20"; tbCashDefense.Box.Text = "35"; };
+            cardBasic.Controls.Add(btnAdoptCash);
 
             // -------- short-term section --------
             cardShort = new QpCardPanel(P);
@@ -471,23 +532,29 @@ namespace QuantPivot
             // -------- v3 risk / discipline section --------
             cardRisk = new QpCardPanel(P);
             body.Controls.Add(cardRisk);
-            cardRisk.Controls.Add(SectionTitle("v3 风控与纪律参数"));
+            cardRisk.Controls.Add(SectionTitle("风控、仓位上限与纪律参数"));
             tbRiskTrade = AddField(cardRisk, (src.riskPerTradePct * 100).ToString("0.###", CultureInfo.InvariantCulture));
             tbRiskDaily = AddField(cardRisk, (src.maxDailyRiskPct * 100).ToString("0.###", CultureInfo.InvariantCulture));
-            tbFundMax = AddField(cardRisk, src.maxFundPct.ToString("0.#", CultureInfo.InvariantCulture));
+            tbFundMax = AddField(cardRisk, src.coreMaxFundPct.ToString("0.#", CultureInfo.InvariantCulture));
+            tbSatMax = AddField(cardRisk, src.satMaxFundPct.ToString("0.#", CultureInfo.InvariantCulture));
             tbClusterMax = AddField(cardRisk, src.maxClusterPct.ToString("0.#", CultureInfo.InvariantCulture));
+            tbTop2Max = AddField(cardRisk, src.top2MaxPct.ToString("0.#", CultureInfo.InvariantCulture));
+            tbRiskContribMax = AddField(cardRisk, src.riskContribMaxPct.ToString("0.#", CultureInfo.InvariantCulture));
             tbTrail = AddField(cardRisk, src.trailingDrawdownPct.ToString("0.#", CultureInfo.InvariantCulture));
             tbDayLoss = AddField(cardRisk, (src.dailyLossLimitPct * 100).ToString("0.###", CultureInfo.InvariantCulture));
             tbWeekLoss = AddField(cardRisk, (src.weeklyLossLimitPct * 100).ToString("0.###", CultureInfo.InvariantCulture));
             tbMonthLoss = AddField(cardRisk, (src.monthlyLossLimitPct * 100).ToString("0.###", CultureInfo.InvariantCulture));
-            riskFields = new QpText[] { tbRiskTrade, tbRiskDaily, tbFundMax, tbClusterMax, tbTrail, tbDayLoss, tbWeekLoss, tbMonthLoss };
+            riskFields = new QpText[] { tbRiskTrade, tbRiskDaily, tbFundMax, tbSatMax, tbClusterMax, tbTop2Max, tbRiskContribMax, tbTrail, tbDayLoss, tbWeekLoss, tbMonthLoss };
             string[] rnames = new string[] {
-                "单笔风险上限（% 总资产，0.75=R≤0.75%）",
+                "单笔风险上限（% 总资产，R≤此值）",
                 "单日风险上限（% 总资产）",
-                "单基金权重上限（%）",
-                "行业簇权重上限（%）",
+                "核心单只上限（% 总资产，建议40）",
+                "卫星单只上限（% 总资产，建议20）",
+                "同主题/高相关簇上限（% 总资产）",
+                "前两大持仓合计上限（% 总资产）",
+                "单只风险贡献上限（%，按止损估算）",
                 "移动止盈回撤（%，从浮盈高点）",
-                "日亏损限额（%，当日暂停新增买入）",
+                "日亏损限额（%，当日暂停买入）",
                 "周亏损限额（%）",
                 "月亏损限额（%）"
             };
@@ -504,7 +571,7 @@ namespace QuantPivot
             cbRiskDefense.Font = UiTheme.Px(12.5f, FontStyle.Regular, k);
             cbRiskDefense.BackColor = P.card; cbRiskDefense.ForeColor = P.ink;
             cardRisk.Controls.Add(cbRiskDefense);
-            cbRiskTakeProfit = new QpCheck(P, k, "启用 +1R/+2R 分批止盈与移动止盈", src.takeProfitEnabled);
+            cbRiskTakeProfit = new QpCheck(P, k, "启用 +1R/+2R 分批止盈", src.takeProfitEnabled);
             cbRiskTakeProfit.Font = UiTheme.Px(12.5f, FontStyle.Regular, k);
             cbRiskTakeProfit.BackColor = P.card; cbRiskTakeProfit.ForeColor = P.ink;
             cardRisk.Controls.Add(cbRiskTakeProfit);
@@ -512,15 +579,51 @@ namespace QuantPivot
             // -------- weight section --------
             cardWeight = new QpCardPanel(P);
             body.Controls.Add(cardWeight);
-            cardWeight.Controls.Add(SectionTitle("目标权重"));
+            cardWeight.Controls.Add(SectionTitle("目标权重（自动模式仅预览，不覆盖手工）"));
+            btnSuggest = new QpButton("按得分÷波动生成建议权重", P, false, false);
+            btnSuggest.Font = UiTheme.Px(12f, FontStyle.Bold, k);
+            btnSuggest.Click += delegate
+            {
+                ClearErrors();
+                PlanConfig tempCfg = src;
+                try { tempCfg = Api.Deserialize<PlanConfig>(Api.Serialize(src)); } catch { tempCfg = src; }
+                double tv;
+                if (tempCfg != null)
+                {
+                    if (ParseNum(tbFundMax.Box.Text, out tv) && tv >= 5 && tv <= 100) tempCfg.coreMaxFundPct = tv;
+                    if (ParseNum(tbSatMax.Box.Text, out tv) && tv >= 5 && tv <= 100) tempCfg.satMaxFundPct = tv;
+                    if (ParseNum(tbCashAttack.Box.Text, out tv) && tv >= 0 && tv <= 100) tempCfg.cashRatioAttack = tv / 100.0;
+                    if (ParseNum(tbCashNeutral.Box.Text, out tv) && tv >= 0 && tv <= 100) tempCfg.cashRatioNeutral = tv / 100.0;
+                    if (ParseNum(tbCashDefense.Box.Text, out tv) && tv >= 0 && tv <= 100) tempCfg.cashRatioDefense = tv / 100.0;
+                }
+                string msg;
+                Dictionary<string, double> sug = QpStrategyAdvisor.SuggestWeights(tempCfg, pdata, pstate, out msg);
+                if (sug == null) { errLabel.ForeColor = P.rise; errLabel.Text = msg ?? "无法生成建议权重"; return; }
+                weightModeInit = false;
+                cbCashAuto.Checked = false;
+                for (int i = 0; i < funds.Count; i++)
+                {
+                    double wv;
+                    sug.TryGetValue(funds[i].code, out wv);
+                    weightBoxes[i].Box.Text = wv.ToString("0.##", CultureInfo.InvariantCulture);
+                    if (manualWeights != null && i < manualWeights.Length) manualWeights[i] = weightBoxes[i].Box.Text;
+                    weightBoxes[i].Box.ReadOnly = false;
+                }
+                weightModeInit = true;
+                errLabel.ForeColor = P.muted; errLabel.Text = msg ?? "";
+                UpdateSum();
+            };
+            cardWeight.Controls.Add(btnSuggest);
             sumLabel = new Label();
             sumLabel.Font = fSum; sumLabel.ForeColor = P.fall; sumLabel.BackColor = P.card;
             sumLabel.AutoSize = false; sumLabel.TextAlign = ContentAlignment.MiddleRight;
             cardWeight.Controls.Add(sumLabel);
 
+            manualWeights = new string[funds.Count];
             for (int i = 0; i < funds.Count; i++)
             {
                 PortfolioFund f = funds[i];
+                manualWeights[i] = PlanStore.WeightOf(src, f.code).ToString("0.##", CultureInfo.InvariantCulture);
                 Color rowBg = (i % 2 == 1) ? P.rowAlt : P.card;
                 Panel row = new Panel();
                 row.BackColor = rowBg;
@@ -531,10 +634,10 @@ namespace QuantPivot
                 nm.ForeColor = P.ink; nm.BackColor = rowBg;
                 nm.AutoSize = false; nm.TextAlign = ContentAlignment.MiddleLeft; nm.AutoEllipsis = true;
                 row.Controls.Add(nm);
-                QpText q = new QpText(P, k, PlanStore.WeightOf(src, f.code).ToString("0.##", CultureInfo.InvariantCulture), false, true);
+                QpText q = new QpText(P, k, manualWeights[i], false, true);
                 q.SetInputFont(fInput);
                 q.SetHostColor(rowBg);
-                q.Box.TextChanged += delegate { UpdateSum(); };
+                q.Box.TextChanged += delegate { if (weightModeInit && !cbCashAuto.Checked) UpdateSum(); };
                 row.Controls.Add(q);
                 Label pc = new Label();
                 pc.Text = "%"; pc.Font = fLabel; pc.ForeColor = P.muted; pc.BackColor = rowBg;
@@ -572,9 +675,53 @@ namespace QuantPivot
             errLabel.AutoSize = false; errLabel.TextAlign = ContentAlignment.MiddleLeft; errLabel.AutoEllipsis = true;
             footer.Controls.Add(errLabel);
 
-            UpdateSum();
+            cbCashAuto.CheckedChanged += delegate { OnCashModeChanged(); };
+            weightModeInit = true;
+            RefreshWeightMode();
             DoLayout();
             Shown += delegate { tbCash.FocusInput(); };
+        }
+
+        void OnCashModeChanged()
+        {
+            if (!weightModeInit) return;
+            if (cbCashAuto.Checked)
+            {
+                if (manualWeights != null)
+                    for (int i = 0; i < weightBoxes.Count && i < manualWeights.Length; i++) manualWeights[i] = weightBoxes[i].Box.Text;
+                RefreshWeightMode();
+            }
+            else
+            {
+                if (manualWeights != null)
+                    for (int i = 0; i < weightBoxes.Count && i < manualWeights.Length; i++) weightBoxes[i].Box.Text = manualWeights[i];
+                RefreshWeightMode();
+            }
+        }
+
+        void RefreshWeightMode()
+        {
+            bool auto = cbCashAuto != null && cbCashAuto.Checked;
+            if (auto)
+            {
+                double total = PlanStore.TotalHoldings(pstate);
+                for (int i = 0; i < weightBoxes.Count; i++)
+                {
+                    double cur = 0;
+                    if (total > 0.005 && pstate != null && i < funds.Count)
+                    {
+                        FundPosition pos = PortfolioStore.GetPosition(pstate, funds[i].code);
+                        cur = pos == null ? 0 : Math.Max(0, pos.amount);
+                    }
+                    weightBoxes[i].Box.Text = total > 0.005 ? (cur / total * 100).ToString("0.##", CultureInfo.InvariantCulture) : "0";
+                    weightBoxes[i].Box.ReadOnly = true;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < weightBoxes.Count; i++) weightBoxes[i].Box.ReadOnly = false;
+            }
+            UpdateSum();
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -664,7 +811,8 @@ namespace QuantPivot
             int rowH = labelH + UiTheme.S(5, k) + fieldH + rowGap;
             int colW = Math.Max(UiTheme.S(180, k), (w - pad * 2 - gap) / 2);
             int rows = (basicFields.Length + 1) / 2;
-            int h = gridTop + rows * rowH + UiTheme.S(6, k);
+            int extraH = UiTheme.S(146, k);
+            int h = gridTop + rows * rowH + extraH;
             cardBasic.Bounds = new Rectangle(0, y, w, h);
             int titleW = Math.Max(80, w - pad * 2);
             foreach (Control c in cardBasic.Controls)
@@ -677,6 +825,11 @@ namespace QuantPivot
                 basicLabels[i].Bounds = new Rectangle(x, ly, colW, labelH);
                 basicFields[i].Bounds = new Rectangle(x, ly + labelH + UiTheme.S(5, k), colW, fieldH);
             }
+            int innerW = Math.Max(120, w - pad * 2);
+            int cy = gridTop + rows * rowH;
+            cbCashAuto.Bounds = new Rectangle(pad, cy, innerW, UiTheme.S(46, k));
+            btnAdoptCash.Bounds = new Rectangle(pad, cy + UiTheme.S(50, k), UiTheme.S(232, k), UiTheme.S(32, k));
+            cbBatchAuto.Bounds = new Rectangle(pad, cy + UiTheme.S(90, k), innerW, UiTheme.S(46, k));
             y += h;
         }
 
@@ -727,7 +880,7 @@ namespace QuantPivot
         void LayoutWeightCard(int w, ref int y)
         {
             int pad = UiTheme.S(18, k);
-            int gridTop = UiTheme.S(52, k);
+            int gridTop = UiTheme.S(90, k);
             int innerW = Math.Max(UiTheme.S(200, k), w - pad * 2);
             int cols = funds.Count > 1 && innerW >= UiTheme.S(520, k) ? 2 : 1;
             int gap = UiTheme.S(16, k);
@@ -737,8 +890,10 @@ namespace QuantPivot
             int h = gridTop + rows * rowH + UiTheme.S(14, k);
             cardWeight.Bounds = new Rectangle(0, y, w, h);
             foreach (Control c in cardWeight.Controls)
-                if (c.Name == "sectionTitle") c.Bounds = new Rectangle(pad, UiTheme.S(14, k), UiTheme.S(160, k), UiTheme.S(24, k));
-            sumLabel.Bounds = new Rectangle(Math.Max(pad, w - pad - UiTheme.S(180, k)), UiTheme.S(14, k), UiTheme.S(180, k), UiTheme.S(24, k));
+                if (c.Name == "sectionTitle") c.Bounds = new Rectangle(pad, UiTheme.S(12, k), innerW, UiTheme.S(24, k));
+            int sugW = UiTheme.S(196, k);
+            btnSuggest.Bounds = new Rectangle(pad, UiTheme.S(46, k), sugW, UiTheme.S(30, k));
+            sumLabel.Bounds = new Rectangle(pad + sugW + UiTheme.S(10, k), UiTheme.S(46, k), Math.Max(80, innerW - sugW - UiTheme.S(10, k)), UiTheme.S(30, k));
             if (funds.Count == 0)
             {
                 foreach (Control c in cardWeight.Controls)
@@ -781,6 +936,14 @@ namespace QuantPivot
                 if (!ParseNum(weightBoxes[i].Box.Text, out v)) { anyBad = true; continue; }
                 sum += v;
             }
+            bool auto = cbCashAuto != null && cbCashAuto.Checked;
+            if (auto)
+            {
+                bool hasHold = PlanStore.TotalHoldings(pstate) > 0.005;
+                sumLabel.Text = anyBad ? "自动预览 —" : (hasHold ? "自动预览（持仓占比）" : "自动模式需要持仓");
+                sumLabel.ForeColor = hasHold && !anyBad ? P.accent : P.warn;
+                return;
+            }
             bool ok = !anyBad && Math.Abs(sum - 100.0) <= 0.05;
             sumLabel.Text = anyBad ? "合计 —" : ("合计 " + sum.ToString("0.##", CultureInfo.InvariantCulture) + "%");
             sumLabel.ForeColor = ok ? P.fall : P.warn;
@@ -805,14 +968,27 @@ namespace QuantPivot
         void ResetDefaults()
         {
             ClearErrors();
+            weightModeInit = false;
             PlanConfig d = new PlanConfig();
-            tbCash.Box.Text = Fmt(d.cash); tbMinCash.Box.Text = Fmt(d.minCashReserve); tbDailyBuy.Box.Text = Fmt(d.dailyBuyPct); tbBand.Box.Text = Fmt(d.band); tbMinDiff.Box.Text = Fmt(d.minDiff); tbMinTrade.Box.Text = Fmt(d.minTrade);
+            tbCash.Box.Text = Fmt(d.cash); tbMinCash.Box.Text = Fmt(d.minCashReserve);
+            tbCashAttack.Box.Text = (d.cashRatioAttack * 100).ToString("0.#", CultureInfo.InvariantCulture);
+            tbCashNeutral.Box.Text = (d.cashRatioNeutral * 100).ToString("0.#", CultureInfo.InvariantCulture);
+            tbCashDefense.Box.Text = (d.cashRatioDefense * 100).ToString("0.#", CultureInfo.InvariantCulture);
+            tbBatchDays.Box.Text = d.batchFixedDays.ToString(CultureInfo.InvariantCulture);
+            tbBand.Box.Text = Fmt(d.band); tbCoreBand.Box.Text = Fmt(d.coreBand);
+            tbMinDiff.Box.Text = Fmt(d.minDiff); tbMinTrade.Box.Text = Fmt(d.minTrade);
             tbMaxOrders.Box.Text = d.maxOrders.ToString(CultureInfo.InvariantCulture); tbGuard.Box.Text = d.feeGuardDays.ToString(CultureInfo.InvariantCulture);
+            tbCooldownStop.Box.Text = d.stopCooldownDays.ToString(CultureInfo.InvariantCulture); tbCooldownReb.Box.Text = d.rebalanceCooldownDays.ToString(CultureInfo.InvariantCulture);
+            cbCashAuto.Checked = d.cashMode == "auto";
+            cbBatchAuto.Checked = d.batchMode == "auto";
             cbShort.Checked = d.enableShortTerm;
             tbRiskTrade.Box.Text = (d.riskPerTradePct * 100).ToString("0.###", CultureInfo.InvariantCulture);
             tbRiskDaily.Box.Text = (d.maxDailyRiskPct * 100).ToString("0.###", CultureInfo.InvariantCulture);
-            tbFundMax.Box.Text = d.maxFundPct.ToString("0.#", CultureInfo.InvariantCulture);
+            tbFundMax.Box.Text = d.coreMaxFundPct.ToString("0.#", CultureInfo.InvariantCulture);
+            tbSatMax.Box.Text = d.satMaxFundPct.ToString("0.#", CultureInfo.InvariantCulture);
             tbClusterMax.Box.Text = d.maxClusterPct.ToString("0.#", CultureInfo.InvariantCulture);
+            tbTop2Max.Box.Text = d.top2MaxPct.ToString("0.#", CultureInfo.InvariantCulture);
+            tbRiskContribMax.Box.Text = d.riskContribMaxPct.ToString("0.#", CultureInfo.InvariantCulture);
             tbTrail.Box.Text = d.trailingDrawdownPct.ToString("0.#", CultureInfo.InvariantCulture);
             tbDayLoss.Box.Text = (d.dailyLossLimitPct * 100).ToString("0.###", CultureInfo.InvariantCulture);
             tbWeekLoss.Box.Text = (d.weeklyLossLimitPct * 100).ToString("0.###", CultureInfo.InvariantCulture);
@@ -820,65 +996,109 @@ namespace QuantPivot
             cbRiskDefense.Checked = d.defenseNoBuy;
             cbRiskTakeProfit.Checked = d.takeProfitEnabled;
             for (int i = 0; i < funds.Count; i++)
-                weightBoxes[i].Box.Text = PlanStore.DefaultWeight(funds[i].code, false).ToString("0.##", CultureInfo.InvariantCulture);
-            UpdateSum();
+            {
+                string w0 = PlanStore.DefaultWeight(funds[i].code, false).ToString("0.##", CultureInfo.InvariantCulture);
+                weightBoxes[i].Box.Text = w0;
+                if (manualWeights != null && i < manualWeights.Length) manualWeights[i] = w0;
+                weightBoxes[i].Box.ReadOnly = false;
+            }
+            weightModeInit = true;
+            RefreshWeightMode();
         }
 
         bool Collect()
         {
             ClearErrors();
-            double cash, minCash, dailyBuy, band, minDiff, minTrade, guard; int maxOrders;
+            double cash, minCash, cashAtt, cashNeu, cashDef, batchDaysD, band, coreBand, minDiff, minTrade, guard, cdStop, cdReb; int maxOrders;
             if (!ParseNum(tbCash.Box.Text, out cash) || cash < 0) return Fail("可用现金需为不小于 0 的数字", tbCash);
             if (!ParseNum(tbMinCash.Box.Text, out minCash) || minCash < 0) return Fail("最低保留现金需为不小于 0 的数字", tbMinCash);
-            if (minCash > cash + 0.005) return Fail("最低保留现金不能高于可用现金（否则目标权益为 0）", tbMinCash);
-            if (!ParseNum(tbDailyBuy.Box.Text, out dailyBuy) || dailyBuy <= 0 || dailyBuy > 100) return Fail("单日建仓上限需在 0–100 之间（33≈分3批）", tbDailyBuy);
-            if (!ParseNum(tbBand.Box.Text, out band) || band < 0 || band > 100) return Fail("再平衡带宽需在 0–100 之间", tbBand);
+            if (!ParseNum(tbCashAttack.Box.Text, out cashAtt) || cashAtt < 0 || cashAtt > 100) return Fail("进攻档目标现金比例需在 0–100 之间", tbCashAttack);
+            if (!ParseNum(tbCashNeutral.Box.Text, out cashNeu) || cashNeu < 0 || cashNeu > 100) return Fail("中性档目标现金比例需在 0–100 之间", tbCashNeutral);
+            if (!ParseNum(tbCashDefense.Box.Text, out cashDef) || cashDef < 0 || cashDef > 100) return Fail("防守档目标现金比例需在 0–100 之间", tbCashDefense);
+            if (!ParseNum(tbBatchDays.Box.Text, out batchDaysD) || batchDaysD < 1 || batchDaysD > 5) return Fail("固定分批天数需为 1–5（1=一次性）", tbBatchDays);
+            if (!ParseNum(tbBand.Box.Text, out band) || band < 0 || band > 100) return Fail("卫星仓再平衡带宽需在 0–100 之间", tbBand);
+            if (!ParseNum(tbCoreBand.Box.Text, out coreBand) || coreBand < 0 || coreBand > 100) return Fail("核心仓再平衡带宽需在 0–100 之间", tbCoreBand);
             if (!ParseNum(tbMinDiff.Box.Text, out minDiff) || minDiff < 0) return Fail("最小差额需为不小于 0 的数字", tbMinDiff);
             if (!ParseNum(tbMinTrade.Box.Text, out minTrade) || minTrade <= 0) return Fail("单笔最低金额需大于 0", tbMinTrade);
             if (!int.TryParse(tbMaxOrders.Box.Text.Trim(), out maxOrders) || maxOrders < 1 || maxOrders > 20) return Fail("单日最多笔数需为 1–20 的整数", tbMaxOrders);
             if (!ParseNum(tbGuard.Box.Text, out guard) || guard < 0 || guard > 365) return Fail("持有保护天数需在 0–365 之间", tbGuard);
-            double rTrade, rDaily, fMax, cMax, trail, dLoss, wLoss, mLoss;
+            if (!ParseNum(tbCooldownStop.Box.Text, out cdStop) || cdStop < 0 || cdStop > 60) return Fail("止损冷静期需在 0–60 个交易日内", tbCooldownStop);
+            if (!ParseNum(tbCooldownReb.Box.Text, out cdReb) || cdReb < 0 || cdReb > 60) return Fail("再平衡冷静期需在 0–60 个交易日内", tbCooldownReb);
+            double rTrade, rDaily, fMax, sMax, cMax, top2, rContrib, trail, dLoss, wLoss, mLoss;
             if (!ParseNum(tbRiskTrade.Box.Text, out rTrade) || rTrade <= 0 || rTrade > 5) return Fail("单笔风险上限需在 0–5% 之间", tbRiskTrade);
             if (!ParseNum(tbRiskDaily.Box.Text, out rDaily) || rDaily <= 0 || rDaily > 20) return Fail("单日风险上限需在 0–20% 之间", tbRiskDaily);
-            if (!ParseNum(tbFundMax.Box.Text, out fMax) || fMax < 5 || fMax > 100) return Fail("单基金权重上限需在 5–100% 之间", tbFundMax);
-            if (!ParseNum(tbClusterMax.Box.Text, out cMax) || cMax < 5 || cMax > 100) return Fail("行业簇权重上限需在 5–100% 之间", tbClusterMax);
+            if (!ParseNum(tbFundMax.Box.Text, out fMax) || fMax < 5 || fMax > 100) return Fail("核心单只上限需在 5–100% 之间", tbFundMax);
+            if (!ParseNum(tbSatMax.Box.Text, out sMax) || sMax < 5 || sMax > 100) return Fail("卫星单只上限需在 5–100% 之间", tbSatMax);
+            if (!ParseNum(tbClusterMax.Box.Text, out cMax) || cMax < 5 || cMax > 100) return Fail("同主题/高相关簇上限需在 5–100% 之间", tbClusterMax);
+            if (!ParseNum(tbTop2Max.Box.Text, out top2) || top2 < 5 || top2 > 100) return Fail("前两大持仓合计上限需在 5–100% 之间", tbTop2Max);
+            if (!ParseNum(tbRiskContribMax.Box.Text, out rContrib) || rContrib < 5 || rContrib > 100) return Fail("单只风险贡献上限需在 5–100% 之间", tbRiskContribMax);
             if (!ParseNum(tbTrail.Box.Text, out trail) || trail < 0 || trail > 50) return Fail("移动止盈回撤需在 0–50% 之间", tbTrail);
             if (!ParseNum(tbDayLoss.Box.Text, out dLoss) || dLoss < 0 || dLoss > 20) return Fail("日亏损限额需在 0–20% 之间", tbDayLoss);
             if (!ParseNum(tbWeekLoss.Box.Text, out wLoss) || wLoss < 0 || wLoss > 50) return Fail("周亏损限额需在 0–50% 之间", tbWeekLoss);
             if (!ParseNum(tbMonthLoss.Box.Text, out mLoss) || mLoss < 0 || mLoss > 100) return Fail("月亏损限额需在 0–100% 之间", tbMonthLoss);
+            bool auto = cbCashAuto.Checked;
+            if (auto && PlanStore.TotalHoldings(pstate) <= 0.005)
+                return Fail("自动配置模式需要至少一只持仓金额大于 0 的基金；当前持仓合计为 0，请改回自定义模式", null);
             double sum = 0; double[] ws = new double[weightBoxes.Count];
-            for (int i = 0; i < weightBoxes.Count; i++)
+            if (auto)
             {
-                if (!ParseNum(weightBoxes[i].Box.Text, out ws[i]) || ws[i] < 0 || ws[i] > 100)
-                    return Fail("目标权重需在 0–100 之间", weightBoxes[i]);
-                sum += ws[i];
+                for (int i = 0; i < weightBoxes.Count; i++)
+                {
+                    string raw = (manualWeights != null && i < manualWeights.Length) ? manualWeights[i] : PlanStore.WeightOf(src, funds[i].code).ToString("0.##", CultureInfo.InvariantCulture);
+                    if (!ParseNum(raw, out ws[i]) || ws[i] < 0 || ws[i] > 100)
+                        return Fail("手工目标权重需在 0–100 之间（自动模式仍保留并校验手工权重，不覆盖）", null);
+                }
             }
-            if (Math.Abs(sum - 100.0) > 0.05)
-                return Fail("目标权重合计必须等于 100%（当前 " + sum.ToString("0.##", CultureInfo.InvariantCulture) + "%）", null);
-            PlanConfig c = new PlanConfig();
-            c.cash = cash; c.minCashReserve = minCash; c.dailyBuyPct = dailyBuy; c.band = band; c.minDiff = minDiff; c.minTrade = minTrade; c.maxOrders = maxOrders;
-            c.assetHistory = src.assetHistory ?? new List<AssetPoint>();
-            c.takeProfitDone = src.takeProfitDone ?? new Dictionary<string, int>();
+            else
+            {
+                for (int i = 0; i < weightBoxes.Count; i++)
+                {
+                    if (!ParseNum(weightBoxes[i].Box.Text, out ws[i]) || ws[i] < 0 || ws[i] > 100)
+                        return Fail("目标权重需在 0–100 之间", weightBoxes[i]);
+                    sum += ws[i];
+                }
+                if (Math.Abs(sum - 100.0) > 0.05)
+                    return Fail("自定义模式目标权重合计必须等于 100%（当前 " + sum.ToString("0.##", CultureInfo.InvariantCulture) + "%）；或勾选自动配置模式", null);
+            }
+            PlanConfig c = null;
+            try { c = Api.Deserialize<PlanConfig>(Api.Serialize(src)); } catch { c = null; }
+            if (c == null) c = new PlanConfig();
+            c.configVersion = 4;
+            c.cash = cash; c.minCashReserve = minCash; c.band = band; c.coreBand = coreBand;
+            c.minDiff = minDiff; c.minTrade = minTrade; c.maxOrders = maxOrders;
             c.enableShortTerm = cbShort.Checked; c.feeGuardDays = (int)Math.Round(guard);
+            c.stopCooldownDays = (int)Math.Round(cdStop); c.rebalanceCooldownDays = (int)Math.Round(cdReb);
+            c.cashMode = auto ? "auto" : "custom";
+            c.cashRatioAttack = cashAtt / 100.0; c.cashRatioNeutral = cashNeu / 100.0; c.cashRatioDefense = cashDef / 100.0;
+            int fixedDays = Math.Max(1, Math.Min(10, (int)Math.Round(batchDaysD, MidpointRounding.AwayFromZero)));
+            string newBatchMode = cbBatchAuto.Checked ? "auto" : (fixedDays <= 1 ? "once" : "fixed");
+            if (newBatchMode != (src.batchMode ?? "auto") || fixedDays != Math.Max(1, src.batchFixedDays))
+            {
+                c.batchStartDate = ""; c.batchPlannedDays = 0;
+            }
+            c.batchMode = newBatchMode; c.batchFixedDays = fixedDays;
+            c.dailyBuyPct = newBatchMode == "auto" ? (src.dailyBuyPct > 0 ? src.dailyBuyPct : 33.0) : (newBatchMode == "once" ? 100.0 : 100.0 / fixedDays);
             c.riskPerTradePct = rTrade / 100.0; c.maxDailyRiskPct = rDaily / 100.0;
-            c.maxFundPct = fMax; c.maxClusterPct = cMax; c.trailingDrawdownPct = trail;
+            c.coreMaxFundPct = fMax; c.satMaxFundPct = sMax; c.maxFundPct = fMax;
+            c.maxClusterPct = cMax; c.top2MaxPct = top2; c.riskContribMaxPct = rContrib;
+            c.trailingDrawdownPct = trail;
             c.dailyLossLimitPct = dLoss / 100.0; c.weeklyLossLimitPct = wLoss / 100.0; c.monthlyLossLimitPct = mLoss / 100.0;
             c.defenseNoBuy = cbRiskDefense.Checked; c.takeProfitEnabled = cbRiskTakeProfit.Checked;
             c.cashUpdatedAt = Math.Abs(cash - src.cash) > 0.001 ? DateTime.Now.ToString("yyyy-MM-dd") : (src.cashUpdatedAt ?? "");
             c.cashStaleDays = src.cashStaleDays;
-            c.attackRatio = src.attackRatio; c.neutralRatio = src.neutralRatio; c.defenseRatio = src.defenseRatio;
             c.targets = new List<PlanTarget>();
-            HashSet<string> done = new HashSet<string>();
             for (int i = 0; i < funds.Count; i++)
             {
                 PlanTarget t = new PlanTarget(); t.code = funds[i].code; t.weight = ws[i];
                 PlanTarget old = src.targets == null ? null : src.targets.Find(delegate(PlanTarget x) { return x != null && x.code == t.code; });
                 t.strategyType = old == null ? "" : (old.strategyType ?? "");
                 t.benchmark = old == null ? "" : (old.benchmark ?? "");
-                c.targets.Add(t); done.Add(funds[i].code);
+                c.targets.Add(t);
             }
             // 只保存当前持仓基金的目标；孤立/已归档目标不再自动复制保留
             c.isDefault = false;
+            c.cashUpdatedAt = c.cashUpdatedAt ?? "";
+            PlanStore.NormalizeConfig(c);
             Config = c;
             return true;
         }
@@ -1003,6 +1223,10 @@ namespace QuantPivot
         {
             items = new List<SearchItem>();
             items.Add(Cmd("今日操作单 / 精确买卖金额", "plan"));
+            items.Add(Cmd("今天怎么操作？/ 新手买卖指导", "guide"));
+            items.Add(Cmd("模拟盘（独立隔离 · 验证规则胜率）", "paper"));
+            items.Add(Cmd("模拟买入（只写模拟盘）", "paper_buy"));
+            items.Add(Cmd("模拟卖出（只写模拟盘）", "paper_sell"));
             items.Add(Cmd("信号中心 / 量化扫描", "plan_signals"));
             items.Add(Cmd("策略回测（沪深300）", "plan_backtest"));
             items.Add(Cmd("手机同步（局域网连接手机）", "sync"));

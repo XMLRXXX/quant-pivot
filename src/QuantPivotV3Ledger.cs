@@ -453,7 +453,7 @@ namespace QuantPivot
                 }
             }
             string dataDir = Store.DataRoot;
-            string[] stateDirs = new string[] { Path.Combine("plan", "ledger"), "recovery", "history" };
+            string[] stateDirs = new string[] { Path.Combine("plan", "ledger"), "recovery", "history", "paper" };
             foreach (string rel in stateDirs)
             {
                 string src = Path.Combine(dataDir, rel);
@@ -472,7 +472,7 @@ namespace QuantPivot
                 sb.AppendLine("QuantPivot 本地备份");
                 sb.AppendLine("备份时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
                 sb.AppendLine("文件数：" + copiedFiles);
-                sb.AppendLine("包含：config.json / portfolio.json / watchlist.json / plan.json / data/plan / data/recovery / data/history");
+                sb.AppendLine("包含：config.json / portfolio.json / watchlist.json / plan.json / data/plan / data/recovery / data/history / data/paper（模拟盘，独立隔离）");
                 sb.AppendLine("不含：data/kline 行情缓存、data/backups 旧备份。");
                 sb.AppendLine("还原：关闭枢机后，将本目录根文件复制回程序目录，data 子目录复制回程序目录的 data 下。");
                 sb.AppendLine("提醒：config.json 可能包含本机保存的数据源配置，请勿把备份目录发给他人。");

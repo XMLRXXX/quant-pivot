@@ -96,7 +96,7 @@ namespace QuantPivot
         public static string BuildQuality(AppConfig cfg, QuoteSnapshot s, PortfolioState st, PortfolioData pf, List<WatchItem> watch, PlanResult pr)
         {
             StringBuilder b = new StringBuilder();
-            b.AppendLine("枢机 · 数据质量中心（v3.7）");
+            b.AppendLine("枢机 · 数据质量中心（体检 2.0 · v4.2）");
             b.AppendLine("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             b.AppendLine();
             b.AppendLine("【一、行情快照】");
@@ -161,6 +161,87 @@ namespace QuantPivot
                 foreach (QpSourceSpec sp in QpDataSourceRegistry.All)
                     b.AppendLine("  · " + sp.name + "（" + sp.kind + "，优先级 " + sp.priority + "，TTL " + QpDataSourceRegistry.TtlText(sp.ttlSec) + "）：" + sp.metrics + "；兜底：" + sp.fallback);
             }
+            DateTime qnow = DateTime.Now;
+            b.AppendLine();
+            b.AppendLine("【一之三之二、能力矩阵（来源 × 数据集）】");
+            foreach (QpSourceSpec sp in QpDataSourceRegistry.All)
+            {
+                if (sp == null) continue;
+                b.AppendLine("  · " + sp.name + "（" + sp.id + "）：数据集 " + (string.IsNullOrEmpty(sp.datasets) ? "未声明" : sp.datasets)
+                    + " · 字段 " + sp.fields + " · 单位 " + sp.unit + " · 复权 " + sp.adjust + " · 时区 " + sp.timezone
+                    + " · 限流 " + sp.rateLimit + " · " + (sp.critical ? "关键源" : "可选源"));
+            }
+            b.AppendLine("  未声明的关键能力一律 fail-closed；未配置的可选源显示 UNCONFIGURED，不阻断主流程。");
+            b.AppendLine();
+            b.AppendLine("【一之三之三、数据集路由 / 降级链】");
+            foreach (QpDataRoute rt in QpDataRoutingService.BuildRoutes(qnow))
+            {
+                if (rt == null) continue;
+                if (!rt.declared)
+                {
+                    b.AppendLine("  · " + rt.dataset + "：未声明（fail-closed）— " + rt.note);
+                    continue;
+                }
+                List<string> hopText = new List<string>();
+                foreach (QpRouteHop h in rt.hops)
+                    hopText.Add(h.providerName + "[" + h.state + (string.IsNullOrEmpty(h.reason) ? "" : "：" + h.reason) + (string.IsNullOrEmpty(h.lastGood) ? "" : "；" + h.lastGood) + "]");
+                b.AppendLine("  · " + rt.dataset + "：" + string.Join(" → ", hopText.ToArray()));
+            }
+            b.AppendLine("  运行时健康账本：data\\sources\\health.json（按来源记录最近成功/失败、连续失败、熔断至；连续 3 次失败熔断 5 分钟，仅供体检与证据卡，不改抓取主流程）。");
+            b.AppendLine();
+            b.AppendLine("【一之三之四、快照指纹（行数 / 时间范围 / SHA-256）】");
+            QpSnapshotDigestSet dig = QpSnapshotDigestService.Build(s, qnow);
+            if (s == null || dig == null || dig.items == null || dig.items.Count == 0) b.AppendLine("  无快照：无法生成指纹");
+            else
+            {
+                foreach (QpSnapshotDigest d in dig.items)
+                {
+                    if (d == null) continue;
+                    b.AppendLine("  · " + d.dataset + "：" + d.rows + " 行 · " + (string.IsNullOrEmpty(d.rangeStart) ? "—" : d.rangeStart) + " ~ " + (string.IsNullOrEmpty(d.rangeEnd) ? "—" : d.rangeEnd) + " · SHA256 " + d.sha256);
+                }
+                b.AppendLine("  用途：订单证据卡冻结快照摘要；不改变快照内容。最新指纹随证据卡写入 data\\evidence\\snapshots\\latest.json。");
+            }
+            b.AppendLine();
+            b.AppendLine("【一之三之五、第三净值核验 / 备用（Tushare）】");
+            b.AppendLine("  " + QpTushareFundService.SummaryText());
+            b.AppendLine("  " + QpTushareFundService.PortfolioDetailText());
+            b.AppendLine("  说明：fund_nav 作为第三观察来源并与快照净值比对；fund_portfolio 保留季报前十大持仓观察。未配置 Token / 权限不足时不阻断、不改质量分与闸门。");
+            b.AppendLine();
+            b.AppendLine("【一之三之六、证据卡与验证入口】");
+            b.AppendLine("  · 操作单/今日指导「看讲解」：显示并落盘该订单证据卡（data\\evidence\\cards\\日期）。");
+            b.AppendLine("  · 设置 → 数据质量与成本 → 证据卡与验证：今日证据卡汇总、策略守护（健康/观察/退役）、错题本。");
+            b.AppendLine();
+            b.AppendLine("【一之四、双源核验与因子台账】");
+            QpCrossCheckReport xr = null;
+            try { xr = QpCrossCheckService.LoadLatest(); } catch { }
+            if (xr == null || xr.items == null || xr.items.Count == 0) b.AppendLine("  双源核验：尚未运行（不阻断；可在「因子中心」手动核验或等待收盘后自动任务）");
+            else
+            {
+                bool xfresh = QpCrossCheckService.IsFresh(xr, DateTime.Now);
+                b.AppendLine("  双源核验：" + xr.SummaryText() + " · 生成 " + (string.IsNullOrEmpty(xr.generatedAt) ? "—" : xr.generatedAt) + (xfresh ? "" : "（已过期，不扣分）"));
+                if (xr.warnCount > 0 && xfresh && xr.items != null)
+                {
+                    int shown = 0;
+                    foreach (QpCrossCheckItem it in xr.items)
+                    {
+                        if (it == null || it.status != "WARN" || shown >= 3) continue;
+                        b.AppendLine("    · 冲突：" + (it.name ?? "") + "（" + (it.code ?? "") + "）" + (string.IsNullOrEmpty(it.note) ? "" : "：" + it.note));
+                        shown++;
+                    }
+                }
+            }
+            b.AppendLine("  因子台账：" + QpFactorRegistry.StatusSummary());
+            b.AppendLine("  因子中心：设置 → 数据质量与成本 → 因子与双源核验");
+            QpP2SourceReport p2r = null;
+            try { p2r = QpP2SourceService.LoadLatest(); } catch { }
+            if (p2r != null && p2r.items != null && p2r.items.Count > 0)
+            {
+                int okN = 0;
+                foreach (QpP2SourceItem it in p2r.items) if (it != null && it.status == "OK") okN++;
+                b.AppendLine("  官方数据源（P2）：" + okN + "/" + p2r.items.Count + " 正常 · 缓存 " + (string.IsNullOrEmpty(p2r.generatedAt) ? "—" : p2r.generatedAt));
+            }
+            else b.AppendLine("  官方数据源（P2）：尚未刷新");
+
             b.AppendLine();
             b.AppendLine("【二、规则数据审计】");
             if (pr == null) b.AppendLine("  操作单尚未生成");

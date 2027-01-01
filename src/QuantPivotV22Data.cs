@@ -28,21 +28,63 @@ namespace QuantPivot
         public string source = "";
         public List<Bar> bars = new List<Bar>();
         public long fetchedAt;
+        public int requestedCount;
+        // v3.8.1 数据校验与缓存版本：旧缓存会被拒绝并重新拉取，避免错配/旧格式继续显示
+        public string schemaVersion = "";
+        public string adjust = "qfq";
+        public string fetchedAtText = "";
+        public bool validated = false;
+        public string qualityLevel = "PASS";
+        public string qualityNote = "";
         public KlineSeries() { bars = new List<Bar>(); }
     }
 
     static class KlineService
     {
+        public const string SchemaVersion = "qp.kline.v3";
+        public const int MaxHistoryBars = 640;
+        public const int MaxMinuteBars = 320;
+
         public static string Dir
         {
             get { return Path.Combine(Store.DataRoot, "kline"); }
         }
 
+        public static bool IsIntradayPeriod(string period)
+        {
+            return period == "min" || period == "m1" || period == "m5" || period == "m15" || period == "m30" || period == "m60";
+        }
+
+        public static bool IsSupportedPeriod(string period)
+        {
+            return period == "min" || period == "m1" || period == "m5" || period == "m15" || period == "m30" || period == "m60"
+                || period == "day" || period == "week" || period == "month";
+        }
+
+        public static int DefaultCount(string period)
+        {
+            if (period == "min" || IsIntradayPeriod(period)) return MaxMinuteBars;
+            return MaxHistoryBars;
+        }
+
+        public static bool IsTradingTime(DateTime now)
+        {
+            try { if (!QpDataCalendar.IsTradingDay(now)) return false; } catch { }
+            TimeSpan t = now.TimeOfDay;
+            return (t >= new TimeSpan(9, 15, 0) && t <= new TimeSpan(11, 30, 0))
+                || (t >= new TimeSpan(13, 0, 0) && t <= new TimeSpan(15, 0, 30));
+        }
+
         public static string PeriodLabel(string period)
         {
+            if (period == "min") return "分时";
+            if (period == "m1") return "1分";
+            if (period == "m5") return "5分";
+            if (period == "m15") return "15分";
+            if (period == "m30") return "30分";
+            if (period == "m60") return "60分";
             if (period == "week") return "周K";
             if (period == "month") return "月K";
-            if (period == "m60") return "60分";
             return "日K";
         }
 
@@ -66,6 +108,13 @@ namespace QuantPivot
                 label = (string.IsNullOrEmpty(f.proxyLabel) ? (code + " 代理K线") : f.proxyLabel);
                 return true;
             }
+            // 精确基金代码映射优先：避免泛化关键词/误录 etfCode 把不同指数配错（如 012643→515080，而不是 510880）
+            string fixedCode, fixedLabel;
+            if (HoldingRules.TryKnownFundProxy(f.code, out fixedCode, out fixedLabel))
+            {
+                code = fixedCode; market = MarketForCode(code); label = fixedLabel;
+                return true;
+            }
             if (!string.IsNullOrEmpty(f.etfCode))
             {
                 code = f.etfCode.Trim();
@@ -86,9 +135,9 @@ namespace QuantPivot
         static int TtlSeconds(string period)
         {
             DateTime now = DateTime.Now;
-            bool weekday = now.DayOfWeek != DayOfWeek.Saturday && now.DayOfWeek != DayOfWeek.Sunday;
-            TimeSpan t = now.TimeOfDay;
-            if (weekday && t >= new TimeSpan(9, 10, 0) && t <= new TimeSpan(15, 20, 0)) return 180;
+            bool trading = IsTradingTime(now);
+            if (trading && IsIntradayPeriod(period)) return 3;
+            if (trading) return 180;
             return 6 * 3600;
         }
 
@@ -103,7 +152,7 @@ namespace QuantPivot
             period = string.IsNullOrEmpty(period) ? "day" : period;
             KlineSeries cached = LoadCache(market, code, period);
             long nowUnix = UnixNow();
-            if (!force && cached != null && cached.ok && cached.bars.Count > 0 && nowUnix - cached.fetchedAt < TtlSeconds(period))
+            if (!force && cached != null && cached.ok && cached.bars.Count > 0 && cached.requestedCount >= count && nowUnix - cached.fetchedAt < TtlSeconds(period))
                 return cached;
             KlineSeries s = Fetch(market, code, kind, period, count);
             if (s.ok && s.bars.Count > 0)
@@ -114,6 +163,8 @@ namespace QuantPivot
             if (cached != null && cached.ok && cached.bars.Count > 0)
             {
                 cached.error = "实时刷新失败，显示缓存：" + (s.error ?? "");
+                cached.qualityLevel = "WARN";
+                cached.qualityNote = string.IsNullOrEmpty(s.error) ? "实时刷新失败，使用缓存" : ("实时刷新失败：" + s.error);
                 return cached;
             }
             return s;
@@ -123,27 +174,50 @@ namespace QuantPivot
         {
             KlineSeries s = new KlineSeries();
             s.market = market ?? ""; s.code = code ?? ""; s.period = period ?? "day";
-            if (count <= 0) count = period == "m60" ? 120 : (period == "month" ? 60 : 160);
+            s.schemaVersion = SchemaVersion;
+            if (count <= 0) count = DefaultCount(s.period);
+            if (IsIntradayPeriod(s.period) && count > MaxMinuteBars) count = MaxMinuteBars;
+            if (!IsIntradayPeriod(s.period) && count > MaxHistoryBars) count = MaxHistoryBars;
+            s.requestedCount = count;
             if (s.market == "us")
             {
-                try { return FetchSinaUs(s, count); }
+                try { return ValidateSeries(FetchSinaUs(s, count)); }
                 catch (Exception ex)
                 {
                     KlineSeries fail = new KlineSeries();
                     fail.market = s.market; fail.code = s.code; fail.period = s.period;
+                    fail.schemaVersion = SchemaVersion;
                     fail.ok = false; fail.error = "新浪美股K线：" + ex.Message;
                     return fail;
                 }
             }
+            if (IsIntradayPeriod(s.period))
+            {
+                try { s = FetchTencentMinute(s, count); }
+                catch (Exception ex) { s = NewFailed(s, ex.Message); }
+                if (s.ok && s.bars.Count > 0) return ValidateSeries(s);
+                // 分钟线降级：新浪只支持 5/15/30/60 分钟，不支持 1 分钟与分时
+                if (s.period != "m1" && s.period != "min")
+                {
+                    try
+                    {
+                        KlineSeries s2 = FetchSina(s, count);
+                        if (s2.ok && s2.bars.Count > 0) { s2.qualityLevel = "WARN"; s2.qualityNote = "备用源（新浪，不复权）"; return ValidateSeries(s2); }
+                    }
+                    catch (Exception ex2) { s.error = (s.error ?? "") + " / 新浪：" + ex2.Message; }
+                }
+                if (string.IsNullOrEmpty(s.error)) s.error = "无K线数据";
+                return s;
+            }
             try { s = FetchTencent(s, count); }
-            catch (Exception ex) { s = new KlineSeries(); s.market = market ?? ""; s.code = code ?? ""; s.period = period ?? "day"; s.error = ex.Message; }
-            if (s.ok && s.bars.Count > 0) return s;
-            if (period == "day" || period == "m60")
+            catch (Exception ex) { s = NewFailed(s, ex.Message); }
+            if (s.ok && s.bars.Count > 0) return ValidateSeries(s);
+            if (period == "day")
             {
                 try
                 {
                     KlineSeries s2 = FetchSina(s, count);
-                    if (s2.ok && s2.bars.Count > 0) return s2;
+                    if (s2.ok && s2.bars.Count > 0) { s2.qualityLevel = "WARN"; s2.qualityNote = "备用源（新浪，不复权）"; return ValidateSeries(s2); }
                 }
                 catch (Exception ex2) { s.error = (s.error ?? "") + " / 新浪：" + ex2.Message; }
             }
@@ -151,21 +225,64 @@ namespace QuantPivot
             return s;
         }
 
+        static KlineSeries NewFailed(KlineSeries src, string err)
+        {
+            KlineSeries f = new KlineSeries();
+            f.market = src.market; f.code = src.code; f.period = src.period;
+            f.schemaVersion = SchemaVersion; f.ok = false; f.error = err ?? "";
+            return f;
+        }
+
+        static bool HasNonPositivePrices(KlineSeries r)
+        {
+            if (r == null || !r.ok || r.bars == null) return false;
+            foreach (Bar b in r.bars)
+            {
+                if (b == null) continue;
+                if (b.open <= 0 || b.close <= 0 || b.high <= 0 || b.low <= 0 || double.IsNaN(b.open) || double.IsNaN(b.close) || double.IsNaN(b.high) || double.IsNaN(b.low)) return true;
+            }
+            return false;
+        }
+
+        static int MonthlyGapCount(List<Bar> bars)
+        {
+            if (bars == null || bars.Count < 2) return 0;
+            string first = bars[0].date ?? "", last = bars[bars.Count - 1].date ?? "";
+            DateTime d1, d2;
+            if (first.Length < 7 || last.Length < 7) return 0;
+            if (!DateTime.TryParseExact(first.Substring(0, 7) + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d1)) return 0;
+            if (!DateTime.TryParseExact(last.Substring(0, 7) + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out d2)) return 0;
+            int expected = (d2.Year - d1.Year) * 12 + (d2.Month - d1.Month) + 1;
+            if (expected <= bars.Count) return 0;
+            return expected - bars.Count;
+        }
+
         static KlineSeries FetchTencent(KlineSeries s, int count)
         {
+            KlineSeries r = FetchTencentAdj(s, count, "qfq");
+            // 长期高分红 ETF 的减法前复权在早期月份会出现负价（如 510880 月线 2008-2009）；
+            // 不展示负价/不自行改数：自动切换腾讯不复权并明确标 WARN（若源本身缺月份也一并标注）。
+            if (r != null && r.ok && HasNonPositivePrices(r))
+            {
+                KlineSeries bsrc = new KlineSeries();
+                bsrc.market = s.market; bsrc.code = s.code; bsrc.period = s.period; bsrc.requestedCount = s.requestedCount; bsrc.schemaVersion = SchemaVersion;
+                KlineSeries b = FetchTencentAdj(bsrc, count, "bfq");
+                if (b != null && b.ok && !HasNonPositivePrices(b) && b.bars != null && b.bars.Count > 0)
+                {
+                    int gap = s.period == "month" ? MonthlyGapCount(b.bars) : 0;
+                    b.qualityLevel = "WARN";
+                    b.qualityNote = "前复权负价，已切不复权" + (gap > 0 ? "（源缺" + gap + "个月）" : "");
+                    return b;
+                }
+            }
+            return r;
+        }
+
+        static KlineSeries FetchTencentAdj(KlineSeries s, int count, string adj)
+        {
             string sym = s.market + s.code;
-            string url;
-            string arrKey;
-            if (s.period == "m60")
-            {
-                url = "https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=" + sym + ",m60,," + count;
-                arrKey = "m60";
-            }
-            else
-            {
-                url = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=" + sym + "," + s.period + ",,," + count + ",qfq";
-                arrKey = "qfq" + s.period;
-            }
+            string url = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=" + sym + "," + s.period + ",,," + count + "," + adj;
+            string arrKey = adj + s.period;
             string txt = Api.GetText(url, Encoding.UTF8, "https://gu.qq.com/");
             Dictionary<string, object> root = Api.ParseJson(txt);
             Dictionary<string, object> data = J.D(root == null ? null : root["data"]);
@@ -186,11 +303,7 @@ namespace QuantPivot
                 IList row = o as IList;
                 if (row == null || row.Count < 6) continue;
                 Bar b = new Bar();
-                string rawDate = Convert.ToString(row[0], CultureInfo.InvariantCulture);
-                if (s.period == "m60" && rawDate.Length >= 12)
-                    b.date = rawDate.Substring(0, 4) + "-" + rawDate.Substring(4, 2) + "-" + rawDate.Substring(6, 2) + " " + rawDate.Substring(8, 2) + ":" + rawDate.Substring(10, 2);
-                else
-                    b.date = rawDate;
+                b.date = Convert.ToString(row[0], CultureInfo.InvariantCulture);
                 b.open = ParseD(row[1], double.NaN);
                 b.close = ParseD(row[2], double.NaN);
                 b.high = ParseD(row[3], double.NaN);
@@ -209,7 +322,66 @@ namespace QuantPivot
                 else if (bars[i - 1].close > 0) bars[i].pct = (bars[i].close / bars[i - 1].close - 1) * 100.0;
                 if (bars[i].amount <= 0 && bars[i].volume > 0) bars[i].amount = bars[i].volume * bars[i].close * 100.0;
             }
-            s.bars = bars; s.ok = bars.Count > 0; s.source = "腾讯K线"; s.fetchedAt = UnixNow(); s.error = "";
+            s.bars = bars; s.ok = bars.Count > 0; s.source = "腾讯K线"; s.adjust = adj == "hfq" ? "后复权" : (adj == "qfq" ? "前复权" : "不复权"); s.fetchedAt = UnixNow(); s.fetchedAtText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture); s.schemaVersion = SchemaVersion; s.error = "";
+            return s;
+        }
+
+        // 分钟K线/分时：腾讯 mkline 支持 m1/m5/m15/m30/m60，单次最多 320 根
+        static KlineSeries FetchTencentMinute(KlineSeries s, int count)
+        {
+            string apiPeriod = s.period == "min" ? "m1" : s.period;
+            string sym = s.market + s.code;
+            string url = "https://ifzq.gtimg.cn/appstock/app/kline/mkline?param=" + sym + "," + apiPeriod + ",," + count;
+            string txt = Api.GetText(url, Encoding.UTF8, "https://gu.qq.com/");
+            Dictionary<string, object> root = Api.ParseJson(txt);
+            Dictionary<string, object> data = J.D(root == null ? null : root["data"]);
+            Dictionary<string, object> symObj = J.D(data == null ? null : data[sym]);
+            if (symObj == null) { s.ok = false; s.error = "腾讯分钟K线无数据"; return s; }
+            IList arr = symObj.ContainsKey(apiPeriod) ? J.L(symObj[apiPeriod]) : null;
+            if (arr == null || arr.Count == 0) { s.ok = false; s.error = "腾讯分钟K线为空"; return s; }
+            List<Bar> bars = new List<Bar>();
+            HashSet<string> seen = new HashSet<string>();
+            foreach (object o in arr)
+            {
+                IList row = o as IList;
+                if (row == null || row.Count < 6) continue;
+                string rawDate = Convert.ToString(row[0], CultureInfo.InvariantCulture);
+                if (rawDate.Length < 12) continue;
+                Bar b = new Bar();
+                b.date = rawDate.Substring(0, 4) + "-" + rawDate.Substring(4, 2) + "-" + rawDate.Substring(6, 2) + " " + rawDate.Substring(8, 2) + ":" + rawDate.Substring(10, 2);
+                b.open = ParseD(row[1], double.NaN);
+                b.close = ParseD(row[2], double.NaN);
+                b.high = ParseD(row[3], double.NaN);
+                b.low = ParseD(row[4], double.NaN);
+                b.volume = ParseD(row[5], 0);
+                b.amount = row.Count > 7 ? ParseD(row[7], 0) : 0;
+                if (double.IsNaN(b.open) || double.IsNaN(b.close) || double.IsNaN(b.high) || double.IsNaN(b.low)) continue;
+                if (seen.Contains(b.date)) continue;
+                seen.Add(b.date);
+                bars.Add(b);
+            }
+            bars.Sort(delegate(Bar a, Bar b) { return string.CompareOrdinal(a.date, b.date); });
+            // 分时图只保留最新交易日、且只取 09:30-15:00 标准交易时段
+            if (s.period == "min" && bars.Count > 0)
+            {
+                string lastDay = bars[bars.Count - 1].date.Substring(0, 10);
+                List<Bar> day = new List<Bar>();
+                foreach (Bar b in bars)
+                {
+                    if (!b.date.StartsWith(lastDay, StringComparison.Ordinal)) continue;
+                    string hm = b.date.Length >= 16 ? b.date.Substring(11, 5) : "";
+                    if (string.CompareOrdinal(hm, "09:30") < 0 || string.CompareOrdinal(hm, "15:00") > 0) continue;
+                    if (string.CompareOrdinal(hm, "11:30") > 0 && string.CompareOrdinal(hm, "13:00") < 0) continue;
+                    day.Add(b);
+                }
+                bars = day;
+            }
+            for (int i = 0; i < bars.Count; i++)
+            {
+                if (i == 0) bars[i].pct = double.NaN;
+                else if (bars[i - 1].close > 0) bars[i].pct = (bars[i].close / bars[i - 1].close - 1) * 100.0;
+            }
+            s.bars = bars; s.ok = bars.Count > 0; s.source = "腾讯分钟K线"; s.adjust = "不复权"; s.fetchedAt = UnixNow(); s.fetchedAtText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture); s.schemaVersion = SchemaVersion; s.error = bars.Count > 0 ? "" : "腾讯分钟K线无有效数据";
             return s;
         }
 
@@ -217,8 +389,10 @@ namespace QuantPivot
         {
             KlineSeries r = new KlineSeries();
             r.market = s.market; r.code = s.code; r.period = s.period;
+            r.schemaVersion = SchemaVersion;
             string sym = s.market + s.code;
-            string scale = s.period == "m60" ? "60" : "240";
+            string scale = s.period == "m5" ? "5" : (s.period == "m15" ? "15" : (s.period == "m30" ? "30" : (s.period == "m60" ? "60" : "240")));
+            if (s.period == "min" || s.period == "m1") { r.ok = false; r.error = "新浪不支持1分钟K线"; return r; }
             string url = "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=" + sym + "&scale=" + scale + "&ma=no&datalen=" + count;
             string txt = Api.GetText(url, Encoding.UTF8, "https://finance.sina.com.cn/");
             object parsed = Api.DeserializeAny(txt);
@@ -232,6 +406,8 @@ namespace QuantPivot
                 if (d == null) continue;
                 Bar b = new Bar();
                 b.date = J.FS(d, "day");
+                if (IsIntradayPeriod(s.period) && b.date.Length >= 16) b.date = b.date.Substring(0, 16);
+                else if (b.date.Length > 10) b.date = b.date.Substring(0, 10);
                 b.open = J.F(d, "open"); b.high = J.F(d, "high"); b.low = J.F(d, "low"); b.close = J.F(d, "close");
                 b.volume = J.F(d, "volume"); b.amount = 0;
                 if (string.IsNullOrEmpty(b.date) || double.IsNaN(b.close)) continue;
@@ -245,7 +421,7 @@ namespace QuantPivot
                 if (i == 0) bars[i].pct = double.NaN;
                 else if (bars[i - 1].close > 0) bars[i].pct = (bars[i].close / bars[i - 1].close - 1) * 100.0;
             }
-            r.bars = bars; r.ok = bars.Count > 0; r.source = "新浪K线"; r.fetchedAt = UnixNow(); r.error = "";
+            r.bars = bars; r.ok = bars.Count > 0; r.source = "新浪K线"; r.adjust = "不复权"; r.fetchedAt = UnixNow(); r.fetchedAtText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture); r.error = "";
             return r;
         }
 
@@ -253,7 +429,7 @@ namespace QuantPivot
         {
             KlineSeries r = new KlineSeries();
             r.market = "us"; r.code = s.code; r.period = s.period;
-            if (s.period == "m60") { r.ok = false; r.error = "美股暂无60分钟K线，请切换日K/周K/月K"; return r; }
+            if (IsIntradayPeriod(s.period)) { r.schemaVersion = SchemaVersion; r.ok = false; r.error = "美股暂无分钟K线，请切换日K/周K/月K"; return r; }
             string c = (s.code ?? "").ToUpperInvariant();
             string sym = c == "NDX" ? ".NDX" : (c == "SPX" ? ".INX" : (c == "DJI" ? ".DJI" : (c == "IXIC" ? ".IXIC" : c)));
             string varName = "_" + c.Replace(".", "");
@@ -318,7 +494,7 @@ namespace QuantPivot
                 if (i == 0) bars[i].pct = double.NaN;
                 else if (bars[i - 1].close > 0) bars[i].pct = (bars[i].close / bars[i - 1].close - 1) * 100.0;
             }
-            r.bars = bars; r.ok = bars.Count > 0; r.source = "新浪美股K线"; r.fetchedAt = UnixNow(); r.error = "";
+            r.bars = bars; r.ok = bars.Count > 0; r.source = "新浪美股K线"; r.adjust = "不复权"; r.fetchedAt = UnixNow(); r.fetchedAtText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture); r.schemaVersion = SchemaVersion; r.error = "";
             return r;
         }
 
@@ -346,7 +522,13 @@ namespace QuantPivot
             {
                 string p = CachePath(market, code, period);
                 if (!File.Exists(p)) return null;
-                return Api.Deserialize<KlineSeries>(File.ReadAllText(p, Encoding.UTF8));
+                KlineSeries s = Api.Deserialize<KlineSeries>(File.ReadAllText(p, Encoding.UTF8));
+                if (s == null || !s.ok || s.bars == null || s.bars.Count == 0) return null;
+                if (s.schemaVersion != SchemaVersion) return null;
+                if (!string.Equals(s.period, period, StringComparison.OrdinalIgnoreCase)) return null;
+                ValidateSeries(s);
+                if (!s.ok) return null;
+                return s;
             }
             catch { return null; }
         }
@@ -355,10 +537,84 @@ namespace QuantPivot
         {
             try
             {
+                if (s == null || !s.ok || s.bars == null || s.bars.Count == 0) return;
                 Directory.CreateDirectory(Dir);
                 File.WriteAllText(CachePath(s.market, s.code, s.period), Api.Serialize(s), new UTF8Encoding(false));
             }
             catch { }
+        }
+
+        public static KlineSeries ValidateSeries(KlineSeries s)
+        {
+            if (s == null)
+            {
+                KlineSeries e = new KlineSeries();
+                e.ok = false; e.error = "K线数据为空"; e.validated = true; e.qualityLevel = "FAIL"; e.qualityNote = "数据校验失败：无数据";
+                return e;
+            }
+            s.schemaVersion = SchemaVersion;
+            if (s.bars == null) s.bars = new List<Bar>();
+            if (!s.ok || s.bars.Count == 0)
+            {
+                s.ok = false;
+                s.validated = true; s.qualityLevel = "FAIL";
+                s.qualityNote = "数据校验失败：无有效K线";
+                if (string.IsNullOrEmpty(s.error)) s.error = "无K线数据";
+                return s;
+            }
+            int ohlcBad = 0, priceBad = 0, unsorted = 0, dup = 0, future = 0;
+            string badSample = "";
+            DateTime today = DateTime.Today;
+            for (int i = 0; i < s.bars.Count; i++)
+            {
+                Bar b = s.bars[i];
+                if (b == null || string.IsNullOrEmpty(b.date)) { ohlcBad++; continue; }
+                if (i > 0 && s.bars[i - 1] != null && !string.IsNullOrEmpty(s.bars[i - 1].date))
+                {
+                    int cmp = string.CompareOrdinal(b.date, s.bars[i - 1].date);
+                    if (cmp < 0) unsorted++;
+                    else if (cmp == 0) dup++;
+                }
+                double[] vals = new double[] { b.open, b.high, b.low, b.close };
+                bool nonPos = false;
+                foreach (double v in vals) if (double.IsNaN(v) || double.IsInfinity(v) || v <= 0) nonPos = true;
+                if (nonPos) { priceBad++; if (badSample.Length == 0) badSample = b.date; continue; }
+                double hi = Math.Max(b.open, b.close);
+                double lo = Math.Min(b.open, b.close);
+                if (b.high < b.low - 1e-6 || b.high < hi - 1e-6 || b.low > lo + 1e-6)
+                {
+                    ohlcBad++;
+                    if (badSample.Length == 0) badSample = b.date;
+                }
+                DateTime dt;
+                if (b.date.Length >= 10 && DateTime.TryParseExact(b.date.Substring(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out dt))
+                {
+                    if (dt.Date > today.AddDays(1)) future++;
+                }
+            }
+            bool fail = ohlcBad > 0 || priceBad > 0 || unsorted > 0 || dup > 0 || future > 0;
+            s.validated = true;
+            if (fail)
+            {
+                string why = "数据校验失败：";
+                if (ohlcBad > 0) why += "OHLC异常" + ohlcBad + "根；";
+                if (priceBad > 0) why += "价格非法" + priceBad + "根；";
+                if (unsorted > 0) why += "日期乱序" + unsorted + "处；";
+                if (dup > 0) why += "日期重复" + dup + "处；";
+                if (future > 0) why += "未来日期" + future + "处；";
+                if (badSample.Length > 0) why += "样本 " + badSample + "；";
+                s.ok = false;
+                s.error = why.TrimEnd('；');
+                s.qualityLevel = "FAIL";
+                s.qualityNote = s.error;
+                return s;
+            }
+            bool hadWarn = s.qualityLevel == "WARN";
+            string keepNote = s.qualityNote ?? "";
+            s.qualityLevel = hadWarn ? "WARN" : "PASS";
+            s.qualityNote = hadWarn && keepNote.Length > 0 ? keepNote : ("已校验 " + s.bars.Count + " 根 · " + s.source);
+            if (string.IsNullOrEmpty(s.fetchedAtText)) s.fetchedAtText = s.fetchedAt > 0 ? DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) : "";
+            return s;
         }
     }
 

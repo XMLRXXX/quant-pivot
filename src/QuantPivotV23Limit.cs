@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -61,8 +62,33 @@ namespace QuantPivot
             if (d.ok)
             {
                 lock (sync) { cache[date] = d; cacheAt[date] = DateTime.Now; }
+                try { SaveCache(d); } catch { }
             }
             return d;
+        }
+
+        // v4.3：涨跌停池成功抓取后落盘只读缓存，供情绪周期/监控中心离线读取
+        public static string CacheDir { get { return Path.Combine(Store.DataRoot, "limit"); } }
+        public static string LatestCachePath { get { return Path.Combine(CacheDir, "latest.json"); } }
+
+        static void SaveCache(LimitPoolData d)
+        {
+            if (d == null || !d.ok || string.IsNullOrEmpty(d.date) || d.date.Length < 10) return;
+            Directory.CreateDirectory(CacheDir);
+            string json = Api.Serialize(d);
+            File.WriteAllText(Path.Combine(CacheDir, d.date.Substring(0, 10) + ".json"), json, new UTF8Encoding(false));
+            File.WriteAllText(LatestCachePath, json, new UTF8Encoding(false));
+        }
+
+        public static LimitPoolData LoadLatestCached()
+        {
+            try
+            {
+                if (!File.Exists(LatestCachePath)) return null;
+                LimitPoolData d = Api.Deserialize<LimitPoolData>(File.ReadAllText(LatestCachePath, Encoding.UTF8));
+                return d != null && d.ok ? d : null;
+            }
+            catch { return null; }
         }
 
         static string FetchText(string url)

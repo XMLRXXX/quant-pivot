@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Drawing;
@@ -19,8 +19,8 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("枢机 QuantPivot")]
 [assembly: System.Reflection.AssemblyProduct("枢机 QuantPivot")]
 [assembly: System.Reflection.AssemblyDescription("A股/美股/基金盯盘与量化辅助桌面看板")]
-[assembly: System.Reflection.AssemblyVersion("3.7.2.0")]
-[assembly: System.Reflection.AssemblyFileVersion("3.7.2.0")]
+[assembly: System.Reflection.AssemblyVersion("4.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("4.3.0.0")]
 
 namespace QuantPivot
 {
@@ -343,6 +343,13 @@ namespace QuantPivot
         }
 
         // 常见指数/主题 → 场内 ETF 代理（与 Android 同口径，仅按名称/跟踪指数匹配）
+        // 注意：能用基金代码精确映射的基金（KnownFundProxies）优先，禁止让“红利/有色/黄金”等泛化词把不同指数配错。
+        static readonly string[][] KnownFundProxies = new string[][]
+        {
+            new string[] { "012643", "515080", "515080 中证红利ETF（代理）" },
+            new string[] { "004433", "512400", "512400 有色金属ETF（代理）" }
+        };
+
         static readonly string[][] ProxyHints = new string[][]
         {
             new string[] { "纳斯达克100|纳指100|NASDAQ\\s*100", "513100", "513100 纳指ETF（代理）" },
@@ -353,10 +360,12 @@ namespace QuantPivot
             new string[] { "中证1000", "512100", "512100 中证1000ETF（代理）" },
             new string[] { "创业板", "159915", "159915 创业板ETF（代理）" },
             new string[] { "科创50", "588000", "588000 科创50ETF（代理）" },
-            new string[] { "红利", "510880", "510880 红利ETF（代理）" },
+            new string[] { "中证红利", "515080", "515080 中证红利ETF（代理）" },
+            new string[] { "上证红利", "510880", "510880 上证红利ETF（代理）" },
             new string[] { "稀有金属|小金属|稀土", "159608", "159608 稀有金属ETF（代理）" },
             new string[] { "有色金属|有色", "159876", "159876 有色ETF（代理）" },
-            new string[] { "黄金|贵金属", "518880", "518880 黄金ETF（代理）" },
+            new string[] { "黄金股|黄金产业", "159562", "159562 黄金股ETF（代理）" },
+            new string[] { "黄金(?!股)|贵金属", "518880", "518880 黄金ETF（代理）" },
             new string[] { "电网|电力设备", "562720", "562720 电网设备ETF（代理）" },
             new string[] { "电子|半导体|芯片", "515260", "515260 电子ETF（代理）" },
             new string[] { "化工", "516120", "516120 化工ETF（代理）" },
@@ -368,6 +377,18 @@ namespace QuantPivot
             new string[] { "光伏", "515790", "515790 光伏ETF（代理）" },
             new string[] { "新能源车|新能车|新能源汽车", "515030", "515030 新能源车ETF（代理）" }
         };
+
+        public static bool TryKnownFundProxy(string fundCode, out string code, out string label)
+        {
+            code = ""; label = "";
+            string fc = (fundCode ?? "").Trim();
+            if (fc.Length == 0) return false;
+            foreach (string[] p in KnownFundProxies)
+            {
+                if (p[0] == fc) { code = p[1]; label = p[2]; return true; }
+            }
+            return false;
+        }
 
         public static bool TryProxyHint(string text, out string code, out string label)
         {
@@ -860,6 +881,11 @@ namespace QuantPivot
         public double prevLow { get; set; }
         public double ma20 { get; set; }
         public double hsMa20 { get; set; }
+        public double ma60 { get; set; }
+        public double hsMa60 { get; set; }
+        public double ma20Prev5 { get; set; }
+        public double hsMa20Prev5 { get; set; }
+        public double scoreCoverage { get; set; }
         public double ndxPct { get; set; }
         public List<BoardRow> indTop { get; set; }
         public List<BoardRow> indBot { get; set; }
@@ -927,7 +953,7 @@ namespace QuantPivot
             up = 0; down = 0; zt = double.NaN; dt = double.NaN;
             amount = 0; estAmount = 0; avg5Amount = double.NaN; mainFlow = double.NaN;
             shPrice = double.NaN; shPct = double.NaN; hs300Price = double.NaN; hs300Pct = double.NaN;
-            prevLow = double.NaN; ma20 = double.NaN; hsMa20 = double.NaN; ndxPct = double.NaN;
+            prevLow = double.NaN; ma20 = double.NaN; hsMa20 = double.NaN; ma60 = double.NaN; hsMa60 = double.NaN; ma20Prev5 = double.NaN; hsMa20Prev5 = double.NaN; scoreCoverage = 0; ndxPct = double.NaN;
             pctGrid = double.NaN; pctMetal = double.NaN; pctGold = double.NaN; pctNdx = double.NaN;
             scTotal = -1;
             targetAmount = 13000;
@@ -1362,6 +1388,18 @@ class Collector
                 double sum = 0;
                 for (int i = refIdx - 19; i <= refIdx; i++) sum += shK[i].close;
                 s.ma20 = sum / 20.0;
+                if (refIdx >= 59)
+                {
+                    double s60 = 0;
+                    for (int i = refIdx - 59; i <= refIdx; i++) s60 += shK[i].close;
+                    s.ma60 = s60 / 60.0;
+                }
+                if (refIdx >= 24)
+                {
+                    double s20p = 0;
+                    for (int i = refIdx - 24; i <= refIdx - 5; i++) s20p += shK[i].close;
+                    s.ma20Prev5 = s20p / 20.0;
+                }
             }
             else if (shK != null && shK.Count > 0)
             {
@@ -1375,6 +1413,18 @@ class Collector
                 double sum = 0;
                 for (int i = hi - 19; i <= hi; i++) sum += hsK[i].close;
                 s.hsMa20 = sum / 20.0;
+                if (hi >= 59)
+                {
+                    double h60 = 0;
+                    for (int i = hi - 59; i <= hi; i++) h60 += hsK[i].close;
+                    s.hsMa60 = h60 / 60.0;
+                }
+                if (hi >= 24)
+                {
+                    double h20p = 0;
+                    for (int i = hi - 24; i <= hi - 5; i++) h20p += hsK[i].close;
+                    s.hsMa20Prev5 = h20p / 20.0;
+                }
             }
 
             if ((klineSrc == "em" || klineSrc == "ths" || klineSrc == "tushare") && shK != null && szK != null && shK.Count >= 7 && szK.Count >= 7 && refIdx >= 6)
@@ -1577,62 +1627,100 @@ class Collector
 
             int missingCount = 0;
             List<string> missingNames = new List<string>();
-            int trend = 12;
-            if (!double.IsNaN(s.ma20) && !double.IsNaN(s.hsMa20) && !double.IsNaN(s.shPrice) && !double.IsNaN(s.hs300Price))
+            double availWeight = 0, earned = 0;
+            // 五维连续评分（0–1 连续分，按可用权重归一）；缺失维度不送中间分，只压低覆盖率
+            double trendEarned = 0, volEarned = 0, breadthEarned = 0, moodEarned = 0, linesEarned = 0;
+            if (!double.IsNaN(s.ma20) && !double.IsNaN(s.hsMa20) && !double.IsNaN(s.shPrice) && !double.IsNaN(s.hs300Price) && s.ma20 > 0 && s.hsMa20 > 0)
             {
-                bool shAbove = s.shPrice > s.ma20;
-                bool hsAbove = s.hs300Price > s.hsMa20;
-                if (shAbove && hsAbove) trend = 25;
-                else if (shAbove || hsAbove) trend = 12;
-                else trend = 0;
+                availWeight += 25.0;
+                double shAbove = s.shPrice > s.ma20 ? 0.5 : 0.0;
+                double shSlope = (!double.IsNaN(s.ma20Prev5) && s.ma20 >= s.ma20Prev5 * 0.998) ? 0.25 : 0.0;
+                double shExt = Math.Max(0.0, Math.Min(0.25, ((s.shPrice / s.ma20 - 1.0) / 0.03) * 0.25));
+                double hsAbove = s.hs300Price > s.hsMa20 ? 0.5 : 0.0;
+                double hsSlope = (!double.IsNaN(s.hsMa20Prev5) && s.hsMa20 >= s.hsMa20Prev5 * 0.998) ? 0.25 : 0.0;
+                double hsExt = Math.Max(0.0, Math.Min(0.25, ((s.hs300Price / s.hsMa20 - 1.0) / 0.03) * 0.25));
+                double shScore = Math.Max(0.0, Math.Min(1.0, shAbove + shSlope + shExt));
+                double hsScore = Math.Max(0.0, Math.Min(1.0, hsAbove + hsSlope + hsExt));
+                trendEarned = (shScore + hsScore) / 2.0 * 25.0;
+                earned += trendEarned;
             }
             else { missingCount++; missingNames.Add("趋势"); }
 
-            int vol = 12;
-            if (!double.IsNaN(s.avg5Amount) && s.avg5Amount > 0 && est > 0)
+            bool volOk = false; double volRatio = 0;
+            if (!double.IsNaN(s.avg5Amount) && s.avg5Amount > 0 && est > 0) { volRatio = est / s.avg5Amount; volOk = true; }
+            else if (est > 0 && s.targetAmount > 0) { volRatio = est / s.targetAmount; volOk = true; }
+            if (volOk)
             {
-                double ratio = est / s.avg5Amount;
-                if (ratio >= 1.10) vol = 25; else if (ratio >= 0.90) vol = 12; else vol = 0;
-            }
-            else if (est > 0 && s.targetAmount > 0)
-            {
-                // 5 日均额不可得（东财限流）时，以用户配置的当日目标成交额作为量能基线
-                double ratio = est / s.targetAmount;
-                if (ratio >= 1.10) vol = 25; else if (ratio >= 0.90) vol = 12; else vol = 0;
+                availWeight += 25.0;
+                double volNorm = Math.Max(0.0, Math.Min(1.0, (volRatio - 0.90) / 0.20));
+                volEarned = volNorm * 25.0;
+                earned += volEarned;
             }
             else { missingCount++; missingNames.Add("量能"); }
 
-            int breadth = 10;
             double totB = s.up + s.down;
             double upRatio = totB > 0 ? s.up / totB : double.NaN;
             if (!double.IsNaN(upRatio))
             {
-                if (upRatio > 0.60) breadth = 20; else if (upRatio >= 0.40) breadth = 10; else breadth = 0;
+                availWeight += 20.0;
+                double bNorm = Math.Max(0.0, Math.Min(1.0, (upRatio - 0.30) / 0.40));
+                breadthEarned = bNorm * 20.0;
+                earned += breadthEarned;
             }
             else { missingCount++; missingNames.Add("赚钱"); }
 
-            int mood = 8;
             if (!double.IsNaN(s.zt) && !double.IsNaN(s.dt))
             {
-                if (s.zt >= 50 && s.dt <= 8) mood = 15;
-                else if ((s.zt >= 25 && s.zt < 50) || (s.dt > 8 && s.dt <= 25)) mood = 8;
-                else mood = 0;
+                availWeight += 15.0;
+                double ztNorm = Math.Max(0.0, Math.Min(1.0, s.zt / 60.0));
+                double dtNorm = 1.0 - Math.Max(0.0, Math.Min(1.0, s.dt / 20.0));
+                moodEarned = (0.60 * ztNorm + 0.40 * dtNorm) * 15.0;
+                earned += moodEarned;
             }
             else { missingCount++; missingNames.Add("情绪"); }
 
-            int validLines = 0, upLines = 0;
-            if (!double.IsNaN(s.pctGrid)) { validLines++; if (s.pctGrid > 0) upLines++; }
-            if (!double.IsNaN(s.pctMetal)) { validLines++; if (s.pctMetal > 0) upLines++; }
-            if (!double.IsNaN(s.pctGold)) { validLines++; if (s.pctGold > 0) upLines++; }
-            if (!double.IsNaN(s.pctNdx)) { validLines++; if (s.pctNdx > 0) upLines++; }
-            int lines = 8;
-            if (validLines >= 3) lines = upLines >= 3 ? 15 : (upLines == 2 ? 8 : 0);
-            else if (validLines == 2) lines = upLines == 2 ? 8 : 0;
+            int validLines = 0, upLines = 0; double magSum = 0;
+            if (!double.IsNaN(s.pctGrid)) { validLines++; if (s.pctGrid > 0) upLines++; magSum += Math.Max(-2.0, Math.Min(2.0, s.pctGrid)); }
+            if (!double.IsNaN(s.pctMetal)) { validLines++; if (s.pctMetal > 0) upLines++; magSum += Math.Max(-2.0, Math.Min(2.0, s.pctMetal)); }
+            if (!double.IsNaN(s.pctGold)) { validLines++; if (s.pctGold > 0) upLines++; magSum += Math.Max(-2.0, Math.Min(2.0, s.pctGold)); }
+            if (!double.IsNaN(s.pctNdx)) { validLines++; if (s.pctNdx > 0) upLines++; magSum += Math.Max(-2.0, Math.Min(2.0, s.pctNdx)); }
+            if (validLines > 0)
+            {
+                double wLines = 15.0 * validLines / 4.0;
+                availWeight += wLines;
+                double upFrac = upLines / (double)validLines;
+                double avgMag = (magSum / validLines) / 2.0; // -1..1
+                double magNorm = Math.Max(0.0, Math.Min(1.0, avgMag * 0.5 + 0.5));
+                double linesNorm = Math.Max(0.0, Math.Min(1.0, 0.60 * upFrac + 0.40 * magNorm));
+                linesEarned = linesNorm * wLines;
+                earned += linesEarned;
+            }
             if (validLines < 4) { missingCount++; missingNames.Add("四线"); }
 
+            double coveragePct = Math.Max(0.0, Math.Min(100.0, availWeight / 85.0 * 100.0));
+            double baseScore = availWeight > 0 ? earned / availWeight * 100.0 : 0.0;
+            double totalScore = Math.Max(0.0, Math.Min(100.0, baseScore + newsBias));
+            int trend = (int)Math.Round(trendEarned, MidpointRounding.AwayFromZero);
+            int vol = (int)Math.Round(volEarned, MidpointRounding.AwayFromZero);
+            int breadth = (int)Math.Round(breadthEarned, MidpointRounding.AwayFromZero);
+            int mood = (int)Math.Round(moodEarned, MidpointRounding.AwayFromZero);
+            int lines = (int)Math.Round(linesEarned, MidpointRounding.AwayFromZero);
             s.scTrend = trend; s.scVol = vol; s.scBreadth = breadth; s.scMood = mood; s.scLines = lines; s.scNews = newsBias;
-            s.scTotal = trend + vol + breadth + mood + lines + newsBias;
-            s.band = s.scTotal >= 70 ? "进攻" : (s.scTotal >= 50 ? "中性" : "防守");
+            s.scoreCoverage = Math.Round(coveragePct, 1);
+            s.scTotal = (int)Math.Round(totalScore, MidpointRounding.AwayFromZero);
+            // 趋势总闸：沪深300收盘<MA60 且 MA20 下行 → 档位最高中性；评分<50 → 防守
+            bool trendGateBlock = false;
+            if (!double.IsNaN(s.hs300Price) && !double.IsNaN(s.hsMa60) && !double.IsNaN(s.hsMa20) && !double.IsNaN(s.hsMa20Prev5))
+            {
+                bool below60 = s.hs300Price < s.hsMa60;
+                bool ma20Down = s.hsMa20 < s.hsMa20Prev5 * 0.998;
+                trendGateBlock = below60 && ma20Down;
+            }
+            string rawBandScore = totalScore >= 70.0 ? "进攻" : (totalScore >= 50.0 ? "中性" : "防守");
+            if (trendGateBlock && rawBandScore == "进攻") rawBandScore = "中性";
+            if (coveragePct < 60.0 && rawBandScore == "进攻") rawBandScore = "中性";
+            if (coveragePct < 40.0 || totalScore < 50.0) rawBandScore = "防守";
+            s.band = rawBandScore;
             s.dataComplete = Math.Max(0, 5 - missingCount);
             s.dataMissing = string.Join("、", missingNames.ToArray());
 
@@ -2613,7 +2701,7 @@ class Collector
                 string dtTxt = double.IsNaN(s.dt) ? "—" : s.dt.ToString("F0");
                 sb.AppendLine("- 涨跌：" + breadthLine + "｜涨停 " + ztTxt + " / 跌停 " + dtTxt + "（东财口径）");
                 sb.AppendLine("- 成交：" + F(s.amount, "F0") + " 亿（前5日均 " + F(s.avg5Amount, "F0") + " 亿）｜主力净流入 " + F(s.mainFlow, "F1") + " 亿");
-                sb.AppendLine("- 打分：" + s.scTotal + " · " + s.band + "档（①趋势 " + s.scTrend + " ②量能 " + s.scVol + " ③赚钱 " + s.scBreadth + " ④情绪 " + s.scMood + " ⑤四线 " + s.scLines + " ⑥消息 " + s.scNews + "）");
+                sb.AppendLine("- 打分：" + s.scTotal + " · " + s.band + "档（评分覆盖 " + s.scoreCoverage.ToString("F0", CultureInfo.InvariantCulture) + "%；①趋势 " + s.scTrend + " ②量能 " + s.scVol + " ③赚钱 " + s.scBreadth + " ④情绪 " + s.scMood + " ⑤四线 " + s.scLines + " ⑥消息 " + s.scNews + "）");
                 sb.AppendLine("- 触发线：减仓线(昨低) " + F(s.prevLow, "F2") + "｜加仓线(20日线) " + F(s.ma20, "F2") + "（需成交≥" + s.targetAmount.ToString("F0") + "亿）");
                 sb.AppendLine();
                 sb.AppendLine("## 行业（" + s.boardSource + "）");
@@ -2933,9 +3021,9 @@ class Collector
             }
 
             int complete = s.dataComplete <= 0 ? 5 : s.dataComplete;
-            string compText = "完整度 " + complete + "/5";
+            string compText = "完整度 " + complete + "/5 · 评分覆盖 " + s.scoreCoverage.ToString("F0", CultureInfo.InvariantCulture) + "%";
             if (!string.IsNullOrEmpty(s.dataMissing)) compText += " · 缺 " + s.dataMissing;
-            DrawTR(g, compText, fTiny, string.IsNullOrEmpty(s.dataMissing) ? TextTertiary : AmberColor, 444 * k, 38 * k);
+            DrawTR(g, compText, fTiny, (string.IsNullOrEmpty(s.dataMissing) && s.scoreCoverage >= 60) ? TextTertiary : AmberColor, 444 * k, 38 * k);
 
             string thsTag = "同花顺" + (string.IsNullOrEmpty(s.thsStatus) ? "未配置" : s.thsStatus);
             string srcLine = "源 " + (string.IsNullOrEmpty(s.sourceSummary) ? "东财/新浪" : s.sourceSummary) + " · " + thsTag;
@@ -4128,7 +4216,7 @@ class Collector
             sb.AppendLine("-- 四条线 --");
             sb.AppendLine("  电网=" + s.pctGrid.ToString("F2") + " 有色均=" + s.pctMetal.ToString("F2") + " 黄金=" + s.pctGold.ToString("F2") + " 纳指=" + s.pctNdx.ToString("F2"));
             sb.AppendLine("-- 打分 --");
-            sb.AppendLine("  total=" + s.scTotal + " band=" + s.band + " | trend=" + s.scTrend + " vol=" + s.scVol + " breadth=" + s.scBreadth + " mood=" + s.scMood + " lines=" + s.scLines + " news=" + s.scNews);
+            sb.AppendLine("  total=" + s.scTotal + " band=" + s.band + " coverage=" + s.scoreCoverage.ToString("F1", CultureInfo.InvariantCulture) + "% | trend=" + s.scTrend + " vol=" + s.scVol + " breadth=" + s.scBreadth + " mood=" + s.scMood + " lines=" + s.scLines + " news=" + s.scNews);
             sb.AppendLine("-- 行业榜 (" + s.boardSource + ") --");
             sb.AppendLine("  top: " + Join(s.indTop));
             sb.AppendLine("  bot: " + Join(s.indBot));

@@ -310,7 +310,7 @@ namespace QuantPivot
             return "加仓";
         }
 
-        public FundTradeDialog(AppConfig cfg, PortfolioData data, string code, string fundName, string presetType, double presetAmount, TradeRecord editing)
+        public FundTradeDialog(AppConfig cfg, PortfolioData data, string code, string fundName, string presetType, double presetAmount, TradeRecord editing, string presetNote = null)
             : base(editing != null ? "编辑交易" : TradeTitle(presetType), 520, 646, cfg)
         {
             this.data = data; this.code = code; this.editing = editing; editMode = editing != null;
@@ -359,7 +359,7 @@ namespace QuantPivot
             confirmPicker = DatePicker(190, 178, 180, initConfirm);
 
             noteLabel = Lbl("备注", 24, 218, 156, 34);
-            noteBox = Tb(190, 218, 266, editing != null ? editing.note : "", false);
+            noteBox = Tb(190, 218, 266, editing != null ? editing.note : (presetNote ?? ""), false);
 
             statusLabel = Lbl("入账状态", 24, 258, 156, 34);
             int statusIndex = 0;

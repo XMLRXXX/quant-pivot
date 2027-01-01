@@ -28,7 +28,24 @@ $sources = @(
     (Join-Path $root 'src\QuantPivotV4Sync.cs'),
     (Join-Path $root 'src\QuantPivotV4Features.cs'),
     (Join-Path $root 'src\QuantPivotV36Insights.cs'),
-    (Join-Path $root 'src\QuantPivotV37Data.cs')
+    (Join-Path $root 'src\QuantPivotV37Data.cs'),
+    (Join-Path $root 'src\QuantPivotV4Guide.cs'),
+    (Join-Path $root 'src\QuantPivotV4Paper.cs'),
+    (Join-Path $root 'src\QuantPivotV4GuideUi.cs'),
+    (Join-Path $root 'src\QuantPivotV4PaperUi.cs'),
+    (Join-Path $root 'src\QuantPivotV41Factors.cs'),
+    (Join-Path $root 'src\QuantPivotV41CrossCheck.cs'),
+    (Join-Path $root 'src\QuantPivotV41Sources.cs'),
+    (Join-Path $root 'src\QuantPivotV41Ui.cs'),
+    (Join-Path $root 'src\QuantPivotV41SelfTest.cs'),
+    (Join-Path $root 'src\QuantPivotV42Data.cs'),
+    (Join-Path $root 'src\QuantPivotV42Evidence.cs'),
+    (Join-Path $root 'src\QuantPivotV42Validation.cs'),
+    (Join-Path $root 'src\QuantPivotV42SelfTest.cs'),
+    (Join-Path $root 'src\QuantPivotV43Factors.cs'),
+    (Join-Path $root 'src\QuantPivotV43Sentiment.cs'),
+    (Join-Path $root 'src\QuantPivotV43Monitor.cs'),
+    (Join-Path $root 'src\QuantPivotV43SelfTest.cs')
 )
 $icon = Join-Path $root 'assets\app_icon.ico'
 $dist = Join-Path $root 'dist'
