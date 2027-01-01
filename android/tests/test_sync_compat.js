@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* 枢机 QuantPivot Android v1.3.9 — 同步字段兼容回归测试（零依赖，Node 18+）
+/* 枢机 QuantPivot Android v1.4.0 — 同步字段兼容回归测试（零依赖，Node 18+）
  * 运行：cd android && node tests/test_sync_compat.js
  */
 'use strict';
@@ -77,11 +77,11 @@ check('watchlist 归一化保留扩展字段', () => {
   assert.strictEqual(w[0].market, 'sh');
 });
 
-check('同步负载声明 syncSchemaVersion 与 v1.3.9 版本号', () => {
-  assert.ok(/const APP_VERSION = '1\.3\.9';/.test(appSrc), 'APP_VERSION 不是 1.3.9');
+check('同步负载声明 syncSchemaVersion 与 v1.4.0 版本号', () => {
+  assert.ok(/const APP_VERSION = '1\.4\.0';/.test(appSrc), 'APP_VERSION 不是 1.4.0');
   assert.ok(/const SYNC_SCHEMA_VERSION = 1;/.test(appSrc), '缺少 SYNC_SCHEMA_VERSION');
   assert.ok(/appVersion: APP_VERSION, syncSchemaVersion: SYNC_SCHEMA_VERSION/.test(appSrc), 'buildSyncState 未携带 syncSchemaVersion');
-  assert.ok(/function planHasDesktopV4\(/.test(appSrc), '缺少桌面 v4 规则差异检测');
+  assert.ok(/renderPlanSettingsForm/.test(appSrc) && /cashRatioAttack/.test(appSrc), '规则设置页缺少 v4 现金比例字段');
 });
 
 let failed = 0;

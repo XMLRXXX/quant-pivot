@@ -4,8 +4,8 @@
   const Q = window.QP;
   const L = window.QPLedger;
   const Bridge = Q.getBridge();
-  const APP_VERSION = '1.3.9';
-  const SYNC_SCHEMA_VERSION = 1; // v1.3.9 起：与桌面 v4.3 联调时透传未知字段；v4.0 规则内核在 v1.4.0 对齐
+  const APP_VERSION = '1.4.0';
+  const SYNC_SCHEMA_VERSION = 1; // 与桌面 v4.3 相同的同步负载结构；Android v1.4.0 起操作单规则升级为 v4.0（现金独立仓位）
 
   const S = function (inner) {
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
@@ -677,13 +677,15 @@
     const cfg = state.data.config || {};
     const score = Q.finite(Q.num(s.scTotal)) ? Math.round(Q.num(s.scTotal)) : null;
     const band = s.band || '中性';
-    const ratio = pr ? pr.targetRatio : (band === '进攻' ? (cfg.attackRatio || 1) : (band === '防守' ? 0.7 : 0.85));
+    const ratio = pr ? pr.targetRatio : (band === '进攻' ? Math.max(0, 1 - (Q.finite(Q.num(cfg.cashRatioAttack)) ? Q.num(cfg.cashRatioAttack) : 0.10))
+      : (band === '防守' ? Math.max(0, 1 - (Q.finite(Q.num(cfg.cashRatioDefense)) ? Q.num(cfg.cashRatioDefense) : 0.35))
+        : Math.max(0, 1 - (Q.finite(Q.num(cfg.cashRatioNeutral)) ? Q.num(cfg.cashRatioNeutral) : 0.20))));
     const ratioPct = Math.round(ratio * 100);
     const circ = 2 * Math.PI * 34;
     const dash = circ * Math.min(1, Math.max(0, ratio));
     const bandLine = band === '防守'
-      ? '防守档：控制权益暴露，<strong>禁止主动买入</strong>；等待数据修复与决策窗口。'
-      : (band === '进攻' ? '进攻档：可满仓权益，按目标权重执行再平衡。' : '中性档：适度控制仓位，仅在带宽触发时再平衡。');
+      ? '防守档：提高目标现金比例，默认<strong>禁止主动买入</strong>；等待数据修复与决策窗口。'
+      : (band === '进攻' ? '进攻档：按进攻档目标现金比例配置权益，带宽触发才再平衡。' : '中性档：按中性档目标现金比例控制仓位，仅在带宽触发时再平衡。');
     const setupHtml = (cfg.holdings || []).length ? '' :
       '<section class="card setup-card"><div class="card-title-row"><h3 class="card-title">开始建账</h3><span class="pill small accent">3 步完成</span></div>' +
       '<div class="setup-steps"><div class="setup-step"><b>1</b><div><div class="setup-t">设置可用现金与目标权重</div><div class="setup-d">「规则与目标」填现金与权重</div></div></div>' +
@@ -1123,7 +1125,7 @@
     if (hitDiff && hitBand) return r.diff > 0 ? { label: '低于目标', cls: 'neutral', actionable: false } : { label: '高于目标', cls: 'neutral', actionable: false };
     return { label: '带宽内', cls: 'neutral', actionable: false };
   }
-  const GATE_LABEL = { CONFIG: '目标配置', DATA: '数据审计', DEFENSE: '防守档', CONFLICT: '同基金冲突', FEE: '费用冷却', ENTRY: '买入逻辑', RR: '盈亏比', BUDGET: '现金/预算', CAP: '集中度上限', RISK: '风险预算', MAX_ORDERS: '单日笔数' };
+  const GATE_LABEL = { CONFIG: '目标配置', DATA: '数据审计', DEFENSE: '防守档', PAUSED: '暂停/限购', CONFLICT: '同基金冲突', FEE: '费用冷却', COOLDOWN: '冷静期', ENTRY: '买入逻辑', RR: '盈亏比', BUDGET: '现金/预算', CAP: '集中度上限', LIMIT: '单日限购', RISK: '风险预算', MAX_ORDERS: '单日笔数' };
   const ORDER_LOG_LABEL = { checked: '已核对', done: '已执行', skipped: '已跳过' };
   function orderLogOf(o) { return state.orderState.items[o.id] || null; }
   function findOrderById(id) {
@@ -1258,8 +1260,8 @@
   function buildPlanText(pr) {
     const lines = [];
     lines.push('枢机 QuantPivot 操作单 · ' + pr.date + ' · ' + pr.band + '档 · 数据审计 ' + pr.dataStatus);
-    lines.push('总资产 ¥' + Q.fmtFixed(pr.totalAssets, 2) + ' · 可用现金 ¥' + Q.fmtFixed(pr.cash, 2) + ' · 目标权益 ¥' + Q.fmtFixed(pr.targetEquity, 2) + '（' + (pr.targetRatio * 100).toFixed(0) + '%）');
-    lines.push('当日买入预算 ¥' + Q.fmtFixed(pr.buyBudget, 2) + (Q.finite(Q.num(pr.dailyBuyPct)) ? '（单日建仓上限 ' + Q.fmtFixed(pr.dailyBuyPct, 0) + '%，未折减 ¥' + Q.fmtFixed(pr.rawBuyBudget, 2) + '）' : ''));
+    lines.push('总资产 ¥' + Q.fmtFixed(pr.totalAssets, 2) + ' · 可用现金 ¥' + Q.fmtFixed(pr.cash, 2) + ' · 目标现金 ¥' + Q.fmtFixed(pr.targetCash || 0, 2) + '（现金比例 ' + ((pr.cashRatio || 0) * 100).toFixed(0) + '%）· 目标权益 ¥' + Q.fmtFixed(pr.targetEquity, 2) + '（' + (pr.targetRatio * 100).toFixed(1) + '%）');
+    lines.push('当日买入预算 ¥' + Q.fmtFixed(pr.buyBudget, 2) + '（' + (pr.batchMode === 'once' ? '一次性' : (pr.batchMode === 'fixed' ? '固定' + (pr.pcfg && pr.pcfg.batchFixedDays || '') + '日' : '自动')) + '分批 第 ' + (pr.batchDay || 1) + '/' + (pr.batchDays || 1) + ' 日，组合缺口未折减 ¥' + Q.fmtFixed(pr.rawBuyBudget, 2) + '）');
     lines.push('窗口：' + pr.windowStatus + ' · 可执行 ' + pr.executableCount + ' · 预排 ' + pr.prescheduleCount + ' · 冻结 ' + pr.lockedCount + ' · 待复核 ' + pr.reviewCount + ' · 未通过 ' + pr.blockedOrders.length);
     lines.push('');
     if (pr.orders.length) {
@@ -1290,12 +1292,9 @@
   function renderAction() {
     const pr = state.planResult;
     if (!pr) return '<div class="stack"><section class="card"><div class="empty-state"><div class="empty-icon">' + ICONS.action + '</div>等待行情与账本数据…<br><span class="faint">请先刷新行情</span></div></section></div>';
-    const deskRuleWarn = planHasDesktopV4(state.data.plan)
-      ? '<section class="card notice-card"><div class="notice-row warn"><i class="nd"></i><span class="notice-text">已保留桌面 v4.x 规则字段；当前 v' + Q.esc(APP_VERSION) + ' 仍按旧口径复算，操作单请以桌面端为准（v1.4.0 对齐）。</span></div></section>'
-      : '';
     if (!pr.ok) {
       const noHoldings = !((state.data.config || {}).holdings || []).length;
-      return '<div class="stack">' + deskRuleWarn +
+      return '<div class="stack">' +
         '<section class="card"><div class="empty-state"><div class="empty-icon">' + ICONS.action + '</div><b>' + Q.esc(pr.error || '暂时无法生成操作单') + '</b><br><span class="faint">' + (noHoldings ? '先添加持仓并设置现金与目标权重。' : '请检查可用现金、目标权重与行情快照后重试。') + '</span>' +
         '<div class="sheet-actions">' + (noHoldings ? '<button class="btn btn-primary" data-action="add-holding">＋ 添加持仓</button>' : '') + '<button class="btn btn-soft" data-action="open-plan-settings">规则与目标</button><button class="btn btn-ghost" data-action="refresh">刷新行情</button></div></div></section>' +
         '<div class="fineprint">操作单仅作个人研究与决策参考，不构成投资建议。</div></div>';
@@ -1320,15 +1319,14 @@
       : '';
     const logCount = orders.filter(function (o) { return !!orderLogOf(o); }).length;
     return '<div class="stack">' +
-      deskRuleWarn +
       '<section class="card plan-hero">' +
         '<div class="plan-head"><div><h2>今日操作单</h2><div class="plan-date">' + Q.esc(pr.date) + ' · 规则 v' + Q.esc(pr.ruleVersion) + ' · ' + Q.esc(String(pr.generatedAt || '').slice(11, 19)) + '</div></div>' +
         '<div class="plan-tags"><span class="pill ' + bandClsV + '"><i class="dot"></i>' + Q.esc(pr.band) + '档</span><span class="pill ' + dCls + '">数据 ' + Q.esc(pr.dataStatus) + '</span></div></div>' +
         '<div class="asset-grid">' +
-          '<div class="asset-cell"><div class="k">总资产</div><div class="v">' + Q.fmtMoney(pr.totalAssets) + '</div><div class="s">持仓 + 可用现金</div></div>' +
-          '<button class="asset-cell asset-btn" data-action="open-plan-settings" aria-label="修改可用现金"><div class="k">可用现金 <span class="edit-hint">修改 ›</span></div><div class="v">' + Q.fmtMoney(pr.cash) + '</div><div class="s">卖出回款到账前不计入</div></button>' +
-          '<div class="asset-cell"><div class="k">目标权益</div><div class="v">' + Q.fmtMoney(pr.targetEquity) + '</div><div class="s">' + (pr.targetRatio * 100).toFixed(0) + '% · 进攻/中性/防守三档</div></div>' +
-          '<div class="asset-cell"><div class="k">买入预算</div><div class="v">' + Q.fmtMoney(pr.buyBudget) + '</div><div class="s">第 ' + Q.fmtInt(pr.batchDay || 1) + '/' + Q.fmtInt(pr.batchDays || 3) + ' 个交易日</div></div>' +
+          '<div class="asset-cell"><div class="k">总资产</div><div class="v">' + Q.fmtMoney(pr.totalAssets) + '</div><div class="s">持仓 + 可用现金（现金独立仓位）</div></div>' +
+          '<button class="asset-cell asset-btn" data-action="open-plan-settings" aria-label="修改可用现金"><div class="k">可用现金 <span class="edit-hint">修改 ›</span></div><div class="v">' + Q.fmtMoney(pr.cash) + '</div><div class="s">目标现金 ' + Q.fmtMoney(pr.targetCash || 0) + ' · 档位比例 ' + ((pr.cashRatio || 0) * 100).toFixed(0) + '%</div></button>' +
+          '<div class="asset-cell"><div class="k">目标权益</div><div class="v">' + Q.fmtMoney(pr.targetEquity) + '</div><div class="s">占比 ' + (pr.targetRatio * 100).toFixed(1) + '% · 最低保留 ' + Q.fmtMoney(pr.minCashReserve || 0) + '</div></div>' +
+          '<div class="asset-cell"><div class="k">买入预算</div><div class="v">' + Q.fmtMoney(pr.buyBudget) + '</div><div class="s">' + (pr.batchMode === 'once' ? '一次性' : (pr.batchMode === 'fixed' ? '固定' + Q.fmtInt((pr.pcfg && pr.pcfg.batchFixedDays) || pr.batchDays || 1) + '日' : '自动分批')) + ' · 第 ' + Q.fmtInt(pr.batchDay || 1) + '/' + Q.fmtInt(pr.batchDays || 1) + ' 个交易日</div></div>' +
         '</div>' +
         '<div class="plan-band-reason">' + Q.esc(pr.bandReason) + '</div>' +
         '<div class="plan-window-row"><span class="pill info"><i class="dot"></i>' + Q.esc(pr.windowStatus) + '</span><span class="pill neutral">' + ICONS.lock + '仅复算</span><button class="link-btn" data-action="open-plan-settings">规则与目标 ' + ICONS.chevron + '</button><button class="link-btn" data-action="open-order-log">操作记录 ' + logCount + ' ' + ICONS.chevron + '</button><button class="link-btn" data-action="open-dca">定投计划 ' + ((state.data.plan && state.data.plan.dcaPlans) ? state.data.plan.dcaPlans.length : 0) + ' ' + ICONS.chevron + '</button></div>' +
@@ -1687,7 +1685,7 @@
     const totalHold = Q.finite(Q.num(s && s.fundsTotal)) ? Q.num(s.fundsTotal) : (cfg.holdings || []).reduce(function (a, h) { return a + (Q.num(h.amount) || 0); }, 0);
     const tradeCount = flowCount(pf);
     const tsum = L.targetSum(plan.targets || []);
-    const tSumOk = Math.abs(tsum - 100) <= 0.05 && (holdCount > 0);
+    const tSumOk = plan.cashMode === 'auto' ? (holdCount > 0) : (Math.abs(tsum - 100) <= 0.05 && (holdCount > 0));
     const rb = state.rollbackInfo;
     const secretRow = function (key, label) {
       const has = !!state.secrets[key];
@@ -1790,7 +1788,7 @@
       '</section>' +
 
       '<section class="card"><div class="about-head"><img class="about-logo" src="logo.png" alt="QuantPivot"><div><div class="about-title">枢机 QuantPivot</div><div class="about-sub">Android 独立版 v' + APP_VERSION + ' · 构建 ' + Q.esc(String(dev.versionCode || '1')) + '</div></div></div>' +
-        '<div class="about-desc">本机离线运行，账本、规则与操作单和桌面端 v3.9 同口径复算。</div>' +
+        '<div class="about-desc">本机离线运行，账本、规则（v4.0 现金独立仓位）与桌面端 v4.3.0 交易内核同口径复算。</div>' +
         '<div class="rules-list note-top">' +
           '<div class="rule-row"><div class="rule-k">设备</div><div class="rule-v">' + Q.esc([dev.manufacturer, dev.model].filter(Boolean).join(' ') || 'Android') + ' · Android ' + Q.esc(dev.android || '—') + '</div></div>' +
           '<div class="rule-row"><div class="rule-k">版本</div><div class="rule-v">v' + Q.esc(dev.versionName || APP_VERSION) + '（versionCode ' + Q.esc(String(dev.versionCode || '1')) + '）</div></div>' +
@@ -2364,6 +2362,9 @@
     const total = holdings.reduce(function (a, h) { return a + (Q.num(h.amount) || 0); }, 0);
     const sum = L.targetSum(targets);
     const pctVal = function (v, def) { return Q.finite(Q.num(v)) ? (Q.num(v) * 100).toFixed(2).replace(/\.?0+$/, '') : def; };
+    const numValOf = function (v, def) { return Q.finite(Q.num(v)) ? Q.num(v) : def; };
+    const cashMode = plan.cashMode === 'auto' ? 'auto' : 'custom';
+    const batchMode = (plan.batchMode === 'fixed' || plan.batchMode === 'once') ? plan.batchMode : 'auto';
     const rows = holdings.map(function (h) {
       const t = tmap[h.code];
       const w = t ? Q.num(t.weight) : NaN;
@@ -2376,43 +2377,61 @@
           [['', '自动策略'], ['core', '核心'], ['trend', '趋势'], ['value', '价值/主动'], ['reversal', '反转']].map(function (o) { return '<option value="' + o[0] + '"' + (((t && t.strategyType) || '') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
         '</select></div></div>';
     }).join('');
+    const sumOk = cashMode === 'auto' ? true : Math.abs(sum - 100) <= 0.05;
     const html =
-      (planHasDesktopV4(plan) ? '<div class="warn-box" style="margin:0 0 10px">已同步桌面 v4.x 规则字段；v' + Q.esc(APP_VERSION) + ' 暂不计算新的现金档位/自动分批规则，操作单请以桌面为准。此页的档位比例仍为旧版字段，建议 v1.4.0 后再统一修改。</div>' : '') +
-      '<div class="form-section"><div class="form-section-title">现金与目标权重</div>' +
+      '<div class="form-section"><div class="form-section-title">现金与目标权重（规则 v4.0）</div>' +
         fld('可用现金（元）', 'plan-cash', Q.num(plan.cash).toFixed(2), 'inputmode="decimal"') +
-        fld('最低保留现金（元，默认 0）', 'plan-mincash', Q.num(plan.minCashReserve).toFixed(2), 'inputmode="decimal"') +
-        fld('分批比例（% 默认 33 ≈ 3 个交易日）', 'plan-dailybuy', Q.finite(Q.num(plan.dailyBuyPct)) && Q.num(plan.dailyBuyPct) > 0 ? Q.num(plan.dailyBuyPct) : 33, 'inputmode="decimal"') +
-        '<div class="form-hint">目标权益 = (总资产 − 最低保留现金) × 档位比例；缺口按剩余交易日均摊（33% → 3 批），跨日记录起始日，不会次日重置。</div>' +
-        (holdings.length ? '<div class="target-edit-head"><span>持仓目标配置</span><span class="weight-sum ' + (Math.abs(sum - 100) <= 0.05 ? 'ok' : 'warn') + '" id="plan-weight-sum">合计 ' + Q.fmtFixed(sum, 2) + '%</span></div>' +
+        fld('最低保留现金（元，硬底线）', 'plan-mincash', Q.num(plan.minCashReserve).toFixed(2), 'inputmode="decimal"') +
+        '<div class="form-field"><label class="form-label" for="plan-cashmode">现金模式</label><select class="form-input" id="plan-cashmode">' +
+          '<option value="custom"' + (cashMode === 'custom' ? ' selected' : '') + '>自定义（手工目标权重）</option>' +
+          '<option value="auto"' + (cashMode === 'auto' ? ' selected' : '') + '>自动（按当前持仓市值占比，只读预览）</option>' +
+        '</select></div>' +
+        '<div class="form-grid three">' +
+          fld('进攻档现金（%）', 'plan-cashratio-attack', pctVal(plan.cashRatioAttack, '10'), 'inputmode="decimal"') +
+          fld('中性档现金（%）', 'plan-cashratio-neutral', pctVal(plan.cashRatioNeutral, '20'), 'inputmode="decimal"') +
+          fld('防守档现金（%）', 'plan-cashratio-defense', pctVal(plan.cashRatioDefense, '35'), 'inputmode="decimal"') +
+        '</div>' +
+        '<div class="form-grid">' +
+          '<div class="form-field"><label class="form-label" for="plan-batchmode">分批建仓方式</label><select class="form-input" id="plan-batchmode">' +
+            '<option value="auto"' + (batchMode === 'auto' ? ' selected' : '') + '>自动（按缺口/总资产）</option>' +
+            '<option value="fixed"' + (batchMode === 'fixed' ? ' selected' : '') + '>固定天数</option>' +
+            '<option value="once"' + (batchMode === 'once' ? ' selected' : '') + '>一次性</option>' +
+          '</select></div>' +
+          fld('固定分批天数（1–10）', 'plan-batchdays', Q.finite(Q.num(plan.batchFixedDays)) ? Q.num(plan.batchFixedDays) : 3, 'inputmode="numeric"') +
+        '</div>' +
+        '<div class="form-hint">目标现金 = max(总资产 × 档位现金比例, 最低保留现金)；目标权益 = 总资产 − 目标现金。自动分批：缺口≤3% 1 天、3–10% 2 天、>10% 3 天；固定 1–10 天；跨日按剩余缺口 ÷ 剩余交易日。' + (cashMode === 'auto' ? '自动模式按当前持仓市值占比计算目标权重，不覆盖手工权重，也不要求手工合计 100%。' : '') + '</div>' +
+        (holdings.length ? '<div class="target-edit-head"><span>持仓目标配置</span><span class="weight-sum ' + (sumOk ? 'ok' : 'warn') + '" id="plan-weight-sum">' + (cashMode === 'auto' ? '手工合计 ' : '合计 ') + Q.fmtFixed(sum, 2) + '%</span></div>' +
           '<div class="quick-chips"><button class="chip-btn" type="button" data-action="plan-weight" data-kind="normalize">一键归一 100%</button><button class="chip-btn" type="button" data-action="plan-weight" data-kind="equal">等权</button><button class="chip-btn" type="button" data-action="plan-weight" data-kind="market">按当前市值</button></div>' +
           '<div class="target-edit-list">' + rows + '</div>' :
           '<div class="empty-state">暂无持仓，添加持仓后可在这里设置目标权重与策略类型。</div>') +
       '</div>' +
       '<div class="form-section"><div class="form-section-title">再平衡与费用</div><div class="form-grid">' +
-        fld('再平衡带宽（百分点）', 'plan-band', plan.band, 'inputmode="decimal"') +
+        fld('卫星再平衡带宽（百分点）', 'plan-band', plan.band, 'inputmode="decimal"') +
+        fld('核心再平衡带宽（百分点）', 'plan-coreband', numValOf(plan.coreBand, 5), 'inputmode="decimal"') +
         fld('最小差额（元）', 'plan-mindiff', plan.minDiff, 'inputmode="decimal"') +
         fld('单笔最低买入（元）', 'plan-mintrade', plan.minTrade, 'inputmode="decimal"') +
-        fld('单笔最低赎回（元，全赎不受限）', 'plan-minredeem', Q.finite(Q.num(plan.minRedeemAmount)) ? Q.num(plan.minRedeemAmount) : 1, 'inputmode="decimal"') +
+        fld('单笔最低赎回（元，全赎不受限）', 'plan-minredeem', numValOf(plan.minRedeemAmount, 1), 'inputmode="decimal"') +
         fld('单日最多笔数', 'plan-maxorders', plan.maxOrders, 'inputmode="numeric"') +
         fld('持有期硬保护（天，0=关闭）', 'plan-feeguard', plan.feeGuardDays, 'inputmode="numeric"') +
         fld('自定义休市日（可选，逗号分隔）', 'plan-extra-holidays', (cfg.customHolidays || []).join(', '), 'placeholder="如 2028-01-03,2028-02-08"') +
       '</div><div class="form-hint">0 = 不冻结，仅提示赎回费；>0 未满期冻结。' + Q.esc(Q.calendarNote(new Date())) + '；QDII 默认 T+2 确认，赎回到账 T+10 内。</div></div>' +
-      '<div class="form-section"><div class="form-section-title">档位权益比例（%）</div><div class="form-grid three">' +
-        fld('进攻档', 'plan-attack', pctVal(plan.attackRatio, '100'), 'inputmode="decimal"') +
-        fld('中性档', 'plan-neutral', pctVal(plan.neutralRatio, '85'), 'inputmode="decimal"') +
-        fld('防守档', 'plan-defense', pctVal(plan.defenseRatio, '70'), 'inputmode="decimal"') +
-      '</div><label class="check-row"><input type="checkbox" id="plan-defense-nobuy"' + (plan.defenseNoBuy !== false ? ' checked' : '') + '><span>防守档禁止主动买入（含低配补齐）</span></label></div>' +
-      '<div class="form-section"><div class="form-section-title">止损止盈与风险预算</div>' +
+      '<div class="form-section"><div class="form-section-title">档位纪律与止损止盈</div>' +
+        '<label class="check-row"><input type="checkbox" id="plan-defense-nobuy"' + (plan.defenseNoBuy !== false ? ' checked' : '') + '><span>防守档禁止主动买入（含低配补齐）</span></label>' +
         '<label class="check-row"><input type="checkbox" id="plan-short"' + (plan.enableShortTerm !== false ? ' checked' : '') + '><span>启用短线止损/止盈矩阵（趋势/反转硬止损，+1R/+2R 分批止盈）</span></label>' +
         '<label class="check-row"><input type="checkbox" id="plan-takeprofit"' + (plan.takeProfitEnabled !== false ? ' checked' : '') + '><span>开启分批止盈（+1R 卖 1/3、+2R 卖 1/2；MA10/高点回撤移动止盈）</span></label>' +
         '<div class="form-grid">' +
           fld('单笔风险上限（%）', 'plan-risk-trade', pctVal(plan.riskPerTradePct, '0.75'), 'inputmode="decimal"') +
           fld('单日风险上限（%）', 'plan-risk-day', pctVal(plan.maxDailyRiskPct, '2'), 'inputmode="decimal"') +
-          fld('单基金上限（%）', 'plan-maxfund', Q.finite(Q.num(plan.maxFundPct)) ? Q.num(plan.maxFundPct) : '25', 'inputmode="decimal"') +
-          fld('簇群上限（%）', 'plan-maxcluster', Q.finite(Q.num(plan.maxClusterPct)) ? Q.num(plan.maxClusterPct) : '35', 'inputmode="decimal"') +
-        '</div><div class="form-hint">单笔风险 = 止损 + 申赎费 + 1.5% 跳空；回撤 5%/10%/15% 分别减半/暂停/熔断 5 日。</div></div>' +
+          fld('核心单只上限（% 总资产）', 'plan-coremaxfund', numValOf(plan.coreMaxFundPct, 40), 'inputmode="decimal"') +
+          fld('卫星单只上限（% 总资产）', 'plan-satmaxfund', numValOf(plan.satMaxFundPct, 20), 'inputmode="decimal"') +
+          fld('前二大合计上限（%）', 'plan-top2max', numValOf(plan.top2MaxPct, 60), 'inputmode="decimal"') +
+          fld('单只风险贡献上限（%）', 'plan-riskcontrib', numValOf(plan.riskContribMaxPct, 35), 'inputmode="decimal"') +
+          fld('簇群上限（%）', 'plan-maxcluster', numValOf(plan.maxClusterPct, 35), 'inputmode="decimal"') +
+          fld('止损/止盈冷静期（交易日）', 'plan-stopcooldown', Q.finite(Q.num(plan.stopCooldownDays)) ? Q.num(plan.stopCooldownDays) : 5, 'inputmode="numeric"') +
+          fld('再平衡卖出冷静期（交易日）', 'plan-rebcooldown', Q.finite(Q.num(plan.rebalanceCooldownDays)) ? Q.num(plan.rebalanceCooldownDays) : 2, 'inputmode="numeric"') +
+        '</div><div class="form-hint">单笔风险 = 止损 + 申赎费 + 1.5% 跳空；回撤 5%/10%/15% 分别减半/暂停/熔断 5 日。核心/价值仓适用核心单只上限与核心带宽；趋势/反转仓适用卫星上限与卫星带宽。前二大、风险贡献、簇群超限只减不增。</div></div>' +
       '<div class="sheet-actions sticky-actions"><button class="btn btn-ghost" data-action="close-sheet">取消</button><button class="btn btn-primary" data-action="save-plan-settings">保存全部修改</button></div>';
-    return { title: '规则与目标', sub: '修改后立即重算操作单；保存前自动留回滚点', html: html };
+    return { title: '规则与目标', sub: '规则 v4.0：修改后立即重算操作单；保存前自动留回滚点', html: html };
   }
 
   function renderOrderExecForm(sh) {
@@ -2465,13 +2484,6 @@
       appVersion: APP_VERSION, syncSchemaVersion: SYNC_SCHEMA_VERSION, exportedAt: new Date().toISOString(),
       config: state.data.config, portfolio: state.data.portfolio, plan: state.data.plan, watchlist: state.data.watchlist
     };
-  }
-  // 桌面 v4.0+ 的现金独立仓位/自动分批/新风控字段会在同步时原样保留，但 v1.3.9 的操作单引擎仍是旧口径（v3.7.2 对齐）。
-  function planHasDesktopV4(plan) {
-    plan = plan || state.data.plan || {};
-    if (Number(plan.configVersion) >= 4) return true;
-    return plan.cashMode !== undefined || plan.cashRatioAttack !== undefined || plan.cashRatioNeutral !== undefined ||
-      plan.cashRatioDefense !== undefined || plan.batchMode !== undefined || plan.coreBand !== undefined || plan.stableBand !== undefined;
   }
   function startSyncTicker() {
     if (syncTicker) return;
@@ -2543,7 +2555,6 @@
           '<div class="sync-row"><span class="k">本机账本</span><span class="v">' + (state.data.config.holdings || []).length + ' 只持仓 · ' + flowCount(state.data.portfolio) + ' 条流水</span></div>' +
           '<div class="sync-row"><span class="k">同步时间</span><span class="v">' + Q.esc(fmtLocalTime(sy.appliedAt || Date.now())) + '</span></div>' +
           '<div class="sync-row"><span class="k">已留回滚点</span><span class="v">设置 → 撤销最近一次修改</span></div></div>' +
-          (planHasDesktopV4(state.data.plan) ? '<div class="warn-box">已保留桌面 v4.x 规则字段；当前 Android v' + Q.esc(APP_VERSION) + ' 仍按旧口径复算操作单，买卖建议请以桌面端为准（v1.4.0 对齐）。</div>' : '') +
           '<div class="card-note note-top">仅同步账本、目标、规则与自选，不含 API Key；外观与刷新偏好各自保留。</div>' +
           '<div class="sheet-actions"><button class="btn btn-primary" data-action="close-sheet">完成</button></div>'
       };
@@ -3373,8 +3384,10 @@
       const w = Number(raw); if (!isFinite(w) || w < 0) { bad = true; continue; }
       sum += w;
     }
-    el.textContent = '合计 ' + (bad ? '—' : sum.toFixed(2) + '%');
-    el.className = 'weight-sum ' + (bad || Math.abs(sum - 100) > 0.05 ? 'warn' : 'ok');
+    const modeSel = document.getElementById('plan-cashmode');
+    const autoMode = !!(modeSel && modeSel.value === 'auto');
+    el.textContent = (autoMode ? '手工合计 ' : '合计 ') + (bad ? '—' : sum.toFixed(2) + '%');
+    el.className = 'weight-sum ' + (bad || (!autoMode && Math.abs(sum - 100) > 0.05) ? 'warn' : 'ok');
   }
   function applyPlanWeightQuick(kind) {
     const inputs = Array.prototype.slice.call(document.querySelectorAll('[data-target-weight]'));
@@ -3408,33 +3421,55 @@
     const holdings = state.data.config.holdings || [];
     const cash = numVal('plan-cash', '可用现金', { min: 0 });
     const minCash = numVal('plan-mincash', '最低保留现金', { min: 0 });
-    if (minCash > cash + 0.005) throw new Error('最低保留现金 ¥' + minCash.toFixed(2) + ' 不能高于可用现金 ¥' + cash.toFixed(2));
-    const dailyBuy = numVal('plan-dailybuy', '单日建仓上限', { min: 1, max: 100 });
+    // 规则 v4：最低保留现金是硬底线，允许高于当前可用现金（缺口会优先留作目标现金）
+    const cashMode = (strVal('plan-cashmode') === 'auto') ? 'auto' : 'custom';
+    const crAttack = numVal('plan-cashratio-attack', '进攻档目标现金比例', { min: 0, max: 100 }) / 100;
+    const crNeutral = numVal('plan-cashratio-neutral', '中性档目标现金比例', { min: 0, max: 100 }) / 100;
+    const crDefense = numVal('plan-cashratio-defense', '防守档目标现金比例', { min: 0, max: 100 }) / 100;
+    const bmRaw = strVal('plan-batchmode');
+    const batchMode = (bmRaw === 'fixed' || bmRaw === 'once') ? bmRaw : 'auto';
+    const batchDays = numVal('plan-batchdays', '固定分批天数', { min: 1, max: 10, int: true });
     const weights = readPlanWeightsFromDom();
-    if (holdings.length) {
+    if (holdings.length && cashMode !== 'auto') {
       const sum = weights.reduce(function (a, w) { return a + w.weight; }, 0);
-      if (Math.abs(sum - 100) > 0.05) throw new Error('目标权重合计 ' + sum.toFixed(2) + '%，需等于 100%（可点「一键归一 100%」）');
+      if (Math.abs(sum - 100) > 0.05) throw new Error('目标权重合计 ' + sum.toFixed(2) + '%，需等于 100%（可点「一键归一 100%」；或切换自动模式按市值占比）');
     }
-    const band = numVal('plan-band', '再平衡带宽', { min: 0, max: 20 });
+    const band = numVal('plan-band', '卫星再平衡带宽', { min: 0, max: 20 });
+    const coreBand = numVal('plan-coreband', '核心再平衡带宽', { min: 0, max: 20 });
     const minDiff = numVal('plan-mindiff', '最小差额', { min: 0 });
     const minTrade = numVal('plan-mintrade', '单笔最低买入', { min: 1 });
     const minRedeem = numVal('plan-minredeem', '单笔最低赎回', { min: 0 });
     const maxOrders = numVal('plan-maxorders', '单日最多笔数', { min: 1, max: 50, int: true });
     const feeGuard = numVal('plan-feeguard', '持有期硬保护', { min: 0, max: 365, int: true });
-    const attack = numVal('plan-attack', '进攻档比例', { min: 10, max: 120 }) / 100;
-    const neutral = numVal('plan-neutral', '中性档比例', { min: 10, max: 120 }) / 100;
-    const defense = numVal('plan-defense', '防守档比例', { min: 10, max: 120 }) / 100;
     const riskTrade = numVal('plan-risk-trade', '单笔风险上限', { min: 0.01, max: 5 }) / 100;
     const riskDay = numVal('plan-risk-day', '单日风险上限', { min: 0.01, max: 20 }) / 100;
-    const maxFund = numVal('plan-maxfund', '单基金上限', { min: 1, max: 100 });
+    const coreMaxFund = numVal('plan-coremaxfund', '核心单只上限', { min: 1, max: 100 });
+    const satMaxFund = numVal('plan-satmaxfund', '卫星单只上限', { min: 1, max: 100 });
+    const top2Max = numVal('plan-top2max', '前二大合计上限', { min: 1, max: 100 });
+    const riskContrib = numVal('plan-riskcontrib', '单只风险贡献上限', { min: 1, max: 100 });
     const maxCluster = numVal('plan-maxcluster', '簇群上限', { min: 1, max: 100 });
+    const stopCooldown = numVal('plan-stopcooldown', '止损/止盈冷静期', { min: 0, max: 60, int: true });
+    const rebCooldown = numVal('plan-rebcooldown', '再平衡卖出冷静期', { min: 0, max: 60, int: true });
     if (riskDay < riskTrade) throw new Error('单日风险上限不能小于单笔风险上限');
-    if (maxCluster < maxFund) throw new Error('簇群上限不能小于单基金上限');
     pushRollback('修改规则与目标');
-    plan.cash = Q.round2(cash); plan.minCashReserve = Q.round2(minCash); plan.dailyBuyPct = Q.round2(dailyBuy); plan.band = band; plan.minDiff = minDiff; plan.minTrade = minTrade; plan.minRedeemAmount = minRedeem; plan.maxOrders = maxOrders;
-    plan.feeGuardDays = feeGuard; plan.attackRatio = attack; plan.neutralRatio = neutral; plan.defenseRatio = defense;
+    const prevCash = Q.num(plan.cash) || 0;
+    const prevMode = plan.batchMode;
+    const prevDays = plan.batchFixedDays;
+    plan.configVersion = 4;
+    plan.cash = Q.round2(cash); plan.minCashReserve = Q.round2(minCash);
+    if (Math.abs(cash - prevCash) > 0.001 || !plan.cashUpdatedAt) plan.cashUpdatedAt = L.todayStr();
+    plan.cashMode = cashMode;
+    plan.cashRatioAttack = crAttack; plan.cashRatioNeutral = crNeutral; plan.cashRatioDefense = crDefense;
+    plan.attackRatio = Q.round4(1 - crAttack); plan.neutralRatio = Q.round4(1 - crNeutral); plan.defenseRatio = Q.round4(1 - crDefense);
+    plan.batchMode = batchMode; plan.batchFixedDays = batchDays;
+    if (prevMode !== batchMode || prevDays !== batchDays) { plan.batchStartDate = ''; plan.batchPlannedDays = 0; }
+    plan.band = band; plan.coreBand = coreBand; plan.minDiff = minDiff; plan.minTrade = minTrade; plan.minRedeemAmount = minRedeem; plan.maxOrders = maxOrders;
+    plan.feeGuardDays = feeGuard;
     plan.defenseNoBuy = checkedVal('plan-defense-nobuy'); plan.enableShortTerm = checkedVal('plan-short'); plan.takeProfitEnabled = checkedVal('plan-takeprofit');
-    plan.riskPerTradePct = riskTrade; plan.maxDailyRiskPct = riskDay; plan.maxFundPct = maxFund; plan.maxClusterPct = maxCluster;
+    plan.riskPerTradePct = riskTrade; plan.maxDailyRiskPct = riskDay;
+    plan.coreMaxFundPct = coreMaxFund; plan.satMaxFundPct = satMaxFund; plan.top2MaxPct = top2Max; plan.riskContribMaxPct = riskContrib; plan.maxClusterPct = maxCluster;
+    plan.maxFundPct = coreMaxFund;
+    plan.stopCooldownDays = stopCooldown; plan.rebalanceCooldownDays = rebCooldown;
     const extraRaw = strVal('plan-extra-holidays');
     const extraList = extraRaw ? extraRaw.split(/[,，;；\s]+/).map(function (x) { return x.trim(); }).filter(function (x) { return /^\d{4}-\d{2}-\d{2}$/.test(x); }) : [];
     state.data.config.customHolidays = extraList;
@@ -3444,12 +3479,13 @@
     const prevTargets = {};
     (plan.targets || []).forEach(function (t) { if (t && t.code) prevTargets[String(t.code)] = t; });
     plan.targets = weights.map(function (w) {
-      // 保留 benchmark 及其他桌面端字段，避免 Android 保存规则时洗掉（v1.3.9 同步兼容）。
+      // 保留 benchmark 及其他桌面端字段（同步兼容）。
       const t = Object.assign({}, prevTargets[String(w.code)] || {}, { code: w.code, weight: Q.round2(w.weight) });
       if (w.strategyType) t.strategyType = w.strategyType; else delete t.strategyType;
       return t;
     });
     plan.isDefault = false;
+    L.normalizePlan(plan);
     savePlanCfg();
     closeSheet(); recomputePlan(); renderAll(false);
     toast('规则与目标已保存，操作单已重算');

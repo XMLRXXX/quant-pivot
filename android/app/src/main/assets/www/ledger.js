@@ -169,18 +169,100 @@
   }
   function normalizePlan(p) {
     p = p && typeof p === 'object' ? p : {};
+    const clamp01 = function (v) { return Math.max(0, Math.min(1, v)); };
+    const fin = function (v) { return typeof v === 'number' && isFinite(v); };
+    // ---- v1.4.0 / 桌面 v4.0：PlanStore.NormalizeConfig 同口径 ----
+    const hadConfigVersion = p.configVersion !== undefined && p.configVersion !== null;
+    const hadBatchMode = p.batchMode !== undefined && p.batchMode !== null && String(p.batchMode).trim() !== '';
+    let cv = num(p.configVersion);
+    if (!hadConfigVersion || cv < 4) {
+      // 旧 attackRatio/neutralRatio/defenseRatio 是“权益比例”，等价换算为目标现金比例
+      const oldA = num(p.attackRatio) > 0 ? num(p.attackRatio) : 1.0;
+      const oldN = num(p.neutralRatio) > 0 ? num(p.neutralRatio) : 0.85;
+      const oldD = num(p.defenseRatio) > 0 ? num(p.defenseRatio) : 0.70;
+      p.cashRatioAttack = clamp01(1.0 - oldA);
+      p.cashRatioNeutral = clamp01(1.0 - oldN);
+      p.cashRatioDefense = clamp01(1.0 - oldD);
+      p.configVersion = 4;
+    } else {
+      p.configVersion = cv;
+    }
+    let cm = String(p.cashMode == null ? '' : p.cashMode).trim().toLowerCase();
+    p.cashMode = cm === 'auto' ? 'auto' : 'custom';
+    ['cashRatioAttack', 'cashRatioNeutral', 'cashRatioDefense'].forEach(function (k, i) {
+      const dft = [0.10, 0.20, 0.35][i];
+      const raw = p[k];
+      if (raw === undefined || raw === null || raw === '' || !isFinite(Number(raw)) || Number(raw) < 0 || Number(raw) > 1) p[k] = dft;
+      else p[k] = Number(raw);
+    });
+    // 旧字段回写为权益比例，兼容同步/旧界面读取
+    p.attackRatio = 1.0 - p.cashRatioAttack;
+    p.neutralRatio = 1.0 - p.cashRatioNeutral;
+    p.defenseRatio = 1.0 - p.cashRatioDefense;
+    p.cash = Math.max(0, num(p.cash) || 0);
+    p.minCashReserve = Math.max(0, fin(num(p.minCashReserve)) ? num(p.minCashReserve) : 0);
+    const dbb = num(p.dailyBuyPct);
+    p.dailyBuyPct = (isFinite(dbb) && dbb > 0 && dbb <= 100) ? dbb : 33;
+    let bm = String(p.batchMode == null ? '' : p.batchMode).trim().toLowerCase();
+    if (!hadBatchMode) {
+      // 旧 plan.json 无 batchMode：33% → 固定 3 天；100% → 一次性
+      if (p.dailyBuyPct >= 99.5) { bm = 'once'; p.batchFixedDays = 1; }
+      else { bm = 'fixed'; p.batchFixedDays = Math.max(1, Math.min(10, Math.round(100 / Math.max(1, p.dailyBuyPct)))); }
+    } else if (bm !== 'auto' && bm !== 'fixed' && bm !== 'once') bm = 'auto';
+    p.batchMode = bm;
+    if (!(num(p.batchFixedDays) > 0)) p.batchFixedDays = Math.max(1, Math.min(10, Math.round(100 / Math.max(1, p.dailyBuyPct))));
+    p.batchFixedDays = Math.max(1, Math.min(10, Math.round(num(p.batchFixedDays))));
+    const bpd = num(p.batchPlannedDays);
+    p.batchPlannedDays = (bpd >= 0 && bpd <= 10) ? Math.round(bpd) : 0;
+    if (p.batchStartDate && !/^\d{4}-\d{2}-\d{2}$/.test(String(p.batchStartDate))) delete p.batchStartDate;
+    if (p.batchStartDate == null) p.batchStartDate = '';
+    p.minRedeemAmount = Math.max(0, num(p.minRedeemAmount) || 1);
+    p.minTrade = fin(num(p.minTrade)) && num(p.minTrade) > 0 ? num(p.minTrade) : 100;
+    p.minDiff = fin(num(p.minDiff)) ? num(p.minDiff) : 200;
+    p.maxOrders = Math.max(1, Math.round(num(p.maxOrders) || 4));
+    p.feeGuardDays = Math.max(0, Math.round(num(p.feeGuardDays) || 0));
+    p.band = fin(num(p.band)) && num(p.band) > 0 ? num(p.band) : 3;
+    p.coreBand = fin(num(p.coreBand)) && num(p.coreBand) > 0 ? num(p.coreBand) : 5;
+    p.maxClusterPct = fin(num(p.maxClusterPct)) && num(p.maxClusterPct) > 0 ? num(p.maxClusterPct) : 35;
+    p.coreMaxFundPct = fin(num(p.coreMaxFundPct)) && num(p.coreMaxFundPct) > 0 ? num(p.coreMaxFundPct) : 40;
+    p.satMaxFundPct = fin(num(p.satMaxFundPct)) && num(p.satMaxFundPct) > 0 ? num(p.satMaxFundPct) : 20;
+    p.top2MaxPct = fin(num(p.top2MaxPct)) && num(p.top2MaxPct) > 0 ? num(p.top2MaxPct) : 60;
+    p.riskContribMaxPct = fin(num(p.riskContribMaxPct)) && num(p.riskContribMaxPct) > 0 ? num(p.riskContribMaxPct) : 35;
+    p.coreMinPct = fin(num(p.coreMinPct)) && num(p.coreMinPct) > 0 ? num(p.coreMinPct) : 50;
+    p.coreMaxPct = fin(num(p.coreMaxPct)) && num(p.coreMaxPct) > 0 ? num(p.coreMaxPct) : 60;
+    p.satMinPct = fin(num(p.satMinPct)) && num(p.satMinPct) > 0 ? num(p.satMinPct) : 40;
+    p.satMaxPct = fin(num(p.satMaxPct)) && num(p.satMaxPct) > 0 ? num(p.satMaxPct) : 50;
+    p.stopCooldownDays = fin(num(p.stopCooldownDays)) && num(p.stopCooldownDays) >= 0 ? Math.round(num(p.stopCooldownDays)) : 5;
+    p.rebalanceCooldownDays = fin(num(p.rebalanceCooldownDays)) && num(p.rebalanceCooldownDays) >= 0 ? Math.round(num(p.rebalanceCooldownDays)) : 2;
+    if (!(fin(num(p.maxFundPct)) && num(p.maxFundPct) > 0)) p.maxFundPct = p.coreMaxFundPct;
+    p.riskPerTradePct = fin(num(p.riskPerTradePct)) && num(p.riskPerTradePct) > 0 ? num(p.riskPerTradePct) : 0.0075;
+    p.maxDailyRiskPct = fin(num(p.maxDailyRiskPct)) && num(p.maxDailyRiskPct) > 0 ? num(p.maxDailyRiskPct) : 0.02;
+    p.trailingDrawdownPct = fin(num(p.trailingDrawdownPct)) && num(p.trailingDrawdownPct) > 0 ? num(p.trailingDrawdownPct) : 8.0;
+    p.dailyLossLimitPct = fin(num(p.dailyLossLimitPct)) && num(p.dailyLossLimitPct) > 0 ? num(p.dailyLossLimitPct) : 0.02;
+    p.weeklyLossLimitPct = fin(num(p.weeklyLossLimitPct)) && num(p.weeklyLossLimitPct) > 0 ? num(p.weeklyLossLimitPct) : 0.05;
+    p.monthlyLossLimitPct = fin(num(p.monthlyLossLimitPct)) && num(p.monthlyLossLimitPct) > 0 ? num(p.monthlyLossLimitPct) : 0.10;
+    p.cashStaleDays = fin(num(p.cashStaleDays)) && num(p.cashStaleDays) > 0 ? Math.round(num(p.cashStaleDays)) : 15;
+    if (p.cashUpdatedAt == null) p.cashUpdatedAt = '';
+    const validBand = function (b) { return b === '进攻' || b === '中性' || b === '防守'; };
+    if (!validBand(p.stableBand)) p.stableBand = '';
+    if (!validBand(p.pendingBand)) { p.pendingBand = ''; p.pendingBandDays = 0; p.pendingBandDate = ''; }
+    if (p.pendingBandDate == null) p.pendingBandDate = '';
+    p.pendingBandDays = Math.max(0, Math.round(num(p.pendingBandDays) || 0));
+    if (p.stableBand === '') { p.pendingBand = ''; p.pendingBandDays = 0; p.pendingBandDate = ''; }
+    p.rebalanceSellStart = (p.rebalanceSellStart && typeof p.rebalanceSellStart === 'object' && !Array.isArray(p.rebalanceSellStart)) ? Object.assign({}, p.rebalanceSellStart) : {};
+    p.defenseNoBuy = p.defenseNoBuy !== false;
+    p.takeProfitEnabled = p.takeProfitEnabled !== false;
+    p.enableShortTerm = p.enableShortTerm !== false;
+    p.isDefault = p.isDefault !== false;
     if (!Array.isArray(p.targets)) p.targets = [];
     p.targets = p.targets.filter(function (t) { return t && t.code; }).map(function (t) {
       // 保留 benchmark 及桌面端未来新增的目标字段（v1.3.9 同步兼容）。
       const x = withExtras(t, { code: String(t.code), weight: num(t.weight) });
-      if (t.strategyType) x.strategyType = String(t.strategyType);
+      if (t.strategyType) x.strategyType = String(t.strategyType); else if (x.strategyType == null) x.strategyType = '';
+      if (x.benchmark == null) x.benchmark = '';
       if (t.demoSeed === true) x.demoSeed = true;
       return x;
     });
-    p.minCashReserve = Math.max(0, num(p.minCashReserve) || 0);
-    p.minRedeemAmount = Math.max(0, num(p.minRedeemAmount) || 1);
-    const dbb = num(p.dailyBuyPct);
-    p.dailyBuyPct = (isFinite(dbb) && dbb > 0 && dbb <= 100) ? dbb : 33;
     const hist = [];
     const seen = {};
     if (Array.isArray(p.assetHistory)) {
@@ -199,7 +281,6 @@
     }
     p.takeProfitDone = tp;
     if (p.circuitBreakerUntil && !/^\d{4}-\d{2}-\d{2}$/.test(String(p.circuitBreakerUntil))) delete p.circuitBreakerUntil;
-    if (p.batchStartDate && !/^\d{4}-\d{2}-\d{2}$/.test(String(p.batchStartDate))) delete p.batchStartDate;
     // 独立定投模块：计划与执行记录独立存放于 plan.json，不混入每日再平衡操作单
     p.dcaPlans = (Array.isArray(p.dcaPlans) ? p.dcaPlans : []).filter(function (x) { return x && x.code && num(x.amount) > 0; }).map(function (x) {
       const d = Math.max(1, Math.min(28, Math.round(num(x.day) || 1)));
@@ -483,12 +564,20 @@
   }
   function blankPlan() {
     return {
-      cash: 0, band: 3, minDiff: 200, minTrade: 100, minRedeemAmount: 1, maxOrders: 4, enableShortTerm: true, feeGuardDays: 0,
-      attackRatio: 1, neutralRatio: 0.85, defenseRatio: 0.7, defenseNoBuy: true, takeProfitEnabled: true,
-      riskPerTradePct: 0.0075, maxDailyRiskPct: 0.02, maxFundPct: 25, maxClusterPct: 35,
-      dailyLossLimitPct: 0.02, weeklyLossLimitPct: 0.05, monthlyLossLimitPct: 0.10,
-      minCashReserve: 0, dailyBuyPct: 33, assetHistory: [], takeProfitDone: {},
-      targets: [], isDefault: true, dcaPlans: [], dcaRuns: [], batchStartDate: ''
+      configVersion: 4, cash: 0, minCashReserve: 0, cashMode: 'custom',
+      cashRatioAttack: 0.10, cashRatioNeutral: 0.20, cashRatioDefense: 0.35,
+      attackRatio: 0.90, neutralRatio: 0.80, defenseRatio: 0.65,
+      batchMode: 'auto', batchFixedDays: 3, batchPlannedDays: 0, batchStartDate: '', dailyBuyPct: 33,
+      band: 3, coreBand: 5, minDiff: 200, minTrade: 100, minRedeemAmount: 1, maxOrders: 4, enableShortTerm: true, feeGuardDays: 0,
+      defenseNoBuy: true, takeProfitEnabled: true,
+      riskPerTradePct: 0.0075, maxDailyRiskPct: 0.02, maxFundPct: 40, maxClusterPct: 35,
+      coreMaxFundPct: 40, satMaxFundPct: 20, top2MaxPct: 60, riskContribMaxPct: 35,
+      coreMinPct: 50, coreMaxPct: 60, satMinPct: 40, satMaxPct: 50,
+      stopCooldownDays: 5, rebalanceCooldownDays: 2,
+      stableBand: '', pendingBand: '', pendingBandDays: 0, pendingBandDate: '', rebalanceSellStart: {},
+      trailingDrawdownPct: 8, dailyLossLimitPct: 0.02, weeklyLossLimitPct: 0.05, monthlyLossLimitPct: 0.10,
+      cashUpdatedAt: '', cashStaleDays: 15, assetHistory: [], takeProfitDone: {},
+      targets: [], isDefault: true, dcaPlans: [], dcaRuns: []
     };
   }
   function blankData() {
