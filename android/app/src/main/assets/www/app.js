@@ -4,7 +4,8 @@
   const Q = window.QP;
   const L = window.QPLedger;
   const Bridge = Q.getBridge();
-  const APP_VERSION = '1.3.8';
+  const APP_VERSION = '1.3.9';
+  const SYNC_SCHEMA_VERSION = 1; // v1.3.9 起：与桌面 v4.3 联调时透传未知字段；v4.0 规则内核在 v1.4.0 对齐
 
   const S = function (inner) {
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
@@ -1289,9 +1290,12 @@
   function renderAction() {
     const pr = state.planResult;
     if (!pr) return '<div class="stack"><section class="card"><div class="empty-state"><div class="empty-icon">' + ICONS.action + '</div>等待行情与账本数据…<br><span class="faint">请先刷新行情</span></div></section></div>';
+    const deskRuleWarn = planHasDesktopV4(state.data.plan)
+      ? '<section class="card notice-card"><div class="notice-row warn"><i class="nd"></i><span class="notice-text">已保留桌面 v4.x 规则字段；当前 v' + Q.esc(APP_VERSION) + ' 仍按旧口径复算，操作单请以桌面端为准（v1.4.0 对齐）。</span></div></section>'
+      : '';
     if (!pr.ok) {
       const noHoldings = !((state.data.config || {}).holdings || []).length;
-      return '<div class="stack">' +
+      return '<div class="stack">' + deskRuleWarn +
         '<section class="card"><div class="empty-state"><div class="empty-icon">' + ICONS.action + '</div><b>' + Q.esc(pr.error || '暂时无法生成操作单') + '</b><br><span class="faint">' + (noHoldings ? '先添加持仓并设置现金与目标权重。' : '请检查可用现金、目标权重与行情快照后重试。') + '</span>' +
         '<div class="sheet-actions">' + (noHoldings ? '<button class="btn btn-primary" data-action="add-holding">＋ 添加持仓</button>' : '') + '<button class="btn btn-soft" data-action="open-plan-settings">规则与目标</button><button class="btn btn-ghost" data-action="refresh">刷新行情</button></div></div></section>' +
         '<div class="fineprint">操作单仅作个人研究与决策参考，不构成投资建议。</div></div>';
@@ -1316,6 +1320,7 @@
       : '';
     const logCount = orders.filter(function (o) { return !!orderLogOf(o); }).length;
     return '<div class="stack">' +
+      deskRuleWarn +
       '<section class="card plan-hero">' +
         '<div class="plan-head"><div><h2>今日操作单</h2><div class="plan-date">' + Q.esc(pr.date) + ' · 规则 v' + Q.esc(pr.ruleVersion) + ' · ' + Q.esc(String(pr.generatedAt || '').slice(11, 19)) + '</div></div>' +
         '<div class="plan-tags"><span class="pill ' + bandClsV + '"><i class="dot"></i>' + Q.esc(pr.band) + '档</span><span class="pill ' + dCls + '">数据 ' + Q.esc(pr.dataStatus) + '</span></div></div>' +
@@ -2372,6 +2377,7 @@
         '</select></div></div>';
     }).join('');
     const html =
+      (planHasDesktopV4(plan) ? '<div class="warn-box" style="margin:0 0 10px">已同步桌面 v4.x 规则字段；v' + Q.esc(APP_VERSION) + ' 暂不计算新的现金档位/自动分批规则，操作单请以桌面为准。此页的档位比例仍为旧版字段，建议 v1.4.0 后再统一修改。</div>' : '') +
       '<div class="form-section"><div class="form-section-title">现金与目标权重</div>' +
         fld('可用现金（元）', 'plan-cash', Q.num(plan.cash).toFixed(2), 'inputmode="decimal"') +
         fld('最低保留现金（元，默认 0）', 'plan-mincash', Q.num(plan.minCashReserve).toFixed(2), 'inputmode="decimal"') +
@@ -2456,9 +2462,16 @@
   }
   function buildSyncState() {
     return {
-      appVersion: APP_VERSION, exportedAt: new Date().toISOString(),
+      appVersion: APP_VERSION, syncSchemaVersion: SYNC_SCHEMA_VERSION, exportedAt: new Date().toISOString(),
       config: state.data.config, portfolio: state.data.portfolio, plan: state.data.plan, watchlist: state.data.watchlist
     };
+  }
+  // 桌面 v4.0+ 的现金独立仓位/自动分批/新风控字段会在同步时原样保留，但 v1.3.9 的操作单引擎仍是旧口径（v3.7.2 对齐）。
+  function planHasDesktopV4(plan) {
+    plan = plan || state.data.plan || {};
+    if (Number(plan.configVersion) >= 4) return true;
+    return plan.cashMode !== undefined || plan.cashRatioAttack !== undefined || plan.cashRatioNeutral !== undefined ||
+      plan.cashRatioDefense !== undefined || plan.batchMode !== undefined || plan.coreBand !== undefined || plan.stableBand !== undefined;
   }
   function startSyncTicker() {
     if (syncTicker) return;
@@ -2530,6 +2543,7 @@
           '<div class="sync-row"><span class="k">本机账本</span><span class="v">' + (state.data.config.holdings || []).length + ' 只持仓 · ' + flowCount(state.data.portfolio) + ' 条流水</span></div>' +
           '<div class="sync-row"><span class="k">同步时间</span><span class="v">' + Q.esc(fmtLocalTime(sy.appliedAt || Date.now())) + '</span></div>' +
           '<div class="sync-row"><span class="k">已留回滚点</span><span class="v">设置 → 撤销最近一次修改</span></div></div>' +
+          (planHasDesktopV4(state.data.plan) ? '<div class="warn-box">已保留桌面 v4.x 规则字段；当前 Android v' + Q.esc(APP_VERSION) + ' 仍按旧口径复算操作单，买卖建议请以桌面端为准（v1.4.0 对齐）。</div>' : '') +
           '<div class="card-note note-top">仅同步账本、目标、规则与自选，不含 API Key；外观与刷新偏好各自保留。</div>' +
           '<div class="sheet-actions"><button class="btn btn-primary" data-action="close-sheet">完成</button></div>'
       };
@@ -3427,9 +3441,12 @@
     Q.setExtraHolidays(extraList);
     if (extraRaw && extraList.length !== extraRaw.split(/[,，;；\s]+/).filter(Boolean).length) toast('部分休市日格式无效，已忽略（需 YYYY-MM-DD）');
     saveConfig();
+    const prevTargets = {};
+    (plan.targets || []).forEach(function (t) { if (t && t.code) prevTargets[String(t.code)] = t; });
     plan.targets = weights.map(function (w) {
-      const t = { code: w.code, weight: Q.round2(w.weight) };
-      if (w.strategyType) t.strategyType = w.strategyType;
+      // 保留 benchmark 及其他桌面端字段，避免 Android 保存规则时洗掉（v1.3.9 同步兼容）。
+      const t = Object.assign({}, prevTargets[String(w.code)] || {}, { code: w.code, weight: Q.round2(w.weight) });
+      if (w.strategyType) t.strategyType = w.strategyType; else delete t.strategyType;
       return t;
     });
     plan.isDefault = false;

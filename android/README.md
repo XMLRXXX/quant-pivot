@@ -1,4 +1,4 @@
-# 枢机 QuantPivot · Android 端 v1.3.8
+# 枢机 QuantPivot · Android 端 v1.3.9
 
 独立运行的安卓 WebView 基金账本与决策台：总览、行情、持仓、操作、研究、设置六个 Tab；持仓、期初快照、流水、目标权重、操作单规则、现金与自选均保存在手机本机（`localStorage` 键前缀 `qp_file_`），只计算、不自动下单。
 
@@ -26,6 +26,14 @@ bash tools/build_apk.sh
 
 输出：`build/QuantPivot-Android-<versionName>.apk`。请使用自己的签名 keystore；不要将 keystore、密码或真实持仓提交到仓库。
 
+
+## v1.3.9 桌面 v4.3.0 对齐阶段 0：同步字段兼容
+
+- **未知字段透传**：账本、持仓、目标、定投、自选归一化时保留未识别字段；`plan.targets` 保留 `benchmark`，同步桌面 v4.x 的 `cashMode`、`cashRatio*`、`batchMode`、`coreBand` 等字段不再被旧版 Android 洗掉。
+- **规则差异提示**：检测到桌面 v4.x 规则字段时，同步完成页、操作页与规则设置页明确提示「当前仍按旧口径复算，操作单以桌面端为准」，规则设置页保存目标权重时保留已有目标扩展字段。
+- **同步契约**：同步数据新增 `syncSchemaVersion=1`（Android 侧声明）；与桌面 v4.3.0 的同步协议保持 `{appVersion, config, portfolio, plan, watchlist}` 向后兼容，不改变局域网配对与覆盖/合并流程。
+- **对齐规格与共享样例**：`docs/android-desktop-v4.3.0-alignment.md` 记录完整字段清单、分阶段路线与验收口径；`tests/` 提供可重复运行的字段保留/同步契约测试。
+- 版本：`versionCode=24` / `versionName=1.3.9`；规则内核仍对齐桌面 v3.7.2，v4.0 现金/分批交易内核在 v1.4.0 对齐。本版只做兼容与透传，不把新字段当作已生效规则。
 
 ## v1.3.8 全盘账本与操作单口径修正
 

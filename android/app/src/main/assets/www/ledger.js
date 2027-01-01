@@ -5,6 +5,12 @@
   'use strict';
   const Q = global.QP || {};
   function num(v) { const n = Number(v); return Number.isFinite(n) ? n : 0; }
+  // 同步兼容（v1.3.9）：归一化时保留未来/桌面端新增字段，避免旧版 Android 把 v4.x plan 或持仓扩展字段洗掉。
+  // 已知字段由各 normalize* 重新覆盖为规范值；未识别字段原样透传。
+  function withExtras(src, x) {
+    if (!src || typeof src !== 'object') return x;
+    return Object.assign({}, src, x);
+  }
   function numOrUnknown(v, def) { if (v === undefined || v === null || v === '') return def; const n = Number(v); return Number.isFinite(n) ? n : def; }
   function toTimeMs(v, date) {
     if (typeof v === 'number' && Number.isFinite(v)) return v > 1e15 ? Math.floor((v - 621355968000000000) / 10000) : v;
@@ -77,7 +83,7 @@
     return x;
   }
   function normalizeHolding(h) {
-    const x = {
+    const x = withExtras(h, {
       code: String(h.code || '').trim(), name: String(h.name || ''), group: String(h.group || ''),
       amount: num(h.amount), holdingProfit: num(h.holdingProfit), yesterdayPnl: num(h.yesterdayPnl),
       etfCode: String(h.etfCode || '').trim(), lookthroughCode: String(h.lookthroughCode || '').trim(),
@@ -85,7 +91,7 @@
       valuationType: String(h.valuationType || ''), valuationBoard: String(h.valuationBoard || ''),
       valuationName: String(h.valuationName || ''), proxyCode: String(h.proxyCode || '').trim(),
       proxyLabel: String(h.proxyLabel || '')
-    };
+    });
     applyFundMeta(x, h);
     if (h.demoSeed === true) x.demoSeed = true;
     return inferValuation(x);
@@ -107,7 +113,7 @@
     return cfg;
   }
   function normalizeFund(f) {
-    const x = {
+    const x = withExtras(f, {
       code: String(f.code || '').trim(), name: String(f.name || ''), group: String(f.group || ''),
       etfCode: String(f.etfCode || '').trim(), lookthroughCode: String(f.lookthroughCode || '').trim(),
       etfName: String(f.etfName || ''), indexName: String(f.indexName || ''),
@@ -115,7 +121,7 @@
       valuationName: String(f.valuationName || ''), proxyCode: String(f.proxyCode || '').trim(),
       proxyLabel: String(f.proxyLabel || ''),
       archived: !!f.archived, addedDate: String(f.addedDate || '')
-    };
+    });
     applyFundMeta(x, f);
     if (f.demoSeed === true) x.demoSeed = true;
     return x;
@@ -129,11 +135,11 @@
     if (!Array.isArray(p.migrations)) p.migrations = [];
     p.funds = p.funds.filter(function (f) { return f && f.code; }).map(normalizeFund);
     p.openings = p.openings.filter(function (o) { return o && o.code; }).map(function (o) {
-      const x = {
+      const x = withExtras(o, {
         code: String(o.code), amount: num(o.amount), holdingProfit: num(o.holdingProfit), yesterdayPnl: num(o.yesterdayPnl),
         date: String(o.date || p.openingDate || ''), note: String(o.note || ''),
         snapshot: o.snapshot === true || String(o.note || '').indexOf('期初快照') >= 0
-      };
+      });
       if (o.demoSeed === true) x.demoSeed = true;
       return x;
     });
@@ -149,11 +155,11 @@
       let status = String(t.status == null || t.status === '' ? 'confirmed' : t.status).trim().toLowerCase();
       // 未知状态保留原值，不静默当成 confirmed 计入持仓（仅空值默认 confirmed）
       if (!status) status = 'confirmed';
-      const x = {
+      const x = withExtras(t, {
         id: String(t.id || uid('tr')), date: String(t.date || ''), code: String(t.code), type: type,
         amount: num(t.amount), profit: num(t.profit), note: String(t.note || ''), createdAt: toTimeMs(t.createdAt, t.date),
         confirmDate: String(t.confirmDate || ''), status: status, fee: num(t.fee)
-      };
+      });
       if (t.yesterdayPnl !== undefined && t.yesterdayPnl !== null && t.yesterdayPnl !== '') x.yesterdayPnl = num(t.yesterdayPnl);
       if (t.dcaPlanId) x.dcaPlanId = String(t.dcaPlanId);
       if (t.dcaPeriod) x.dcaPeriod = String(t.dcaPeriod);
@@ -165,7 +171,8 @@
     p = p && typeof p === 'object' ? p : {};
     if (!Array.isArray(p.targets)) p.targets = [];
     p.targets = p.targets.filter(function (t) { return t && t.code; }).map(function (t) {
-      const x = { code: String(t.code), weight: num(t.weight) };
+      // 保留 benchmark 及桌面端未来新增的目标字段（v1.3.9 同步兼容）。
+      const x = withExtras(t, { code: String(t.code), weight: num(t.weight) });
       if (t.strategyType) x.strategyType = String(t.strategyType);
       if (t.demoSeed === true) x.demoSeed = true;
       return x;
@@ -196,26 +203,26 @@
     // 独立定投模块：计划与执行记录独立存放于 plan.json，不混入每日再平衡操作单
     p.dcaPlans = (Array.isArray(p.dcaPlans) ? p.dcaPlans : []).filter(function (x) { return x && x.code && num(x.amount) > 0; }).map(function (x) {
       const d = Math.max(1, Math.min(28, Math.round(num(x.day) || 1)));
-      return {
+      return withExtras(x, {
         id: String(x.id || uid('dca')), code: String(x.code), name: String(x.name || x.code),
         amount: Math.round(num(x.amount) * 100) / 100, day: d,
         startDate: /^\d{4}-\d{2}-\d{2}$/.test(String(x.startDate || '')) ? String(x.startDate) : todayStr(),
         enabled: x.enabled !== false, note: String(x.note || ''), createdAt: toTimeMs(x.createdAt, x.startDate)
-      };
+      });
     });
     p.dcaRuns = (Array.isArray(p.dcaRuns) ? p.dcaRuns : []).filter(function (x) { return x && x.planId; }).map(function (x) {
-      return {
+      return withExtras(x, {
         id: String(x.id || uid('dcar')), planId: String(x.planId), period: String(x.period || ''),
         date: String(x.date || ''), amount: num(x.amount), nav: Math.max(0, num(x.nav)),
         shares: Math.max(0, num(x.shares)), tradeId: String(x.tradeId || ''), note: String(x.note || '')
-      };
+      });
     });
     return p;
   }
   function normalizeWatchlist(w) {
     if (!Array.isArray(w)) return [];
     return w.filter(function (x) { return x && x.code && x.market; }).map(function (x) {
-      return { code: String(x.code), name: String(x.name || x.code), market: String(x.market).toLowerCase(), kind: String(x.kind || 'stock'), typeLabel: String(x.typeLabel || '') };
+      return withExtras(x, { code: String(x.code), name: String(x.name || x.code), market: String(x.market).toLowerCase(), kind: String(x.kind || 'stock'), typeLabel: String(x.typeLabel || '') });
     });
   }
   // 演示账本与真实持仓隔离（v1.2.3 全盘清理）：

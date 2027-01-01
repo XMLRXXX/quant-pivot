@@ -1,0 +1,151 @@
+{
+  "appVersion": "desktop-4.3.0",
+  "exportedAt": "2027-01-02 10:00:00",
+  "syncSchemaVersion": 1,
+  "config": {
+    "newsBias": 0,
+    "targetAmount": 0,
+    "refreshSec": 60,
+    "theme": "system",
+    "customHolidays": ["2027-01-04"],
+    "holdings": [
+      {
+        "code": "999901", "name": "测试宽基A", "group": "核心", "amount": 12345.67,
+        "holdingProfit": 123.45, "yesterdayPnl": 6.78, "etfCode": "510300",
+        "lookthroughCode": "510300", "etfName": "测试沪深300ETF", "indexName": "沪深300",
+        "valuationType": "etf", "valuationBoard": "", "valuationName": "",
+        "proxyCode": "", "proxyLabel": "", "fundType": "index", "shareClass": "A",
+        "qdii": false, "buyFeeRate": 0.0012, "redeemLt7": 0.015, "redeemLt30": 0.005,
+        "redeemLt180": 0.001, "redeemGe180": 0, "minBuyAmount": 10, "maxDailyBuy": 0,
+        "minRedeemAmount": 0, "lockDays": 0, "confirmDays": 0, "purchasePaused": false,
+        "redeemPaused": false, "exchangeTraded": false, "salesServiceRate": -1,
+        "feeAuto": true, "feeSourceNote": "fixture", "annLimit": false, "annApproxLimit": false,
+        "annUpdatedAt": "", "annDate": "", "annTitle": "", "annCode": "", "annNote": "",
+        "giantRedemptionDate": "", "futureHoldingField": {"keep": true}
+      }
+    ],
+    "futureConfigField": "keep-config"
+  },
+  "portfolio": {
+    "version": 2,
+    "openingDate": "2026-12-01",
+    "migrations": [],
+    "futurePortfolioField": {"keep": true},
+    "funds": [
+      {
+        "code": "999901", "name": "测试宽基A", "group": "核心", "etfCode": "510300",
+        "lookthroughCode": "510300", "etfName": "测试沪深300ETF", "indexName": "沪深300",
+        "archived": false, "addedDate": "2026-12-01", "valuationType": "etf",
+        "valuationBoard": "", "valuationName": "", "proxyCode": "", "proxyLabel": "",
+        "fundType": "index", "shareClass": "A", "qdii": false, "buyFeeRate": 0.0012,
+        "redeemLt7": 0.015, "redeemLt30": 0.005, "redeemLt180": 0.001, "redeemGe180": 0,
+        "minBuyAmount": 10, "maxDailyBuy": 0, "minRedeemAmount": 0, "lockDays": 0,
+        "confirmDays": 0, "purchasePaused": false, "redeemPaused": false,
+        "exchangeTraded": false, "salesServiceRate": -1, "feeAuto": true,
+        "feeSourceNote": "fixture", "annLimit": false, "annApproxLimit": false,
+        "annUpdatedAt": "", "annDate": "", "annTitle": "", "annCode": "", "annNote": "",
+        "giantRedemptionDate": "", "futureFundField": [1, 2, 3]
+      }
+    ],
+    "openings": [
+      {
+        "code": "999901", "amount": 10000, "holdingProfit": 50, "yesterdayPnl": 1.5,
+        "date": "2026-12-01", "note": "期初快照", "snapshot": true,
+        "futureOpeningField": "keep-opening"
+      }
+    ],
+    "trades": [
+      {
+        "id": "tr-fixture-1", "date": "2026-12-15", "code": "999901", "type": "buy",
+        "amount": 2000, "profit": 0, "confirmDate": "2026-12-16", "status": "confirmed",
+        "fee": 2.4, "note": "fixture buy", "createdAt": 1797273600000,
+        "futureTradeField": "keep-trade"
+      }
+    ]
+  },
+  "plan": {
+    "configVersion": 4,
+    "cash": 12345.67,
+    "minCashReserve": 1000,
+    "cashMode": "custom",
+    "cashRatioAttack": 0.1,
+    "cashRatioNeutral": 0.2,
+    "cashRatioDefense": 0.35,
+    "attackRatio": 0.9,
+    "neutralRatio": 0.8,
+    "defenseRatio": 0.65,
+    "batchMode": "fixed",
+    "batchFixedDays": 2,
+    "dailyBuyPct": 50,
+    "batchPlannedDays": 2,
+    "batchStartDate": "2027-01-04",
+    "assetHistory": [
+      {"date": "2026-12-31", "totalAssets": 25000.5},
+      {"date": "2027-01-01", "totalAssets": 25345.67}
+    ],
+    "takeProfitDone": {"999901": 1},
+    "band": 3,
+    "coreBand": 5,
+    "minDiff": 200,
+    "minTrade": 100,
+    "minRedeemAmount": 1,
+    "maxOrders": 4,
+    "enableShortTerm": true,
+    "feeGuardDays": 0,
+    "targets": [
+      {
+        "code": "999901", "weight": 50, "strategyType": "core", "benchmark": "沪深300",
+        "futureTargetField": "keep-target"
+      }
+    ],
+    "isDefault": false,
+    "riskPerTradePct": 0.0075,
+    "maxDailyRiskPct": 0.02,
+    "maxFundPct": 40,
+    "maxClusterPct": 35,
+    "coreMaxFundPct": 40,
+    "satMaxFundPct": 20,
+    "top2MaxPct": 60,
+    "riskContribMaxPct": 35,
+    "coreMinPct": 50,
+    "coreMaxPct": 60,
+    "satMinPct": 40,
+    "satMaxPct": 50,
+    "stopCooldownDays": 5,
+    "rebalanceCooldownDays": 2,
+    "stableBand": "中性",
+    "pendingBand": "",
+    "pendingBandDays": 0,
+    "pendingBandDate": "",
+    "rebalanceSellStart": {"999901": "2027-01-02"},
+    "defenseNoBuy": true,
+    "takeProfitEnabled": true,
+    "trailingDrawdownPct": 0.08,
+    "dailyLossLimitPct": 0.02,
+    "weeklyLossLimitPct": 0.05,
+    "monthlyLossLimitPct": 0.1,
+    "cashUpdatedAt": "2027-01-02 09:50:00",
+    "cashStaleDays": 7,
+    "dcaPlans": [
+      {
+        "id": "dca-fixture-1", "code": "999901", "name": "测试宽基A", "amount": 500,
+        "day": 5, "startDate": "2027-01-05", "enabled": true, "note": "fixture",
+        "createdAt": 1798900000000, "futureDcaField": "keep-dca"
+      }
+    ],
+    "dcaRuns": [
+      {
+        "id": "dcar-fixture-1", "planId": "dca-fixture-1", "period": "2027-01",
+        "date": "2027-01-05", "amount": 500, "nav": 1.2345, "shares": 405.02,
+        "tradeId": "tr-fixture-1", "note": "fixture", "futureDcaRunField": "keep-run"
+      }
+    ],
+    "futurePlanField": {"nested": ["keep", 2, true]}
+  },
+  "watchlist": [
+    {
+      "code": "510300", "name": "测试沪深300ETF", "market": "sh", "kind": "etf",
+      "typeLabel": "ETF", "futureWatchField": "keep-watch"
+    }
+  ]
+}
