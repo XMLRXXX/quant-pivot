@@ -4,8 +4,8 @@
   const Q = window.QP;
   const L = window.QPLedger;
   const Bridge = Q.getBridge();
-  const APP_VERSION = '1.4.0';
-  const SYNC_SCHEMA_VERSION = 1; // 与桌面 v4.3 相同的同步负载结构；Android v1.4.0 起操作单规则升级为 v4.0（现金独立仓位）
+  const APP_VERSION = '1.4.1';
+  const SYNC_SCHEMA_VERSION = 1; // 与桌面 v4.4 相同的同步负载结构（新增只读 researchSnapshot 透传，向后兼容）；Android v1.4.1 起展示桌面研究快照
 
   const S = function (inner) {
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
@@ -41,7 +41,7 @@
     market: { label: '行情', title: '行情', subtitle: 'A股 · ETF · 场外基金 · 美股' },
     holdings: { label: '持仓', title: '持仓', subtitle: '场外基金 · 本机账本' },
     action: { label: '操作', title: '操作', subtitle: '今日操作单 · 规则复算' },
-    research: { label: '研究', title: '研究', subtitle: '信号中心 · 策略回测 · 复盘 · 资讯' },
+    research: { label: '研究', title: '研究', subtitle: '信号 · 回测 · 复盘 · 资讯 · 桌面研究' },
     settings: { label: '设置', title: '设置', subtitle: '账本 · 规则 · 数据 · 关于' }
   };
   const DEFAULT_BT_TARGET = { market: 'sh', code: '000300', name: '沪深300', kind: 'index', typeLabel: '指数' };
@@ -68,7 +68,7 @@
     refreshError: '',
     snapshot: null,
     planResult: null,
-    data: { config: null, portfolio: null, plan: null, watchlist: [], researchPool: null },
+    data: { config: null, portfolio: null, plan: null, watchlist: [], researchPool: null, researchSnapshot: null },
     lastFetchAt: 0,
     fromCache: false,
     usQuotes: {},
@@ -157,12 +157,14 @@
     state.data.plan = normalizePlan(state.data.plan);
     state.data.watchlist = normalizeWatchlist(state.data.watchlist);
     if (Array.isArray(state.data.researchPool)) state.data.researchPool = normalizeResearchPool(state.data.researchPool);
+    if (!state.data.researchSnapshot || typeof state.data.researchSnapshot !== 'object' || !state.data.researchSnapshot.schemaVersion) state.data.researchSnapshot = null;
   }
   function saveConfig() { writeLocalJson('config.json', state.data.config); }
   function savePortfolio() { writeLocalJson('portfolio.json', state.data.portfolio); }
   function savePlanCfg() { writeLocalJson('plan.json', state.data.plan); }
   function saveWatchlist() { writeLocalJson('watchlist.json', state.data.watchlist); }
   function saveResearchPool() { writeLocalJson('research_pool.json', state.data.researchPool || []); }
+  function saveResearchSnapshot() { if (state.data.researchSnapshot) writeLocalJson('research_snapshot.json', state.data.researchSnapshot); }
   function saveAllData() { saveConfig(); savePortfolio(); savePlanCfg(); saveWatchlist(); }
 
   // ---- 回测自定义设置（标的 / K线根数 / 手续费 / 样本切分），仅保存在本机 ----
@@ -1483,7 +1485,7 @@
 
   function renderResearch() {
     const R = state.research;
-    const modes = [['signals', '信号'], ['backtest', '回测'], ['review', '复盘'], ['news', '资讯']];
+    const modes = [['signals', '信号'], ['backtest', '回测'], ['review', '复盘'], ['news', '资讯'], ['snapshot', '桌面']];
     const seg = '<div class="segmented research-seg" role="group" aria-label="研究模块">' + modes.map(function (m) {
       return '<button class="' + (R.mode === m[0] ? 'active' : '') + '" data-action="research-mode" data-mode="' + m[0] + '" aria-pressed="' + (R.mode === m[0]) + '">' + m[1] + '</button>';
     }).join('') + '</div>';
@@ -1491,8 +1493,132 @@
     if (R.mode === 'signals') body = renderSignals();
     else if (R.mode === 'backtest') body = renderBacktest();
     else if (R.mode === 'review') body = renderReview();
+    else if (R.mode === 'snapshot') body = renderDeskSnapshot();
     else body = renderNews();
     return '<div class="stack">' + seg + body + '</div>';
+  }
+
+  // ---------------- v1.4.1 桌面研究快照（只读展示，不参与本机操作单/策略计算） ----------------
+  function snapN(v, d) { return Q.finite(v) ? Number(v).toFixed(d == null ? 2 : d) : '—'; }
+  function snapSigned(v, d) { return Q.finite(v) ? (v > 0 ? '+' : '') + Number(v).toFixed(d == null ? 2 : d) : '—'; }
+  function snapPct(v, d) { return Q.finite(v) ? (v > 0 ? '+' : '') + Number(v).toFixed(d == null ? 2 : d) + '%' : '—'; }
+  function snapDd(v, d) { return Q.finite(v) ? '-' + Math.abs(Number(v)).toFixed(d == null ? 2 : d) + '%' : '—'; }
+  function snapRow(k, v) { return '<div class="rule-row"><div class="rule-k">' + k + '</div><div class="rule-v">' + v + '</div></div>'; }
+  function snapBlock(title, sub, inner) {
+    return '<section class="card"><div class="card-title-row"><div><h3 class="card-title">' + title + '</h3>' + (sub ? '<span class="card-note">' + sub + '</span>' : '') + '</div></div>' + inner + '</section>';
+  }
+  function renderDeskSnapshot() {
+    const sn = state.data && state.data.researchSnapshot;
+    let head = '<section class="card"><div class="card-title-row"><div><h3 class="card-title">桌面研究快照</h3><span class="card-note">只读展示 · 不参与本机操作单/策略计算</span></div></div>';
+    if (!sn || typeof sn !== 'object') {
+      return head + '<div class="empty-state"><div class="empty-icon">' + ICONS.research + '</div>尚未同步桌面研究快照<br><span class="faint">在桌面端「因子中心 → 更新体检」生成后，执行「设置 → 与桌面同步」；Android 仅阅读，不改权重与操作单</span></div></section>';
+    }
+    const pf = sn.portfolio || {};
+    const fw = sn.forward || {};
+    const lb = sn.lockbox || {};
+    head += snapRow('生成时间', Q.esc(sn.generatedAt || '—')) +
+      snapRow('版本 / 规则', Q.esc((sn.appVersion || '—') + ' · ' + (sn.ruleVersion || '—'))) +
+      snapRow('研究池 / 样本', Q.esc(String(sn.universeLoaded == null ? '—' : sn.universeLoaded) + '/' + String(sn.universeTotal == null ? '—' : sn.universeTotal) + ' 只 · ' + String(sn.symbols == null ? '—' : sn.symbols) + ' 标的 · ' + String(sn.tradingDays == null ? '—' : sn.tradingDays) + ' 日')) +
+      snapRow('因子证据门槛', Q.esc(String(sn.passedCount == null ? '—' : sn.passedCount) + '/' + String(sn.factorCount == null ? '—' : sn.factorCount) + ' 通过（仅候选/观察，不改权重）')) +
+      snapRow('PBO / 试验登记', Q.esc(snapN(sn.pbo == null ? null : sn.pbo * 100, 1) + '% · ' + String(sn.trialCount == null ? '—' : sn.trialCount) + ' 次')) +
+      '<div class="card-note note-top">' + Q.esc((sn.notes && sn.notes[0]) || '缺失数据不补造；纸面模拟前向验证通过前，新因子/策略不进入正式操作单。') + '</div></section>';
+
+    // 组合级回测
+    let pfHtml = '';
+    if (!pf.ok) pfHtml = '<div class="empty-state">组合回测未运行：' + Q.esc(pf.error || '无数据') + '</div>';
+    else {
+      pfHtml = '<div class="snap-metrics">' +
+        snapMetric('总收益', snapPct(pf.totalReturn, 2), Q.clsOf(pf.totalReturn)) +
+        snapMetric('年化', snapPct(pf.annReturn, 2), Q.clsOf(pf.annReturn)) +
+        snapMetric('最大回撤', snapDd(pf.maxDrawdown, 2), 'neg') +
+        snapMetric('Sharpe / Sortino', snapN(pf.sharpe, 2) + ' / ' + snapN(pf.sortino, 2), '') +
+        snapMetric('Calmar', snapN(pf.calmar, 2), '') +
+        snapMetric('费用拖累', snapN(pf.totalFeePct, 2) + '%', '') +
+        '</div>' +
+        snapRow('区间 / 交易日', Q.esc((pf.startDate || '—') + ' ~ ' + (pf.endDate || '—') + ' · ' + String(pf.days || 0) + ' 日')) +
+        snapRow('交易 / 再平衡', Q.esc(String(pf.trades || 0) + ' 笔 · 再平衡 ' + String(pf.rebalanceCount || 0) + ' · 止损 ' + String(pf.stopLossCount || 0) + ' · 止盈 ' + String(pf.takeProfitCount || 0))) +
+        snapRow('换手 / 目标现金', Q.esc(snapN(pf.turnoverMultiple, 2) + '× · ' + snapN(pf.cashRatioTarget == null ? null : pf.cashRatioTarget * 100, 1) + '%')) +
+        ((pf.notes && pf.notes.length) ? '<div class="card-note note-top">' + pf.notes.map(function (x) { return Q.esc(x); }).join('<br>') + '</div>' : '') +
+        ((pf.missingAssets && pf.missingAssets.length) ? '<div class="warn-box note-top">缺失：' + pf.missingAssets.map(function (x) { return Q.esc(x); }).join('；') + '</div>' : '');
+    }
+    let html = head + snapBlock('组合级回测', '按 plan.json 关键规则近似 · 只读', pfHtml);
+
+    // 策略稳健性
+    const ma = sn.multiAsset || [];
+    let maHtml = '';
+    if (!ma.length) maHtml = '<div class="empty-state">无多资产回测结果</div>';
+    else {
+      const okRows = ma.filter(function (r) { return r && r.ok; });
+      const badRows = ma.filter(function (r) { return r && !r.ok; });
+      maHtml = '<div class="snap-list">' + okRows.map(function (r) {
+        return '<div class="snap-row"><div class="snap-row-head"><b>' + Q.esc(r.name || '') + '</b><span class="pill small neutral">' + Q.esc(r.strategy || '') + '</span><span class="pill small ' + (r.excessReturn > 0 ? 'pass' : 'fail') + '">超额 ' + snapPct(r.excessReturn, 2) + '</span></div>' +
+          '<div class="snap-row-nums"><span>总 ' + snapPct(r.totalReturn, 2) + '</span><span>回撤 ' + snapDd(r.maxDrawdown, 2) + '</span><span>Sharpe ' + snapN(r.sharpe, 2) + '</span><span>Sortino ' + snapN(r.sortino, 2) + '</span><span>Calmar ' + snapN(r.calmar, 2) + '</span><span>胜率 ' + (Q.finite(r.winRate) ? snapN(r.winRate, 0) + '%' : '—') + '</span><span>盈亏比 ' + snapN(r.profitLossRatio, 2) + '</span><span>1年超额胜率 ' + (Q.finite(r.rolling1yExcessWinRate) ? snapN(r.rolling1yExcessWinRate, 0) + '%' : '—') + '</span></div></div>';
+      }).join('') + '</div>';
+      if (badRows.length) maHtml += '<div class="card-note note-top">数据缺失（未纳入、不补造）：' + badRows.map(function (r) { return Q.esc((r.name || '') + ' · ' + (r.strategy || '') + '：' + (r.error || '不可得')); }).join('；') + '</div>';
+      if (sn.missingAssets && sn.missingAssets.length) maHtml += '<div class="warn-box note-top">核心资产缺失：' + sn.missingAssets.map(function (x) { return Q.esc(x); }).join('；') + '</div>';
+    }
+    html += snapBlock('多资产策略回测', '3 策略 × 7 大核心资产 · 固定参数', maHtml);
+
+    // 压力 + 过拟合
+    let ovHtml = snapRow('费用压力（×0.5/1.0/1.5/2.0）', Q.esc([snapPct(sn.stressReturnHalfFee, 2), snapPct(sn.stressReturnBaseFee, 2), snapPct(sn.stressReturnOneHalfFee, 2), snapPct(sn.stressReturnDoubleFee, 2)].join(' / '))) +
+      snapRow('PBO（CSCV）', Q.esc(snapN(sn.pbo == null ? null : sn.pbo * 100, 1) + '% · 组合 ' + String(sn.pboCombos || 0) + ' · 候选 ' + String(sn.pboStrategies || 0) + ' 个 · 试验 ' + String(sn.trialCount || 0) + ' 次'));
+    const dsr = sn.dsr || [], pl = sn.plateau || [], wf = sn.walkForward || [];
+    if (dsr.length) ovHtml += '<div class="snap-subtitle">DSR / bootstrap</div>' + dsr.map(function (d) {
+      return '<div class="snap-row"><div class="snap-row-head"><b>' + Q.esc(d.strategy || '') + '</b><span class="pill small neutral">DSR ' + (Q.finite(d.dsr) ? snapN(d.dsr * 100, 1) + '%' : '—') + '</span><span class="pill small neutral">Sha ' + snapN(d.sharpe, 2) + '</span></div>' +
+        '<div class="snap-row-nums"><span>年化 95%：' + snapPct(d.annLow, 1) + ' ~ ' + snapPct(d.annHigh, 1) + '</span><span>Sharpe 95%：' + snapN(d.sharpeLow, 2) + ' ~ ' + snapN(d.sharpeHigh, 2) + '</span></div></div>';
+    }).join('');
+    if (pl.length) ovHtml += '<div class="snap-subtitle">参数高原</div>' + pl.map(function (p) {
+      return snapRow(Q.esc(p.strategy || ''), Q.esc(String(p.goodConfigs || 0) + '/' + String(p.configs || 0) + ' 邻域跑赢（' + (Q.finite(p.goodRatio) ? snapN(p.goodRatio * 100, 1) : '—') + '%）· 超额中位 ' + snapPct(p.medianExcess, 2)));
+    }).join('');
+    if (wf.length) ovHtml += '<div class="snap-subtitle">Walk-Forward（4 段）</div>' + wf.map(function (w) {
+      return '<div class="snap-row"><div class="snap-row-head"><b>' + Q.esc(w.strategy || '') + '</b><span class="pill small ' + (w.passed ? 'pass' : 'warn') + '">' + (w.passed ? '通过初筛' : '仅观察') + '</span></div>' +
+        '<div class="snap-row-nums"><span>rolling 中位/最差 ' + snapPct(w.rollingMedianExcess, 2) + ' / ' + snapPct(w.rollingWorstExcess, 2) + '（正 ' + String(w.rollingPositive || 0) + '/失败 ' + String(w.rollingFailed || 0) + '）</span><span>anchored ' + snapPct(w.anchoredMedianExcess, 2) + ' / ' + snapPct(w.anchoredWorstExcess, 2) + '</span><span>稳健分 ' + snapPct(w.robustScore, 2) + '</span></div></div>';
+    }).join('');
+    html += snapBlock('压力测试 / 过拟合体检', 'PBO · DSR · 参数高原 · Walk-Forward', ovHtml);
+
+    // 锁箱与因子门槛
+    let lockHtml = snapRow('锁箱状态', '<span class="pill small ' + (lb.invalidated ? 'fail' : (lb.status ? 'info' : 'neutral')) + '">' + Q.esc(lb.status || '未运行') + '</span> ' + (lb.id ? Q.esc(lb.id) : '')) +
+      (lb.message ? '<div class="card-note note-top">' + Q.esc(lb.message) + '</div>' : '') +
+      (lb.resultSummary ? '<div class="card-note">' + Q.esc(lb.resultSummary) + '</div>' : '');
+    html += snapBlock('锁箱验证', '固定留出只跑一次 · 规则冻结', lockHtml);
+    const decs = sn.factorDecisions || [];
+    let decHtml = decs.length ? '<div class="snap-list">' + decs.map(function (d) {
+      return '<div class="snap-row"><div class="snap-row-head"><b>' + Q.esc(d.factorId || '') + '</b><span class="pill small ' + (d.passed ? 'pass' : 'warn') + '">' + (d.passed ? '候选' : '观察') + '</span>' + (d.cluster ? '<span class="pill small neutral">' + Q.esc(d.cluster) + '</span>' : '') + '</div>' +
+        '<div class="snap-row-nums"><span>20日IC ' + snapSigned(d.rankIC20, 3) + '</span><span>NW t ' + snapSigned(d.nwT20, 2) + '</span><span>FDR q ' + snapN(d.fdrQ20, 3) + '</span><span>OOS ' + snapSigned(d.oosIC20, 3) + '</span><span>覆盖 ' + (Q.finite(d.coverage20) ? snapN(d.coverage20 * 100, 0) + '%' : '—') + '</span><span>单调 ' + snapSigned(d.monotonicity20, 2) + '</span><span>成本后多空 ' + snapSigned(d.costSpread20, 2) + '</span><span>增量IC ' + snapSigned(d.residualIC, 3) + '</span></div>' +
+        '<div class="snap-row-note">' + Q.esc(d.reason || '') + '</div></div>';
+    }).join('') + '</div>' : '<div class="empty-state">无因子门槛结果</div>';
+    html += snapBlock('因子证据门槛', '未过门槛只观察，不改评分权重', decHtml);
+
+    // 前向验证
+    let fwHtml = snapRow('纸面模拟', '<span class="pill small ' + (fw.gatePassed ? 'pass' : 'warn') + '">' + (fw.gatePassed ? '前向闸门通过' : '样本不足/未通过') + '</span>') +
+      snapRow('区间 / 样本', Q.esc((fw.startDate || '—') + ' ~ ' + (fw.endDate || '—') + ' · ' + snapN(fw.weeks, 1) + ' 周 · 平仓 ' + String(fw.closedTrades || 0) + ' 笔')) +
+      snapRow('触发率 / 胜率', Q.esc(snapN(fw.triggerRatePct, 1) + '% · ' + (Q.finite(fw.winRate) ? snapN(fw.winRate, 1) + '%' : '—'))) +
+      snapRow('费用 / 回撤偏差', Q.esc(snapN(fw.feePct, 2) + '% · ' + (Q.finite(fw.drawdownDeviationPct) ? snapSigned(fw.drawdownDeviationPct, 1) + 'pp' : '—'))) +
+      (fw.sampleNote ? '<div class="card-note note-top">' + Q.esc(fw.sampleNote) + '</div>' : '') +
+      (fw.gateNote ? '<div class="card-note">' + Q.esc(fw.gateNote) + '</div>' : '');
+    html += snapBlock('纸面模拟前向验证', '只读统计 data/paper · 不自动调权', fwHtml);
+
+    // 归因 + 失效 + 晋升
+    const at = sn.attribution || [], fl = sn.failures || [], pm = sn.promotions || [];
+    let atHtml = '';
+    if (at.length) atHtml += '<div class="snap-subtitle">操作单 / 目标配置归因</div>' + at.map(function (a) {
+      return '<div class="snap-row"><div class="snap-row-head"><b>' + Q.esc(a.name || '') + '</b><span class="row-code">' + Q.esc(a.code || '') + '</span><span class="pill small neutral">' + Q.esc(a.side || '') + '</span><span class="pill small neutral">' + (Q.finite(a.weightPct) ? snapN(a.weightPct, 1) + '%' : '—') + '</span></div>' +
+        '<div class="snap-row-nums"><span>' + Q.esc(a.topFactors || '—') + '</span></div>' +
+        ((a.failedFactors || a.note) ? '<div class="snap-row-note">' + Q.esc((a.failedFactors ? '失效/未过门槛：' + a.failedFactors + ' · ' : '') + (a.note || '')) + '</div>' : '') + '</div>';
+    }).join('') + '';
+    if (fl.length) atHtml += '<div class="snap-subtitle">近期失效记录</div><div class="snap-row-note">' + fl.map(function (x) { return Q.esc(x); }).join('<br>') + '</div>';
+    if (pm.length) atHtml += '<div class="snap-subtitle">因子晋升状态</div>' + pm.map(function (it) {
+      return '<div class="snap-row"><div class="snap-row-head"><b>' + Q.esc(it.factorId || '') + '</b><span class="pill small ' + (it.state === 'active' ? 'pass' : 'info') + '">' + Q.esc(promoLabel(it.state)) + '</span><span class="pill small neutral">证据' + (it.evidencePassed ? '通过' : '未过') + ' · 前向' + (it.forwardGatePassed ? '通过' : '未通过') + '</span></div></div>';
+    }).join('') + '<div class="card-note note-top">状态变更须在桌面「因子中心 → 晋升管理」人工确认；手机端只读，不提供调权入口。</div>';
+    if (!atHtml) atHtml = '<div class="empty-state">尚无归因、失效或晋升记录</div>';
+    html += snapBlock('前向归因与生命周期', '只读 · 人工确认才能晋升', atHtml);
+    return html;
+  }
+  function snapMetric(k, v, cls) {
+    return '<div class="snap-metric"><div class="snap-metric-v ' + (cls || '') + '">' + Q.esc(String(v == null ? '—' : v)) + '</div><div class="snap-metric-k">' + Q.esc(k) + '</div></div>';
+  }
+  function promoLabel(st) {
+    return st === 'candidate' ? '候选' : (st === 'observing' ? '观察' : (st === 'probation' ? '试用' : (st === 'active' ? '启用' : (st === 'retired' ? '退役' : String(st || '—')))));
   }
 
   function renderSignals() {
@@ -2482,10 +2608,12 @@
     return !!(sy.info && !sy.done && !sy.stopped && sy.expiresAt && sy.expiresAt > Date.now());
   }
   function buildSyncState() {
-    return {
+    const out = {
       appVersion: APP_VERSION, syncSchemaVersion: SYNC_SCHEMA_VERSION, exportedAt: new Date().toISOString(),
       config: state.data.config, portfolio: state.data.portfolio, plan: state.data.plan, watchlist: state.data.watchlist
     };
+    if (state.data.researchSnapshot && typeof state.data.researchSnapshot === 'object') out.researchSnapshot = state.data.researchSnapshot;
+    return out;
   }
   function startSyncTicker() {
     if (syncTicker) return;
@@ -2557,7 +2685,7 @@
           '<div class="sync-row"><span class="k">本机账本</span><span class="v">' + (state.data.config.holdings || []).length + ' 只持仓 · ' + flowCount(state.data.portfolio) + ' 条流水</span></div>' +
           '<div class="sync-row"><span class="k">同步时间</span><span class="v">' + Q.esc(fmtLocalTime(sy.appliedAt || Date.now())) + '</span></div>' +
           '<div class="sync-row"><span class="k">已留回滚点</span><span class="v">设置 → 撤销最近一次修改</span></div></div>' +
-          '<div class="card-note note-top">仅同步账本、目标、规则与自选，不含 API Key；外观与刷新偏好各自保留。</div>' +
+          '<div class="card-note note-top">同步账本、目标、规则、自选与桌面只读研究快照，不含 API Key；外观与刷新偏好各自保留。</div>' +
           '<div class="sheet-actions"><button class="btn btn-primary" data-action="close-sheet">完成</button></div>'
       };
     }
@@ -2603,6 +2731,10 @@
         if (d.config.holdingsBaseDate) state.data.config.holdingsBaseDate = d.config.holdingsBaseDate;
       }
       state.data.config = normalizeConfig(state.data.config);
+      if (d.researchSnapshot && typeof d.researchSnapshot === 'object' && d.researchSnapshot.schemaVersion) {
+        state.data.researchSnapshot = JSON.parse(JSON.stringify(d.researchSnapshot));
+        writeLocalJson('research_snapshot.json', state.data.researchSnapshot);
+      }
       const syncClean = L.sanitizeDemoData(state.data);
       L.ensureLedger(state.data);
       L.recalculate(state.data);
@@ -3055,7 +3187,7 @@
       app: 'QuantPivot Android', format: 'qp-android-backup', version: APP_VERSION,
       exportedAt: new Date().toISOString(),
       config: state.data.config, portfolio: state.data.portfolio, plan: state.data.plan, watchlist: state.data.watchlist,
-      researchPool: state.data.researchPool || []
+      researchPool: state.data.researchPool || [], researchSnapshot: state.data.researchSnapshot || null
     };
     const content = JSON.stringify(payload, null, 2);
     try {
@@ -3084,6 +3216,10 @@
       if (hasPortfolio) state.data.portfolio = normalizePortfolio(j.portfolio);
       if (j.plan) state.data.plan = normalizePlan(j.plan);
       if (Array.isArray(j.watchlist)) state.data.watchlist = normalizeWatchlist(j.watchlist);
+      if (j.researchSnapshot && typeof j.researchSnapshot === 'object' && j.researchSnapshot.schemaVersion) {
+        state.data.researchSnapshot = JSON.parse(JSON.stringify(j.researchSnapshot));
+        writeLocalJson('research_snapshot.json', state.data.researchSnapshot);
+      }
       if (!hasPortfolio) {
         // 兼容 P0 只读版备份：仅有 config.holdings，没有账本 → 自动迁移为期初快照
         state.data.portfolio = L.blankData().portfolio;
@@ -3109,8 +3245,9 @@
   function clearLedger() {
     closeSheet();
     pushRollback('清空账本');
-    state.data = L.blankData(); state.data.researchPool = [];
-    saveAllData(); saveResearchPool(); applyTheme();
+    const keepSnap = state.data.researchSnapshot || null;
+    state.data = L.blankData(); state.data.researchPool = []; state.data.researchSnapshot = keepSnap;
+    saveAllData(); saveResearchPool(); saveResearchSnapshot(); applyTheme();
     if (state.snapshot) { rebaseSnapshot(); } else { state.snapshot = null; state.lastFetchAt = 0; }
     recomputePlan(); state.tab = 'holdings'; state.holdView = 'holdings'; renderAll(true);
     toast('账本已清空，可点「添加持仓」开始建账');
@@ -3542,7 +3679,8 @@
   }
   function onboardBlank() {
     closeSheet();
-    state.data = L.blankData(); state.data.researchPool = []; L.recalculate(state.data); saveAllData(); saveResearchPool(); applyTheme();
+    const keepSnap2 = state.data.researchSnapshot || null;
+    state.data = L.blankData(); state.data.researchPool = []; state.data.researchSnapshot = keepSnap2; L.recalculate(state.data); saveAllData(); saveResearchPool(); saveResearchSnapshot(); applyTheme();
     state.needsOnboarding = false; state.loaded = true; state.snapshot = null; state.lastFetchAt = 0;
     state.tab = 'holdings'; state.holdView = 'holdings';
     recomputePlan(); renderAll(true);
@@ -3614,7 +3752,7 @@
     }
     if (action === 'research-mode') {
       const m = el.getAttribute('data-mode');
-      if (['signals', 'backtest', 'review', 'news'].indexOf(m) >= 0) { state.research.mode = m; renderAll(false); ensureResearch(); }
+      if (['signals', 'backtest', 'review', 'news', 'snapshot'].indexOf(m) >= 0) { state.research.mode = m; renderAll(false); ensureResearch(); }
       return true;
     }
     if (action === 'research-scan') { startSignalScan(); return true; }
@@ -4060,12 +4198,14 @@
       const localPlan = readLocalJson('plan.json');
       const localWatchlist = readLocalJson('watchlist.json');
       const localPool = readLocalJson('research_pool.json');
+      const localResearchSnap = readLocalJson('research_snapshot.json');
       state.data = {
         config: normalizeConfig(localConfig || blank.config),
         portfolio: normalizePortfolio(localPortfolio || blank.portfolio),
         plan: normalizePlan(localPlan || blank.plan),
         watchlist: normalizeWatchlist(localWatchlist || blank.watchlist),
-        researchPool: Array.isArray(localPool) ? normalizeResearchPool(localPool) : null
+        researchPool: Array.isArray(localPool) ? normalizeResearchPool(localPool) : null,
+        researchSnapshot: (localResearchSnap && typeof localResearchSnap === 'object' && localResearchSnap.schemaVersion) ? localResearchSnap : null
       };
       normalizeData();
       const bootClean = L.sanitizeDemoData(state.data);

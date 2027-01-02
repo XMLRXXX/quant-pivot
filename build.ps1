@@ -45,7 +45,9 @@ $sources = @(
     (Join-Path $root 'src\QuantPivotV43Factors.cs'),
     (Join-Path $root 'src\QuantPivotV43Sentiment.cs'),
     (Join-Path $root 'src\QuantPivotV43Monitor.cs'),
-    (Join-Path $root 'src\QuantPivotV43SelfTest.cs')
+    (Join-Path $root 'src\QuantPivotV43SelfTest.cs'),
+    (Join-Path $root 'src\QuantPivotV44Research.cs'),
+    (Join-Path $root 'src\QuantPivotV44SelfTest.cs')
 )
 $icon = Join-Path $root 'assets\app_icon.ico'
 $dist = Join-Path $root 'dist'

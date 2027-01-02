@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* 枢机 QuantPivot Android v1.4.0 — 同步字段兼容回归测试（零依赖，Node 18+）
+/* 枢机 QuantPivot Android v1.4.1 — 同步字段兼容回归测试（零依赖，Node 18+）
  * 运行：cd android && node tests/test_sync_compat.js
  */
 'use strict';
@@ -77,11 +77,28 @@ check('watchlist 归一化保留扩展字段', () => {
   assert.strictEqual(w[0].market, 'sh');
 });
 
-check('同步负载声明 syncSchemaVersion 与 v1.4.0 版本号', () => {
-  assert.ok(/const APP_VERSION = '1\.4\.0';/.test(appSrc), 'APP_VERSION 不是 1.4.0');
+check('同步负载声明 syncSchemaVersion 与 v1.4.1 版本号', () => {
+  assert.ok(/const APP_VERSION = '1\.4\.1';/.test(appSrc), 'APP_VERSION 不是 1.4.1');
   assert.ok(/const SYNC_SCHEMA_VERSION = 1;/.test(appSrc), '缺少 SYNC_SCHEMA_VERSION');
   assert.ok(/appVersion: APP_VERSION, syncSchemaVersion: SYNC_SCHEMA_VERSION/.test(appSrc), 'buildSyncState 未携带 syncSchemaVersion');
   assert.ok(/renderPlanSettingsForm/.test(appSrc) && /cashRatioAttack/.test(appSrc), '规则设置页缺少 v4 现金比例字段');
+});
+
+check('v1.4.1 研究快照只读透传（同步负载/本地文件/展示模式）', () => {
+  assert.ok(/out\.researchSnapshot = state\.data\.researchSnapshot/.test(appSrc), 'buildSyncState 未透传 researchSnapshot');
+  assert.ok(/writeLocalJson\('research_snapshot\.json'/.test(appSrc), '未持久化 research_snapshot.json');
+  assert.ok(/readLocalJson\('research_snapshot\.json'\)/.test(appSrc), '启动未读取 research_snapshot.json');
+  assert.ok(/d\.researchSnapshot && typeof d\.researchSnapshot === 'object' && d\.researchSnapshot\.schemaVersion/.test(appSrc), '__qpSyncApplied 未接收 researchSnapshot');
+  assert.ok(/\['snapshot', '桌面'\]/.test(appSrc) && /function renderDeskSnapshot\(\)/.test(appSrc), '缺桌面研究快照展示 Tab');
+  assert.ok(/只读展示 · 不参与本机操作单\/策略计算/.test(appSrc), '研究快照未标明只读边界');
+  assert.ok(/snapRow\('PBO（CSCV）'/.test(appSrc) && /snapRow\('纸面模拟'/.test(appSrc) && /因子证据门槛/.test(appSrc), '快照缺少稳健性/前向/因子门槛展示');
+});
+
+check('Manifest 与启动页版本号为 v1.4.1 / build 27', () => {
+  const manifest = fs.readFileSync(path.join(root, 'app/src/main/AndroidManifest.xml'), 'utf8');
+  const index = fs.readFileSync(path.join(root, 'app/src/main/assets/www/index.html'), 'utf8');
+  assert.ok(/android:versionCode="27"/.test(manifest) && /android:versionName="1\.4\.1"/.test(manifest), 'Manifest 版本不是 1.4.1/27');
+  assert.ok(/Android 独立版 · v1\.4\.1/.test(index), '启动页版本不是 v1.4.1');
 });
 
 let failed = 0;

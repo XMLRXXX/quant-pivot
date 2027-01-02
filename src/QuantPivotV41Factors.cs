@@ -476,9 +476,13 @@ namespace QuantPivot
         public string date = "";
         public string code = "";
         public string name = "";
+        public string industry = "";
+        public string regime = "";
         public double close = double.NaN;
+        public double beta60 = double.NaN;
+        public double sizeProxy = double.NaN;
         public double[] values = new double[0];
-        public double fwd5 = double.NaN, fwd20 = double.NaN, fwd60 = double.NaN;
+        public double fwd1 = double.NaN, fwd5 = double.NaN, fwd10 = double.NaN, fwd20 = double.NaN, fwd60 = double.NaN;
     }
 
     class QpFactorPanel
@@ -490,6 +494,8 @@ namespace QuantPivot
         public int tradingDays = 0;
         public int filledDays = 0;
         public string source = "";
+        public int universeTotal = 0;
+        public int universeLoaded = 0;
     }
 
     class QpFactorHorizonStat
@@ -512,6 +518,12 @@ namespace QuantPivot
         public double pValue = double.NaN;
         public double fdrQ = double.NaN;
         public bool significant = false;
+        // v4.4 分层单调性 / 滚动 IC / 牛熊震荡分段 / 成本后多空
+        public double q1Ret = double.NaN, q2Ret = double.NaN, q3Ret = double.NaN, q4Ret = double.NaN, q5Ret = double.NaN;
+        public double monotonicity = double.NaN;
+        public double icPositive60 = double.NaN, icPositive120 = double.NaN;
+        public double bullIC = double.NaN, bearIC = double.NaN, rangeIC = double.NaN;
+        public double costSpread = double.NaN;
     }
 
     class QpFactorEvalRow
@@ -530,6 +542,8 @@ namespace QuantPivot
         public int tradingDays = 0;
         public int symbols = 0;
         public int panelRows = 0;
+        public int universeTotal = 0;
+        public int universeLoaded = 0;
         public List<string> notes = new List<string>();
         public List<QpFactorEvalRow> factors = new List<QpFactorEvalRow>();
     }
@@ -562,8 +576,48 @@ namespace QuantPivot
     {
         public static readonly string[] ResearchIds = new string[] { "ret_5", "ret_20", "ret_60", "ma20_bias", "ma60_trend", "rsi_14", "macd_hist_norm", "vol_20", "vol_ratio", "rs_20" };
         public static readonly string[] ResearchNames = new string[] { "5日收益", "20日动量", "60日收益", "MA20乖离", "MA60斜率", "RSI(14)", "MACD柱/价格", "20日年化波动", "量比", "20日超额" };
-        public static readonly int[] Horizons = new int[] { 5, 20, 60 };
+        // v4.4：IC 衰减周期 1/5/10/20/60 日；5 日保持首位兼容旧调用
+        public static readonly int[] Horizons = new int[] { 5, 20, 60, 1, 10 };
         public const int MinCrossSection = 5;
+        public const int MaxPanelSymbols = 60;
+
+        // v4.4 固定 PIT 研究池（54 只宽基/行业/主题 ETF 与指数代理；缓存缺失时明确标注不补造）
+        static readonly string[] UM = new string[] {
+            "sh", "sh", "sh", "sz", "sh", "sh", "sh", "sh", "sz", "sh", "sh", "sh", "sh", "sh", "sh", "sh", "sh", "sz", "sh", "sh", "sh", "sh", "sh", "sh", "sh", "sz", "sh", "sh", "sh", "sh", "sz", "sh", "sh", "sz", "sh", "sh", "sh", "sh", "sh", "sh", "sh", "sh", "sh", "sh", "sh", "sh", "sh", "sz", "sh", "sh", "sh", "sz", "sh", "sz" };
+        static readonly string[] UC = new string[] {
+            "000300","000905","000852","399006","000016","510300","510500","512100","159915","588000","510050","510880",
+            "512880","512800","512000","512010","512170","159928","512690","515030","515790","516160","515880","515000",
+            "512480","159995","512760","515260","512720","512980","159869","512660","512200","159611","515700","516110",
+            "512400","518880","513100","513500","513050","513180","513130","518800","511010","511260","511380","159996",
+            "512580","516970","515210","159985","510180","159941" };
+        static readonly string[] UN = new string[] {
+            "沪深300指数","中证500指数","中证1000指数","创业板指","上证50指数","沪深300ETF","中证500ETF","中证1000ETF","创业板ETF","科创50ETF","上证50ETF","红利ETF",
+            "证券ETF","银行ETF","券商ETF","医药ETF","医疗ETF","消费ETF","酒ETF","新能源车ETF","光伏ETF","新能源ETF","通信ETF","科技ETF",
+            "半导体ETF","芯片ETF","半导体设备ETF","电子ETF","计算机ETF","传媒ETF","游戏ETF","军工ETF","房地产ETF","电力ETF","新能车ETF","汽车ETF",
+            "有色ETF","黄金ETF","纳指100ETF","标普500ETF","中概互联ETF","恒生科技ETF","恒生科技ETF(深)","黄金基金ETF","国债ETF","十年国债ETF","可转债ETF","家电ETF",
+            "环保ETF","基建ETF","钢铁ETF","豆粕ETF","上证180ETF","纳指ETF(深)" };
+        static readonly string[] UCat = new string[] {
+            "宽基","宽基","宽基","宽基","宽基","宽基","宽基","宽基","宽基","宽基","宽基","红利",
+            "金融","金融","金融","医药","医药","消费","消费","新能源","新能源","新能源","科技","科技",
+            "科技","科技","科技","科技","科技","传媒","传媒","军工","地产","电力","新能源","汽车",
+            "周期","贵金属","海外","海外","海外","海外","海外","贵金属","债券","债券","债券","消费",
+            "周期","基建","周期","农业","宽基","新能源" };
+        public static int UniverseCount { get { return UC.Length; } }
+        public static string[] UniverseCodes { get { return (string[])UC.Clone(); } }
+        public static string UniverseName(string market, string code)
+        {
+            for (int i = 0; i < UC.Length; i++) if (UM[i] == market && UC[i] == code) return UN[i];
+            return code;
+        }
+        public static string UniverseCategory(string market, string code)
+        {
+            for (int i = 0; i < UC.Length; i++) if (UM[i] == market && UC[i] == code) return UCat[i];
+            return "其他";
+        }
+        public static void UniverseAt(int i, out string market, out string code, out string name, out string category)
+        {
+            market = UM[i]; code = UC[i]; name = UN[i]; category = UCat[i];
+        }
 
         public static string Dir { get { return Path.Combine(Store.DataRoot, "factors"); } }
         public static string DailyDir { get { return Path.Combine(Dir, "daily"); } }
@@ -616,10 +670,11 @@ namespace QuantPivot
             return ks;
         }
 
-        static QpFactorPanel BuildPanelFromCache()
+        public static QpFactorPanel BuildPanelFromCache()
         {
             QpFactorPanel panel = new QpFactorPanel();
-            panel.source = "本地日K缓存（data\\kline，未复权/前复权沿用缓存，不追补未来数据）";
+            panel.source = "固定 PIT 池日K缓存（data\\kline，最多 " + MaxPanelSymbols + " 只；缺失不补造，未复权/前复权沿用缓存）";
+            panel.universeTotal = UniverseCount;
             KlineSeries bench = null;
             try { bench = LoadDayBars("sh", "000300"); } catch { }
             if (bench == null || !bench.ok || bench.bars == null || bench.bars.Count < 21)
@@ -627,45 +682,49 @@ namespace QuantPivot
                 try { bench = LoadDayBars("sh", "000001"); } catch { }
             }
             Dictionary<string, double> benchMap = QpFactorMath.BuildBenchRet20(bench);
+            Dictionary<string, double> benchDailyRet = new Dictionary<string, double>();
+            Dictionary<string, string> regimeMap = new Dictionary<string, string>();
+            if (bench != null && bench.ok && bench.bars != null && bench.bars.Count > 0)
+            {
+                List<Bar> bb = new List<Bar>();
+                foreach (Bar b in bench.bars) if (b != null && !string.IsNullOrEmpty(b.date) && b.close > 0 && !double.IsNaN(b.close)) bb.Add(b);
+                bb.Sort(delegate(Bar a, Bar b2) { return string.CompareOrdinal(a.date, b2.date); });
+                for (int i = 1; i < bb.Count; i++) benchDailyRet[bb[i].date] = bb[i].close / bb[i - 1].close - 1.0;
+                for (int i = 59; i < bb.Count; i++)
+                {
+                    double s20 = 0, s60 = 0;
+                    for (int k = i - 19; k <= i; k++) s20 += bb[k].close;
+                    for (int k = i - 59; k <= i; k++) s60 += bb[k].close;
+                    double ma20 = s20 / 20.0, ma60 = s60 / 60.0;
+                    string reg = (bb[i].close > ma60 && ma20 > ma60) ? "牛" : ((bb[i].close < ma60 && ma20 < ma60) ? "熊" : "震荡");
+                    regimeMap[bb[i].date] = reg;
+                }
+            }
             List<QpFactorSeries> seriesList = new List<QpFactorSeries>();
+            List<int> uniIndexes = new List<int>();
             try
             {
-                if (Directory.Exists(KlineService.Dir))
+                for (int ui = 0; ui < UC.Length && seriesList.Count < MaxPanelSymbols; ui++)
                 {
-                    string[] files = Directory.GetFiles(KlineService.Dir, "*_day.json");
-                    Array.Sort(files, StringComparer.Ordinal);
-                    HashSet<string> seen = new HashSet<string>();
-                    foreach (string path in files)
-                    {
-                        string fn = Path.GetFileNameWithoutExtension(path);
-                        string[] parts = fn.Split('_');
-                        if (parts.Length < 3) continue;
-                        string market = parts[0].ToLowerInvariant(), code = parts[1];
-                        if (market != "sh" && market != "sz") continue;
-                        if (!IsResearchCode(code)) continue;
-                        if (!seen.Add(market + code)) continue;
-                        KlineSeries ks = null;
-                        try { ks = LoadDayBars(market, code); } catch { }
-                        if (ks == null || !ks.ok || ks.bars == null || ks.bars.Count < 130) continue;
-                        string nm = string.IsNullOrEmpty(ks.name) ? IndexName(market, code) : ks.name;
-                        QpFactorSeries fs = QpFactorSeries.Build(market, code, nm, ks.bars, benchMap);
-                        if (fs.bars.Count < 130) continue;
-                        seriesList.Add(fs);
-                        if (seriesList.Count >= 30) break;
-                    }
+                    string market = UM[ui], code = UC[ui];
+                    if (!IsResearchCode(code)) continue;
+                    KlineSeries ks = null;
+                    try { ks = LoadDayBars(market, code); } catch { }
+                    if (ks == null || !ks.ok || ks.bars == null || ks.bars.Count < 130) continue;
+                    string nm = string.IsNullOrEmpty(ks.name) ? UN[ui] : ks.name;
+                    QpFactorSeries fs = QpFactorSeries.Build(market, code, nm, ks.bars, benchMap);
+                    if (fs.bars.Count < 130) continue;
+                    seriesList.Add(fs); uniIndexes.Add(ui);
                 }
             }
             catch { }
+            panel.universeLoaded = seriesList.Count;
             if (seriesList.Count == 0) return panel;
-            seriesList.Sort(delegate(QpFactorSeries a, QpFactorSeries b)
-            {
-                int c = string.CompareOrdinal(a.market, b.market);
-                return c != 0 ? c : string.CompareOrdinal(a.code, b.code);
-            });
             Dictionary<string, int> dateSet = new Dictionary<string, int>();
             List<Dictionary<string, int>> indexMaps = new List<Dictionary<string, int>>();
-            foreach (QpFactorSeries fs in seriesList)
+            for (int si = 0; si < seriesList.Count; si++)
             {
+                QpFactorSeries fs = seriesList[si];
                 panel.symbols.Add(fs.market + fs.code + " " + fs.name);
                 Dictionary<string, int> map = new Dictionary<string, int>();
                 for (int i = 0; i < fs.dates.Length; i++)
@@ -681,34 +740,82 @@ namespace QuantPivot
             panel.startDate = dates.Count > 0 ? dates[0] : "";
             panel.endDate = dates.Count > 0 ? dates[dates.Count - 1] : "";
             panel.tradingDays = dates.Count;
-            foreach (string date in dates)
+            for (int si = 0; si < seriesList.Count; si++)
             {
-                int dayCount = 0;
-                for (int si = 0; si < seriesList.Count; si++)
+                QpFactorSeries fs = seriesList[si];
+                int ui = uniIndexes[si];
+                int n = fs.bars.Count;
+                double[] beta = new double[n]; double[] size = new double[n];
+                for (int i = 0; i < n; i++) { beta[i] = double.NaN; size[i] = double.NaN; }
+                double[] amountSums = new double[n]; int[] amountCnt = new int[n];
+                for (int i = 0; i < n; i++)
+                {
+                    double a = fs.bars[i].amount;
+                    if (double.IsNaN(a) || a <= 0) a = fs.bars[i].close * (double.IsNaN(fs.bars[i].volume) ? 0 : fs.bars[i].volume);
+                    double sum = a; int cnt = 1;
+                    for (int k = Math.Max(0, i - 19); k < i; k++)
+                    {
+                        double ak = fs.bars[k].amount;
+                        if (double.IsNaN(ak) || ak <= 0) ak = fs.bars[k].close * (double.IsNaN(fs.bars[k].volume) ? 0 : fs.bars[k].volume);
+                        sum += ak; cnt++;
+                    }
+                    if (sum > 0) size[i] = Math.Log(sum / Math.Max(1, cnt) + 1.0);
+                }
+                for (int i = 60; i < n; i++)
+                {
+                    double sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0; int cnt = 0;
+                    for (int k = i - 59; k <= i; k++)
+                    {
+                        if (k <= 0) continue;
+                        double rx = fs.closes[k] / fs.closes[k - 1] - 1.0;
+                        double ry;
+                        if (!benchDailyRet.TryGetValue(fs.dates[k], out ry)) continue;
+                        sx += rx; sy += ry; sxx += rx * rx; syy += ry * ry; sxy += rx * ry; cnt++;
+                    }
+                    if (cnt >= 20)
+                    {
+                        double mx = sx / cnt, my = sy / cnt;
+                        double var = syy - cnt * my * my;
+                        if (var > 1e-12) beta[i] = (sxy - cnt * mx * my) / var;
+                    }
+                }
+                for (int di = 0; di < dates.Count; di++)
                 {
                     int idx;
-                    if (!indexMaps[si].TryGetValue(date, out idx)) continue;
-                    QpFactorSeries fs = seriesList[si];
-                    int n = fs.bars.Count;
+                    if (!indexMaps[si].TryGetValue(dates[di], out idx)) continue;
                     QpFactorPoint pt = new QpFactorPoint();
-                    pt.date = date; pt.code = fs.market + fs.code; pt.name = fs.name;
+                    pt.date = dates[di]; pt.code = fs.market + fs.code; pt.name = fs.name;
+                    pt.industry = UCat[ui];
+                    string reg = "震荡";
+                    regimeMap.TryGetValue(dates[di], out reg); if (string.IsNullOrEmpty(reg)) reg = "震荡";
+                    pt.regime = reg;
                     pt.close = fs.closes[idx];
                     pt.values = new double[ResearchIds.Length];
                     for (int f = 0; f < ResearchIds.Length; f++) pt.values[f] = fs.Value(idx, f);
+                    pt.beta60 = beta[idx]; pt.sizeProxy = size[idx];
+                    if (idx + 1 < n) pt.fwd1 = (fs.closes[idx + 1] / fs.closes[idx] - 1.0) * 100.0;
                     if (idx + 5 < n) pt.fwd5 = (fs.closes[idx + 5] / fs.closes[idx] - 1.0) * 100.0;
+                    if (idx + 10 < n) pt.fwd10 = (fs.closes[idx + 10] / fs.closes[idx] - 1.0) * 100.0;
                     if (idx + 20 < n) pt.fwd20 = (fs.closes[idx + 20] / fs.closes[idx] - 1.0) * 100.0;
                     if (idx + 60 < n) pt.fwd60 = (fs.closes[idx + 60] / fs.closes[idx] - 1.0) * 100.0;
                     panel.points.Add(pt);
-                    dayCount++;
                 }
-                if (dayCount >= MinCrossSection) panel.filledDays++;
             }
+            Dictionary<string, int> dayCount = new Dictionary<string, int>();
+            foreach (QpFactorPoint pt in panel.points)
+            {
+                int prev; dayCount.TryGetValue(pt.date, out prev);
+                dayCount[pt.date] = prev + 1;
+            }
+            foreach (int c in dayCount.Values) if (c >= MinCrossSection) panel.filledDays++;
             return panel;
         }
 
         static double FwdValue(QpFactorPoint p, int horizon)
         {
+            if (horizon == 1) return p.fwd1;
             if (horizon == 5) return p.fwd5;
+            if (horizon == 10) return p.fwd10;
             if (horizon == 20) return p.fwd20;
             if (horizon == 60) return p.fwd60;
             return double.NaN;
@@ -721,6 +828,8 @@ namespace QuantPivot
             QpFactorPanel panel = BuildPanelFromCache();
             QpFactorEvalReport r = EvaluatePanel(panel);
             r.source = panel.source;
+            r.universeTotal = UniverseCount;
+            r.universeLoaded = panel.universeLoaded;
             return r;
         }
 
@@ -728,15 +837,16 @@ namespace QuantPivot
         {
             QpFactorEvalReport r = new QpFactorEvalReport();
             r.generatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
-            r.notes.Add("口径：因子只用当日及以前数据；5/20/60 日前瞻收益仅作评价标签；RankIC=Spearman 秩相关。");
-            r.notes.Add("分组：每日按因子值降序，前 30% 为多头组、后 30% 为空头组（至少各 1 个）；多空差=多头均收-空头均收；换手=相邻有效交易日多头组单边变更比例。");
-            r.notes.Add("样本外：按日期先后前 70% 计算、后 30% 检验；只出体检报告，不自动改任何评分权重。");
+            r.notes.Add("口径：因子只用当日及以前数据；1/5/10/20/60 日前瞻收益仅作评价标签；RankIC=Spearman 秩相关。");
+            r.notes.Add("分组：每日按因子值降序，前 30% 为多头组、后 30% 为空头组（至少各 1 个）；另按 5 层分位检验单调性；多空差扣 0.60% 双边成本后为成本后多空。");
+            r.notes.Add("样本外：按日期先后前 70% 计算、后 30% 检验；滚动 60/120 日 IC 正比例、牛/熊/震荡分段 IC；只出体检报告，不自动改任何评分权重。");
             if (panel == null || panel.points.Count == 0)
             {
                 r.notes.Add("本地日K缓存不足，无法构建截面面板（需至少 5 个指数/ETF 且每个 130 根以上）。");
                 return r;
             }
             r.startDate = panel.startDate; r.endDate = panel.endDate; r.tradingDays = panel.tradingDays; r.symbols = panel.symbols.Count; r.panelRows = panel.points.Count;
+            r.universeTotal = panel.universeTotal; r.universeLoaded = panel.universeLoaded > 0 ? panel.universeLoaded : panel.symbols.Count;
             r.source = panel.source;
             r.notes.Add("限制：仅用本机缓存的指数/ETF日K，历史长度有限，未计交易费用、申赎限制与停牌；结果不代表未来收益。");
 
@@ -765,6 +875,8 @@ namespace QuantPivot
                     st.horizon = horizon;
                     List<double> ics = new List<double>(), tops = new List<double>(), bottoms = new List<double>(), spreads = new List<double>(), turns = new List<double>(), counts = new List<double>();
                     List<string> icDates = new List<string>();
+                    List<string> icRegimes = new List<string>();
+                    double[] qSum = new double[5]; int[] qCnt = new int[5];
                     HashSet<string> prevTop = null; int prevN = 0;
                     int totalFwd = 0, validPairs = 0;
                     for (int di = 0; di < dates.Count; di++)
@@ -784,6 +896,7 @@ namespace QuantPivot
                         double ic = QpFactorMath.Spearman(x, y2);
                         if (!Finite(ic)) continue;
                         ics.Add(ic); icDates.Add(dates[di]); counts.Add(valid.Count);
+                        icRegimes.Add(string.IsNullOrEmpty(valid[0].regime) ? "震荡" : valid[0].regime);
 
                         List<QpFactorPoint> sorted = new List<QpFactorPoint>(valid);
                         sorted.Sort(delegate(QpFactorPoint a, QpFactorPoint b)
@@ -800,6 +913,15 @@ namespace QuantPivot
                         for (int k = sorted.Count - g; k < sorted.Count; k++) botSum += FwdValue(sorted[k], horizon);
                         double top = topSum / g, bot = botSum / g;
                         tops.Add(top); bottoms.Add(bot); spreads.Add(top - bot);
+                        for (int b = 0; b < 5; b++)
+                        {
+                            int bStart = (int)Math.Floor(b * sorted.Count / 5.0);
+                            int bEnd = (int)Math.Floor((b + 1) * sorted.Count / 5.0);
+                            if (bEnd <= bStart) continue;
+                            double bSum = 0;
+                            for (int k = bStart; k < bEnd; k++) bSum += FwdValue(sorted[k], horizon);
+                            qSum[b] += bSum / (bEnd - bStart); qCnt[b]++;
+                        }
                         if (prevTop != null && prevTop.Count > 0)
                         {
                             int overlap = 0;
@@ -832,6 +954,22 @@ namespace QuantPivot
                     st.neweyWestLag = nwLag;
                     st.neweyWestT = (Finite(st.rankIC) && Finite(nwSe) && nwSe > 1e-12) ? st.rankIC / nwSe : double.NaN;
                     st.pValue = QpFactorV2Stats.TwoSidedP(st.neweyWestT);
+                    // v4.4 分层单调 / 滚动 IC / 牛熊震荡 / 成本后多空
+                    double[] qMeans = new double[5]; bool qOk = true;
+                    for (int b = 0; b < 5; b++)
+                    {
+                        qMeans[b] = qCnt[b] > 0 ? qSum[b] / qCnt[b] : double.NaN;
+                        if (!Finite(qMeans[b])) qOk = false;
+                    }
+                    st.q1Ret = qMeans[0]; st.q2Ret = qMeans[1]; st.q3Ret = qMeans[2]; st.q4Ret = qMeans[3]; st.q5Ret = qMeans[4];
+                    if (qOk)
+                        st.monotonicity = QpFactorMath.Spearman(new double[] { 5, 4, 3, 2, 1 }, qMeans);
+                    st.icPositive60 = RollingPositiveRatio(ics, 60);
+                    st.icPositive120 = RollingPositiveRatio(ics, 120);
+                    st.bullIC = RegimeMeanIC(ics, icRegimes, "牛");
+                    st.bearIC = RegimeMeanIC(ics, icRegimes, "熊");
+                    st.rangeIC = RegimeMeanIC(ics, icRegimes, "震荡");
+                    if (Finite(st.spread)) st.costSpread = st.spread - 0.60;
                     allStats.Add(st);
                     allP.Add(st.pValue);
                     row.stats.Add(st);
@@ -846,6 +984,35 @@ namespace QuantPivot
                 st.significant = Finite(st.fdrQ) && st.fdrQ <= 0.10 && Finite(st.neweyWestT) && Math.Abs(st.neweyWestT) >= 1.96;
             }
             return r;
+        }
+
+        static double RollingPositiveRatio(List<double> ics, int window)
+        {
+            if (ics == null || window <= 1 || ics.Count < window) return double.NaN;
+            int pos = 0, total = 0;
+            double sum = 0;
+            for (int i = 0; i < ics.Count; i++)
+            {
+                sum += ics[i];
+                if (i >= window) sum -= ics[i - window];
+                if (i >= window - 1)
+                {
+                    total++;
+                    if (sum > 0) pos++;
+                }
+            }
+            return total > 0 ? (double)pos / total : double.NaN;
+        }
+
+        static double RegimeMeanIC(List<double> ics, List<string> regimes, string regime)
+        {
+            if (ics == null || regimes == null) return double.NaN;
+            double sum = 0; int cnt = 0;
+            for (int i = 0; i < ics.Count && i < regimes.Count; i++)
+            {
+                if (regimes[i] == regime) { sum += ics[i]; cnt++; }
+            }
+            return cnt > 0 ? sum / cnt : double.NaN;
         }
 
         static string P(double v, int digits)
@@ -870,7 +1037,7 @@ namespace QuantPivot
             b.AppendLine("枢机 · 因子有效性体检（P1）");
             if (r == null) return b.AppendLine("尚无体检结果").ToString();
             b.AppendLine("生成时间：" + (string.IsNullOrEmpty(r.generatedAt) ? "—" : r.generatedAt));
-            b.AppendLine("样本：" + (r.symbols > 0 ? (r.symbols + " 个指数/ETF · " + r.startDate + " 至 " + r.endDate + " · " + r.tradingDays + " 个交易日 · 面板 " + r.panelRows + " 行") : "样本不足"));
+            b.AppendLine("样本：" + (r.symbols > 0 ? (r.symbols + " 个指数/ETF" + (r.universeTotal > 0 ? "（研究池 " + r.universeLoaded + "/" + r.universeTotal + "）" : "") + " · " + r.startDate + " 至 " + r.endDate + " · " + r.tradingDays + " 个交易日 · 面板 " + r.panelRows + " 行") : "样本不足"));
             b.AppendLine("来源：" + (string.IsNullOrEmpty(r.source) ? "—" : r.source));
             b.AppendLine();
             b.AppendLine("【一、因子体检汇总】");
@@ -898,7 +1065,26 @@ namespace QuantPivot
                 }
             }
             b.AppendLine();
-            b.AppendLine("【二、口径与限制】");
+            b.AppendLine("【二、IC 衰减 / 5 层单调 / 滚动与分段（v4.4）】");
+            if (r.factors != null)
+            {
+                foreach (QpFactorEvalRow row in r.factors)
+                {
+                    if (row == null || row.stats == null) continue;
+                    foreach (QpFactorHorizonStat s in row.stats)
+                    {
+                        if (s == null || s.days <= 0) continue;
+                        b.AppendLine(Pad(row.id, 17) + " " + Pad(s.horizon + "日", 5)
+                            + " 分层Q1..Q5 " + Pad(S(s.q1Ret, 2), 6) + "/" + Pad(S(s.q2Ret, 2), 6) + "/" + Pad(S(s.q3Ret, 2), 6) + "/" + Pad(S(s.q4Ret, 2), 6) + "/" + Pad(S(s.q5Ret, 2), 6)
+                            + " 单调 " + Pad(S(s.monotonicity, 2), 6)
+                            + " 滚动IC正比例60/120 " + P(s.icPositive60 * 100.0, 0) + "%/" + P(s.icPositive120 * 100.0, 0) + "%"
+                            + " 牛/熊/震荡IC " + S(s.bullIC, 3) + "/" + S(s.bearIC, 3) + "/" + S(s.rangeIC, 3)
+                            + " 成本后多空 " + S(s.costSpread, 2) + "%");
+                    }
+                }
+            }
+            b.AppendLine();
+            b.AppendLine("【三、口径与限制】");
             foreach (string n in r.notes) if (!string.IsNullOrEmpty(n)) b.AppendLine("· " + n);
             b.AppendLine("· 因子中文名：" + ResearchNameList());
             try { b.AppendLine(); b.Append(QpFactorV2Service.BuildLedgerSection(r)); } catch (Exception ex) { b.AppendLine("台账 2.0 生成失败：" + ex.Message); }

@@ -1,4 +1,4 @@
-# 枢机 QuantPivot · Android 端 v1.4.0
+# 枢机 QuantPivot · Android 端 v1.4.1
 
 独立运行的安卓 WebView 基金账本与决策台：总览、行情、持仓、操作、研究、设置六个 Tab；持仓、期初快照、流水、目标权重、操作单规则、现金与自选均保存在手机本机（`localStorage` 键前缀 `qp_file_`），只计算、不自动下单。
 
@@ -27,6 +27,14 @@ bash tools/build_apk.sh
 输出：`build/QuantPivot-Android-<versionName>.apk`。请使用自己的签名 keystore；不要将 keystore、密码或真实持仓提交到仓库。
 
 
+## v1.4.1 桌面 v4.4.0 研究快照只读对齐（build 27）
+
+- **只读研究快照**：桌面 v4.4.0 在 `data\research\research_snapshot.json`（`schemaVersion=qp.research.v1`，严格 JSON：NaN/Infinity→null）生成 P0–P2 稳健性结果；同步负载新增可选字段 `researchSnapshot`，`buildSyncState()` 在存在快照时附带，`__qpSyncApplied` 校验 `schemaVersion` 后深拷贝保存到本地 `research_snapshot.json`，启动 `boot` 读取；导出备份包含该字段、导入备份恢复；清空本机账本/首次建账保留该只读快照。
+- **研究页「桌面」Tab**（第 5 个分段，只读）：顶部固定「只读展示 · 不参与本机操作单/策略计算」；展示快照总览（生成时间/版本/研究池与样本/因子门槛通过数/PBO 与试验数）、组合级回测（收益/年化/回撤/Sharpe/Sortino/Calmar/费用拖累/区间与缺失资产）、多资产策略稳健性（每行策略/超额/总收益/回撤/Sharpe/Sortino/Calmar/胜率/盈亏比/滚动 1 年超额胜率）、压力测试/PBO/DSR/参数高原/Walk-Forward、锁箱验证、因子证据门槛（20 日 IC/NW t/FDR q/样本外 IC/覆盖/单调/成本后多空/增量 IC 与原因）、纸面模拟前向验证（周数/平仓/胜率/触发率/费用/回撤偏差与门槛说明）、因子归因/失效/晋升状态。
+- **缺失与边界**：`null` 显示「—」，不补零、不伪造；不新增本地调权/操作单入口；旧版桌面（无 `researchSnapshot`）同步时保留手机已有的只读快照；旧版 Android 接收新增字段时会忽略，向后兼容。
+- **测试**：`tests/test_sync_compat.js` 9 项（含 v1.4.1 快照透传/文件持久化/Tab 断言与 Manifest/启动页版本）；`tests/test_plan_v4.js` 18 项在 UTC / America/New_York / Asia/Shanghai 三时区通过。
+- 版本：`APP_VERSION='1.4.1'`、`versionCode=27` / `versionName=1.4.1`；桌面对应版本 v4.4.0。
+
 ## v1.4.0 桌面 v4.0 交易内核对齐（阶段 1）
 
 - **现金独立仓位**：新增 `cashMode=custom/auto` 与三档目标现金比例 `cashRatioAttack/Neutral/Defense`（默认 10%/20%/35%）；`targetCash = max(总资产×档位现金比例, 最低保留现金)`，`targetEquity = 总资产 − targetCash`。最低保留现金可高于可用现金（硬底线，不再报错拦截）；待确认买入只占用可用现金，不改写 `plan.cash` 与总资产。自动模式按当前持仓市值占比计算目标权重（只读预览，不覆盖手工 `targets` 权重，不要求手工合计 100%）。
@@ -36,7 +44,7 @@ bash tools/build_apk.sh
 - **档位确认与数据覆盖**：档位由 `stableBand` 与 `pendingBand` 两日确认（首日进入确认、次日升级并写入 `stableBand`）；评分覆盖 <40% 强制防守、<60% 不得进攻、趋势总闸（中性档且评分≥70）禁止升至进攻；数据审计 FAIL 强制防守；覆盖度默认由 `scoreCoverage` 或 `dataComplete×20` 计算。
 - **大额再平衡卖出分两日**：目标再平衡卖出金额 >总资产 5% 或 >该持仓 10% 时，第 1 个交易日先卖 50%，下一交易日卖剩余目标差额；与同基金止损单合并时止损优先并取较大金额。
 - **界面与兼容**：规则与目标页支持编辑现金模式、三档目标现金比例、分批方式/固定天数、核心/卫星/前二/风险贡献/簇群上限、核心带宽与冷静期等 v4 字段；操作页展示目标现金、现金比例、分批进度；同步完成页/操作页/规则页移除「旧口径」提示。旧 `attackRatio/neutralRatio/defenseRatio` 配置在首次归一化时自动迁移为 v4 现金比例（旧 1/0.85/0.70 → 0/15/30%）。
-- **回归测试**：`node tests/test_plan_v4.js`（18 项，覆盖 v4 自检口径、操作单集成与北京时间/休市判断）+ `node tests/test_sync_compat.js`（7 项同步字段兼容）。
+- **回归测试**：`node tests/test_plan_v4.js`（18 项，覆盖 v4 自检口径、操作单集成与北京时间/休市判断）+ `node tests/test_sync_compat.js`（7 项同步字段兼容；v1.4.1 增至 9 项）。
 - **v1.4.0 构建 26 真机修复（K40）**：
   - 总览档位与操作页统一以计划有效档位 `pr.band` 为准（数据审计 FAIL 强制防守时，总览不再显示原始评分进攻档）；总览同时显示目标权益比例，口径与操作页一致。
   - 新增 `beijingNow/beijingDateStr`（UTC+8，不受设备时区影响）：快照新增 `phaseDate`，总览顶部显示「北京时间日期 + 当前休市状态 · 行情交易日」（例：`2027-01-02 休市 · 行情 2026-12-31`）；账本 `todayStr()` 默认日期、操作单生成、定投/确认日、公告时间、备份文件名统一取北京时间。

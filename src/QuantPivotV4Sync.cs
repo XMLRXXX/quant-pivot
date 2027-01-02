@@ -48,12 +48,21 @@ namespace QuantPivot
             PlanConfig pcfg = PlanStore.LoadConfig(pdata);
             List<WatchItem> wl = WatchStore.Load();
             Dictionary<string, object> state = new Dictionary<string, object>();
-            state["appVersion"] = "desktop-4.3.0";
+            state["appVersion"] = "desktop-4.4.0";
             state["exportedAt"] = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             state["config"] = ParseDict(Api.Serialize(cfg));
             state["portfolio"] = ParseDict(Api.Serialize(pdata));
             state["plan"] = ParseDict(Api.Serialize(pcfg));
             state["watchlist"] = ParseList(Api.Serialize(wl ?? new List<WatchItem>()));
+            try
+            {
+                if (File.Exists(QpResearchV44Service.SnapshotPath))
+                {
+                    string txt = File.ReadAllText(QpResearchV44Service.SnapshotPath, Encoding.UTF8);
+                    if (!string.IsNullOrEmpty(txt)) state["researchSnapshot"] = ParseDict(txt);
+                }
+            }
+            catch { }
             SanitizeLegacyDemoSeed(state);
             return state;
         }
@@ -177,12 +186,17 @@ namespace QuantPivot
 
             List<object> mWl = MergeWatchList(dWl, pWl, bWl, preferDesktop, r);
 
-            r.merged["appVersion"] = "desktop-4.3.0";
+            r.merged["appVersion"] = "desktop-4.4.0";
             r.merged["exportedAt"] = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             r.merged["config"] = GetDict(desktop, "config") ?? new Dictionary<string, object>();
             r.merged["portfolio"] = mPf;
             r.merged["plan"] = mPlan;
             r.merged["watchlist"] = mWl;
+            // 只读研究快照：桌面权威、整包透传；手机端不参与计算，缺失时保留手机旧值
+            object dRs = desktop != null && desktop.ContainsKey("researchSnapshot") ? desktop["researchSnapshot"] : null;
+            object pRs = phone != null && phone.ContainsKey("researchSnapshot") ? phone["researchSnapshot"] : null;
+            if (dRs != null) r.merged["researchSnapshot"] = dRs;
+            else if (pRs != null) r.merged["researchSnapshot"] = pRs;
             SanitizeLegacyDemoSeed(r.merged);
             return r;
         }

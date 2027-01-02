@@ -1,7 +1,8 @@
 # 枢机 QuantPivot · Android 对齐 Windows 桌面 v4.3.0 规格书
 
-- 文档版本：v1.2（2027-01-02）
+- 文档版本：v1.3（2027-01-02）
 - Android 基线：`v1.3.8`（`versionCode=23`，规则对齐桌面 v3.7.2 / 规则 3.9）；阶段 0 已交付 `v1.3.9`（`versionCode=24`），阶段 1 已交付 `v1.4.0`（`versionCode=26`，规则 v4.0）
+- 最新对齐：桌面 `v4.4.0` 研究快照只读展示 → Android `v1.4.1`（`versionCode=27`），见文末 §v1.4.1
 - 对齐目标：Windows 桌面 `v4.3.0`（`plan.json` `configVersion=4`，v4.0 交易内核 + v3.8 指导/纸面模拟 + v4.1–v4.3 研究与监控只读层）
 - 本阶段交付：Android `v1.4.0`（`versionCode=26`，含 build 26 真机修复）——阶段 1「对齐桌面 v4.0 现金独立仓位/分批建仓/风控闸门交易内核」；阶段 0 `v1.3.9` 已并入
 
@@ -214,3 +215,12 @@ Android 入口：`app.js` `__qpSyncApplied()` → `ledger.js` `normalizePortfoli
 - `AndroidManifest.xml`：`versionCode=24` / `versionName=1.3.9`；`index.html` 启动页版本同步。
 - 新增 `tests/fixtures/desktop_v430_sync_state.json`、`tests/test_sync_compat.js`、`docs/android-desktop-v4.3.0-alignment.md`；更新 `android/README.md`。
 - 未改动：操作单计算规则、`core.js`、`research.js`、原生同步服务 `LanSyncServer.java`、桌面端源码。
+
+
+## v1.4.1 增补：桌面 v4.4.0 `researchSnapshot` 只读对齐（2027-01-02）
+
+- **范围**：Android 端不承担 v4.4 的 P0–P2 研究计算（组合级回测、多资产稳健性、因子 V3、PBO/DSR、锁箱、参数高原、walk-forward、前向验证、归因、晋升均在桌面 `QpResearchV44Service.UpdateAll` 计算），只做同步字段兼容、本地只读持久化与「研究 → 桌面」Tab 展示。
+- **同步契约增量**：同步负载保持 `{appVersion, syncSchemaVersion, exportedAt, config, portfolio, plan, watchlist}` 不变，新增可选 `researchSnapshot`（缺失时不发送）；桌面合并时桌面快照优先、手机旧值兜底；Android 收到后校验 `schemaVersion` 后保存 `research_snapshot.json`，旧桌面不发送时保留既有快照；旧 Android 忽略未知字段。导出备份新增 `researchSnapshot`，导入备份恢复；清空/首次建账保留只读快照。
+- **快照模型（`qp.research.v1`）**：顶层含 `generatedAt/appVersion/ruleVersion/universeTotal/universeLoaded/symbols/tradingDays/factorCount/passedCount/pbo/pboCombos/pboStrategies/trialCount/stressReturnHalfFee/stressReturnBaseFee/stressReturnOneHalfFee/stressReturnDoubleFee/portfolio/multiAsset/missingAssets/dsr/plateau/walkForward/lockbox/factorDecisions/clusters/forward/attribution/failures/promotions/notes`；缺失数值由桌面写为 `null`，Android 显示「—」。
+- **只读 UI 边界**：Tab 「桌面」固定在分段第 5 项；顶部声明「只读展示 · 不参与本机操作单/策略计算」；不写 `plan.json`、不改目标权重/规则/账本；无快照时显示引导（桌面更新体检 → 设置同步）。
+- **验收**：`test_sync_compat.js` 9 项通过（含快照透传、`research_snapshot.json` 读写、`__qpSyncApplied` 接收、Tab 与只读文案、Manifest/index 版本）；`test_plan_v4.js` 18 项 × UTC/America/New_York/Asia/Shanghai 通过；APK build 27 / v1.4.1 资源核对通过。

@@ -95,6 +95,49 @@ namespace QuantPivot
                     try { QpV41Cli.FactorRefresh(path); } catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
                     return;
                 }
+                if (args[i] == "--research")
+                {
+                    string path = args.Length > i + 1 ? args[i + 1] : Path.Combine(Path.GetTempPath(), "QuantPivot.research.txt");
+                    try { QpV41Cli.ResearchUpdate(path); } catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
+                    return;
+                }
+                if (args[i] == "--robustreport")
+                {
+                    string path = args.Length > i + 1 ? args[i + 1] : Path.Combine(Path.GetTempPath(), "QuantPivot.robust.txt");
+                    try { QpV41Cli.ResearchReportFile(path, "robust"); } catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
+                    return;
+                }
+                if (args[i] == "--forwardreport")
+                {
+                    string path = args.Length > i + 1 ? args[i + 1] : Path.Combine(Path.GetTempPath(), "QuantPivot.forward.txt");
+                    try { QpV41Cli.ResearchReportFile(path, "forward"); } catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
+                    return;
+                }
+                if (args[i] == "--lockboxnew")
+                {
+                    string path = args.Length > i + 1 ? args[i + 1] : Path.Combine(Path.GetTempPath(), "QuantPivot.lockbox.txt");
+                    try { QpV41Cli.LockboxNew(path); } catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
+                    return;
+                }
+                if (args[i] == "--trialadd")
+                {
+                    string path = args.Length > i + 1 ? args[i + 1] : Path.Combine(Path.GetTempPath(), "QuantPivot.trial.txt");
+                    string module = args.Length > i + 2 ? args[i + 2] : "manual";
+                    string desc = args.Length > i + 3 ? args[i + 3] : "";
+                    string fields = args.Length > i + 4 ? args[i + 4] : "";
+                    try { QpV41Cli.TrialAdd(path, module, desc, fields); } catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
+                    return;
+                }
+                if (args[i] == "--promote")
+                {
+                    string path = args.Length > i + 1 ? args[i + 1] : Path.Combine(Path.GetTempPath(), "QuantPivot.promote.txt");
+                    string factorId = args.Length > i + 2 ? args[i + 2] : "";
+                    string approvedBy = args.Length > i + 3 ? args[i + 3] : "";
+                    string note = args.Length > i + 4 ? args[i + 4] : "";
+                    string action = args.Length > i + 5 ? args[i + 5] : "advance";
+                    try { QpV41Cli.Promote(path, factorId, approvedBy, note, action == "retire"); } catch (Exception ex) { try { File.WriteAllText(path, "ERROR " + ex.ToString()); } catch { } }
+                    return;
+                }
                 if (args[i] == "--monitorreport")
                 {
                     string path = args.Length > i + 1 ? args[i + 1] : Path.Combine(Path.GetTempPath(), "QuantPivot.monitor.txt");
@@ -503,6 +546,7 @@ namespace QuantPivot
             QpV41SelfTest.Run(check);
             QpV42SelfTest.Run(check);
             QpV43SelfTest.Run(check);
+            QpV44SelfTest.Run(check);
             PaperEngine.SelfTest(check);
             try
             {
@@ -2420,7 +2464,7 @@ namespace QuantPivot
                 }
             }
             DrawKit.Left(g, "枢机", f15b, p.ink, 58, 14, 120, 22, false);
-            DrawKit.Left(g, "QuantPivot v4.3.0", f10, p.muted, 58, 35, 150, 16, false);
+            DrawKit.Left(g, "QuantPivot v4.4.0", f10, p.muted, 58, 35, 150, 16, false);
 
             string[] nav = { "总览", "行情", "持仓", "复盘", "操作", "资讯", "设置", "指导" };
             int[] navTargets = { 0, 1, 2, 3, 4, 5, 6, 7 };
@@ -4365,7 +4409,7 @@ namespace QuantPivot
             float card5H = 46f + rowH + 14f;
             DrawKit.Card(g, p, x, y, sw, card5H);
             DrawKit.Left(g, "关于", f15b, p.ink, x + 20, y + 14, 100, 24, false);
-            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v4.3.0 · 本机运行，不自动交易", "", "", "");
+            DrawSettingRow(g, p, x, y + 46, sw, "枢机", "v4.4.0 · 本机运行，不自动交易", "", "", "");
             return y + card5H;
         }
 

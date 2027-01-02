@@ -1,4 +1,4 @@
-枢机 (QuantPivot) v4.3.0 — 使用说明
+枢机 (QuantPivot) v4.4.0 — 使用说明
 ====================================
 
 【启动与定位】
@@ -6,7 +6,7 @@
 纯窗口桌面软件（.NET Framework 4.x WinForms，单文件免安装）：无托盘、无气泡；默认约 1240×820，可缩放，最小约 1040×680；支持浅色/深色/跟随系统。
 程序位置：E:\DOUBAO  DW\工具\应用交付 Apps\枢机 QuantPivot\dist\QuantPivot.exe
 项目目录：E:\DOUBAO  DW\工具\应用交付 Apps\枢机 QuantPivot\（src 源码 / docs 文档 / assets 图标 / dist 程序与数据）
-配置、账本、缓存、Key 都读写 exe 所在目录，整个 dist\ 可整体拷贝迁移；本地只有 Windows 端源码，Android 端源码/APK 不在本地。
+配置、账本、缓存、Key 都读写 exe 所在目录，整个 dist\ 可整体拷贝迁移；本地只有 Windows 端源码，Android 端源码/APK 在 GitHub 仓库 XMLRXXX/quant-pivot（v1.4.1 / build 27 起研究页新增「桌面」Tab 只读展示桌面研究快照）。
 不自动下单：所有交易由本人在支付宝/券商 App 确认；软件输出只是规则计算参考，不构成投资建议。
 
 【八个页面（左侧导航或 Ctrl+1~8）】
@@ -69,7 +69,7 @@
 手机与电脑同一 Wi-Fi；手机端为独立账本 App（本地目录不含 Android 源码/APK）。
 手机「设置 → 开启同步」显示临时地址与 6 位配对码（2 分钟有效）；电脑「设置 → 手机同步」或 Ctrl+K 输入「手机同步」→ 自动发现或手动输入 → 合并预览。
 同步方式三选一：合并同步（默认，冲突选桌面/手机）；直接覆盖：桌面 → 手机；直接覆盖：手机 → 桌面。直接覆盖不做合并并二次警告确认。
-写回前桌面自动备份到 data\backups\qp-backup-时间戳\，手机保留回滚点；同步账本/目标/规则/自选等，不传同花顺/Tushare Key、缓存、原始快照/PIT，也不传 data\paper\ 模拟盘。
+写回前桌面自动备份到 data\backups\qp-backup-时间戳\，手机保留回滚点；同步账本/目标/规则/自选等，v4.4 起额外只读透传 researchSnapshot（data\research\research_snapshot.json）供手机「研究→桌面」Tab 展示；不传同花顺/Tushare Key、缓存、原始快照/PIT，也不传 data\paper\ 模拟盘。
 
 【涨跌停池弹窗】
 总览 →「涨跌停 / 情绪」卡片（或 Ctrl+K 输入「涨跌停」）：涨停池（代码/名称/现价/涨跌幅/连板/封单/首封时间/炸板次数/行业）、跌停池、涨跌分布柱状图（-11%…+11%，含涨跌停及以上/以下）。
@@ -100,6 +100,12 @@ data\crosscheck\、data\factors\、data\p2\（v4.1/4.3 研究缓存）：双源�
   QuantPivot.exe --factorresearch out.txt           仅输出因子有效性体检报告（不联网）
   QuantPivot.exe --factorrefresh out.txt            联网执行双源核验/官方源/因子日快照并输出报告（只在副本运行）
   QuantPivot.exe --monitorreport out.txt            输出情绪周期/主线识别/统一监控中心只读报告（写 data\sentiment、data\monitor 状态）
+  QuantPivot.exe --research out.txt                 运行 v4.4 研究更新（组合回测/多资产/因子V3/PBO/DSR/锁箱/前向；写 data\research；只在副本运行）
+  QuantPivot.exe --robustreport out.txt             输出稳健性与过拟合报告（PBO/DSR/参数高原/Walk-Forward）
+  QuantPivot.exe --forwardreport out.txt            输出纸面模拟前向验证与归因报告
+  QuantPivot.exe --lockboxnew out.txt               新建锁箱（固定留出只跑一次）
+  QuantPivot.exe --trialadd out.txt <模块> <说明> <字段>  登记一次试验（用于 DSR 多次比较校正）
+  QuantPivot.exe --promote out.txt <因子ID> <确认人> <备注> [retire]  人工确认推进/退役因子（试用→启用须前向闸门通过）
   QuantPivot.exe --uishot  <page> <png> [w h] [variant]          离屏页面截图
   QuantPivot.exe --liveshot <page> <png> [w h] [variant] [scroll] 实时缓存路径截图
   QuantPivot.exe --dialogshot <dir>                 离屏弹窗 QA 截图
@@ -117,6 +123,13 @@ Tushare 第三净值核验：配置 Token 后对持仓场外基金取 fund_nav �
 因子台账 2.0：因子中心「因子体检」页签末尾新增统计检验、状态机、快照版本与 PIT 段。因子日快照版本化（schemaVersion=qp.factor.snapshot.v2、snapshotId=<日期>-<SHA前12位>、previousSnapshotId、payloadSha256、factorCount；版本索引 data\factors\versions\index.json 保留最近120个）；状态机 active/watch/retired/draft（退役只标记不删除、不自动调权；新增 fin_roe_ttm / fin_revenue_yoy / fin_netprofit_yoy / fin_debt_ratio 四项财务质量草稿因子，共55项）；10个研究因子×5/20/60日计算 Newey-West 稳健 t 与双侧 p，BH-FDR 校正 q（q≤0.10 且 |NW t|≥1.96 记显著）；20日周期样本≥20日、显著且样本外同向才 active。组合因子暴露归因：持仓按代理ETF权重合成，输出因子0–100分位暴露、倾斜与 20日多空价差代理贡献（仅研究画像，非实际收益归因）；无 daily\latest.json 时提示缺失。PIT：财务观测必须带 ann_date 且 ann_date≤评估日，缺失/未来公告一律剔除（fail-closed），可选缓存 data\factors\financial_pit.json，当前默认0条。
 市场情绪周期 + 主线识别：设置→数据质量与成本→「监控中心」或 --monitorreport。六阶段 冰点/启动/主升/高潮/退潮/修复；权重：涨跌家数22、涨停占比18、连板高度/梯队20、封板率8、晋级率7（需前一日涨停缓存）、成交额/5日均额10、沪深300≥MA20 10、主力资金5，合计100；证据覆盖<40% fail-closed。原始分与变化方向定阶段，EMA(α=0.4)仅作平滑参考；连续2个交易日同向确认（同日重复计算不重复计数）；冰点/退潮或证据不足触发弱档否决，只提示不生成进攻/加仓信号。涨跌停池成功抓取后写 data\limit\latest.json；无缓存降级并标注（接口每页30条，连板高度/梯队可能低估）。主线识别合并概念/行业涨幅与涨停行业/连板，评分=板块涨幅55（封顶+9%）+涨停家数30+连板15，输出主线/次主线/观察、置信与证据；过滤沪深300/中证500/中证1000/中证2000/上证50/上证指数/创业板指/科创50/北证50/宽基等宽基标签。
 统一监控中心 2.0：只读评估数据质量、持仓/ETF（MA20/MACD/20日回撤/单日估算涨跌）、策略守护、因子生命周期、情绪弱档；默认6条规则支持 AND/OR、比较符 >= <= > < == !=、严重级别 严重/警告/提示、冷却去重（键=规则ID|对象类型|代码；冷却内只记抑制）与触发详情（实际值+对象）；字段缺失 fail-closed 不触发；规则可改 data\monitor\rules.json（状态 state.json，报告 latest.json/latest.txt）。只读告警，不生成操作单、不写模拟盘、不写真实账本、不自动交易；data\sentiment\、data\monitor\、data\limit\、data\factors\versions\、lifecycle.json 不入手机同步，不在本地一键备份列表。
+
+【v4.4.0 策略 / 因子 / 过拟合稳健性（P0–P2，只读研究）】
+入口：设置→数据质量与成本→「因子与双源核验」→因子中心；新增页签「稳健性与过拟合」「前向与归因」，按钮「新建锁箱」「晋升管理」；「更新体检」/收盘后自动任务执行 UpdateAll，一次产出全部 data\research\ 文件。
+P0 组合与多资产回测：3 策略（趋势波段/20日突破/回踩均线）× 7 大核心资产 + 费用×0.5/1.0/1.5/2.0 压力；组合级回测按 plan.json 目标近似（单只/前二大上限、现金比例、分批、20日再平衡、止损-15%、止盈+16%/+32%各半、移动止盈、冷静期、基金T+1确认/T+2到账与赎回费分档、ETF双边费）；指标含总收益/年化/最大回撤/Sharpe/Sortino/Calmar/盈亏比/最长回撤天数/滚动1年超额胜率/费用拖累；未知目标代码只认场内 ETF 前缀（50/51/52/56/58/15/16/18），其余记缺失。修复 Calmar 符号；新增 BacktestTuning 重载（20日突破缓冲0.1%、回踩容忍0.5%）。因子研究池固定 54 只、样本当前 53 标的/640 日；报告新增 IC 衰减（5/20/60日）、5层分组收益与单调性、滚动60/120日IC正比例、牛熊震荡分段IC、成本后多空（扣0.60%）。
+P1 因子 V3 与过拟合：MAD去极值→排名[-1,1]→行业去均值→对60日Beta与20日成交额（规模代理）OLS中性化；|r|>0.7归簇去冗余；增量残差IC与组合加入前后IC；按 NW t/BH-FDR/样本外/覆盖率/单调性/成本后多空/增量门槛判定，通过仅「候选」、否则「观察」，均不改权重（当前 0/10 通过）；CSCV PBO（当前 14.3%，4策略/70组合）、DSR（试验登记 prior=21，data\research\trial_registry.json）、bootstrap 95%区间、9格参数邻域高原、4段 rolling/anchored walk-forward；锁箱固定留出最后12个月或最后20%交易日，只打开一次、结果冻结只读，规则版本变化自动 invalidated；trial_registry.json/failure_log.json/lifecycle_history.json。
+P2 前向/归因/晋升：只读统计 data\paper\ 纸面模拟（周数、平仓笔数、胜率、触发率、费用、回撤偏差），门槛 ≥8周 或 ≥20笔平仓 且回撤偏差≤20pp；缺失/异常 fail-closed；当前 0周/0笔闸门未通过属预期，新因子/策略不进入操作单。归因读取 data\factors\daily\latest.json 与评估，给操作单/目标 top3 因子贡献与失效因子。晋升状态机 candidate→observing→probation→active→retired；试用→启用必须前向闸门通过且人工填写确认人（「晋升管理」窗口或 --promote），系统不自动调权。
+产物与边界：data\research\ 下 research_snapshot.json（schemaVersion=qp.research.v1；严格 JSON，NaN/Infinity 写为 null）、factor_report.txt、robust_report.txt、forward_report.txt、trial_registry.json、lockbox.json、failure_log.json、lifecycle_history.json、factor_promotion.json；只读，不改真实账本、plan.json、portfolio.json、data\paper\ 或评分权重；research_snapshot.json 仅随同步只读透传给 Android「研究→桌面」Tab，其余文件不入手机同步、不在本地一键备份。自检当前 181 项 PASS / 0 FAIL；桌面 v4.4.0 + Android v1.4.1（build 27）。
 
 【常见问题】
 Q：为什么某只基金没有买单？

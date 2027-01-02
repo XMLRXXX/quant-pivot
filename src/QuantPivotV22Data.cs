@@ -918,7 +918,7 @@ namespace QuantPivot
         public string error = "";
         public string strategy = "";
         public string name = "";
-        public int days, trades;
+        public int days, trades, closedTrades;
         public double totalReturn = double.NaN, annReturn = double.NaN, maxDrawdown = double.NaN, sharpe = double.NaN, winRate = double.NaN;
         public double benchReturn = double.NaN, benchMaxDrawdown = double.NaN;
         // v3.6 防过拟合：固定参数、前后分段样本外检验（不做参数寻优）
@@ -931,6 +931,28 @@ namespace QuantPivot
         public string feeMode = "simple";
         public double feeRate = 0.0025, buyFeeRate = 0.0015, redeemLt7 = 0.015, redeemLt30 = 0.01, redeemLt180 = 0.005, redeemGe180 = 0;
         public double totalFeePct, buyFeePct, sellFeePct;
+        // v4.4 策略体检扩展：风险调整指标、盈亏比、最长回本、滚动 1 年超额胜率
+        public double sortino = double.NaN, calmar = double.NaN, profitLossRatio = double.NaN;
+        public int longestDrawdownDays = 0;
+        public int rolling1yWindows = 0;
+        public double rolling1yExcessWinRate = double.NaN;
+        public string tuningNote = "";
+    }
+
+    // v4.4 参数邻域回测口径（默认值与 v3.6 固定参数一致；仅用于过拟合与参数高原体检）
+    class BacktestTuning
+    {
+        public int maShortDays = 10;
+        public int maLongDays = 20;
+        public int breakoutDays = 20;
+        public double thresholdScale = 1.0; // 1.0 = 默认：突破前高 0.10% 缓冲、回踩 MA 1.005 容忍度
+        public BacktestTuning() { }
+        public BacktestTuning Clone()
+        {
+            BacktestTuning t = new BacktestTuning();
+            t.maShortDays = maShortDays; t.maLongDays = maLongDays; t.breakoutDays = breakoutDays; t.thresholdScale = thresholdScale;
+            return t;
+        }
     }
 
     class ScanSignal
@@ -1330,12 +1352,25 @@ namespace QuantPivot
 
         public static BacktestResult Backtest(List<Bar> bars, string strategy, double feeRate, BacktestFeeModel feeModel)
         {
+            return Backtest(bars, strategy, feeRate, feeModel, null);
+        }
+
+        public static BacktestResult Backtest(List<Bar> bars, string strategy, double feeRate, BacktestFeeModel feeModel, BacktestTuning tuning)
+        {
             BacktestResult res = new BacktestResult();
             res.strategy = strategy ?? "趋势波段";
             if (bars == null || bars.Count < 40) { res.ok = false; res.error = "K线不足40根，无法回测"; return res; }
+            BacktestTuning tn = tuning == null ? new BacktestTuning() : tuning.Clone();
+            if (tn.maShortDays < 3) tn.maShortDays = 3;
+            if (tn.maLongDays < 5) tn.maLongDays = 5;
+            if (tn.maLongDays >= bars.Count) tn.maLongDays = Math.Max(5, bars.Count - 2);
+            if (tn.maShortDays >= tn.maLongDays) tn.maShortDays = Math.Max(3, tn.maLongDays - 1);
+            if (tn.breakoutDays < 5) tn.breakoutDays = 5;
+            if (tn.breakoutDays >= bars.Count) tn.breakoutDays = Math.Max(5, bars.Count - 2);
+            if (tn.thresholdScale <= 0) tn.thresholdScale = 1.0;
             int n = bars.Count;
             double[] c = Closes(bars);
-            double[] ma10 = SMA(c, 10), ma20 = SMA(c, 20);
+            double[] ma10 = SMA(c, tn.maShortDays), ma20 = SMA(c, tn.maLongDays);
             double[] dif, dea, hist; MACD(bars, out dif, out dea, out hist);
             double[] rsi = RSI(bars, 14);
             if (double.IsNaN(feeRate) || feeRate < 0) feeRate = 0.0025;
@@ -1353,26 +1388,28 @@ namespace QuantPivot
             DateTime entryDate = DateTime.MinValue; bool entryDateOk = false; int entryIndex = -1;
             double totalFee = 0, buyFeeTotal = 0, sellFeeTotal = 0;
             List<double> eq = new List<double>(); List<double> bh = new List<double>();
+            List<double> tradeRet = new List<double>();
             int wins = 0, closed = 0;
             double startClose = c[0];
             for (int i = 0; i < n; i++)
             {
                 DateTime barDate = ParseBacktestDate(bars[i].date); bool barDateOk = barDate != DateTime.MinValue;
                 // T+1：今日使用昨日收盘信号，在今日收盘执行（避免未来函数）
-                if (i >= 21)
+                if (i >= Math.Max(tn.maLongDays, tn.breakoutDays) + 1)
                 {
                     bool prevBuy = false, prevSell = false;
                     int p = i - 1;
                     if (res.strategy == "20日突破")
                     {
                         double hh = double.MinValue;
-                        for (int x = p - 20; x < p; x++) if (bars[x].high > hh) hh = bars[x].high;
-                        prevBuy = c[p] > hh;
+                        for (int x = p - tn.breakoutDays; x < p; x++) if (bars[x].high > hh) hh = bars[x].high;
+                        prevBuy = c[p] > hh * (1.0 + 0.001 * tn.thresholdScale);
                         prevSell = c[p] < ma10[p];
                     }
                     else if (res.strategy == "回踩均线")
                     {
-                        prevBuy = c[p] > ma20[p] && bars[p].low <= ma10[p] * 1.005 && c[p] >= ma10[p];
+                        double tol = 1.0 + 0.005 * tn.thresholdScale;
+                        prevBuy = c[p] > ma20[p] && bars[p].low <= ma10[p] * tol && c[p] >= ma10[p];
                         prevSell = c[p] < ma20[p];
                     }
                     else
@@ -1410,7 +1447,8 @@ namespace QuantPivot
                         else sellFee = gross * cfg.feeRate;
                         double proceeds = gross - sellFee;
                         if (proceeds > entryCost) wins++;
-                        closed++; cash = proceeds; shares = 0; holding = false; res.trades++;
+                        closed++; tradeRet.Add(entryCost > 0 ? (proceeds / entryCost - 1.0) * 100.0 : 0.0);
+                        cash = proceeds; shares = 0; holding = false; res.trades++;
                         sellFeeTotal += sellFee; totalFee += sellFee;
                     }
                 }
@@ -1426,6 +1464,46 @@ namespace QuantPivot
             double sd = Std(rets.ToArray());
             res.sharpe = (double.IsNaN(sd) || sd < 1e-9) ? double.NaN : (res.annReturn - 1.5) / (sd * Math.Sqrt(252) * 100);
             res.winRate = closed > 0 ? (double)wins / closed * 100 : double.NaN;
+            res.closedTrades = closed;
+            // v4.4 扩展指标：Sortino / Calmar / 盈亏比 / 最长回本 / 滚动 1 年超额胜率
+            double excessMean = 0, downSq = 0; int excessN = 0;
+            for (int i = 0; i < rets.Count; i++)
+            {
+                double ex = rets[i] - 0.015 / 252.0;
+                excessMean += ex; excessN++;
+                if (ex < 0) downSq += ex * ex;
+            }
+            double downDev = (excessN > 1 && downSq > 0) ? Math.Sqrt(downSq / excessN) * Math.Sqrt(252.0) : double.NaN;
+            res.sortino = (excessN > 1 && !double.IsNaN(downDev) && downDev > 1e-12) ? ((excessMean / excessN) * 252.0) / downDev : double.NaN;
+            double mddAbs = -res.maxDrawdown;
+            res.calmar = (mddAbs > 1e-9) ? res.annReturn / mddAbs : double.NaN;
+            double wSum = 0, lSum = 0; int wN = 0, lN = 0;
+            for (int i = 0; i < tradeRet.Count; i++)
+            {
+                if (tradeRet[i] > 0) { wSum += tradeRet[i]; wN++; }
+                else if (tradeRet[i] < 0) { lSum += -tradeRet[i]; lN++; }
+            }
+            res.profitLossRatio = (wN > 0 && lN > 0 && lSum > 1e-9) ? (wSum / wN) / (lSum / lN) : double.NaN;
+            int peakIdx = 0, longest = 0;
+            for (int i = 0; i < eq.Count; i++)
+            {
+                if (i == 0 || eq[i] >= eq[peakIdx]) { peakIdx = i; }
+                else if (i - peakIdx > longest) longest = i - peakIdx;
+            }
+            res.longestDrawdownDays = longest;
+            if (n > 252)
+            {
+                int win = 0, tot = 0;
+                for (int i = 252; i < n; i++)
+                {
+                    double sr = eq[i] / Math.Max(1e-9, eq[i - 252]) - 1.0;
+                    double br = bh[i] / Math.Max(1e-9, bh[i - 252]) - 1.0;
+                    tot++; if (sr > br) win++;
+                }
+                res.rolling1yWindows = tot;
+                res.rolling1yExcessWinRate = tot > 0 ? (double)win / tot * 100.0 : double.NaN;
+            }
+            res.tuningNote = "MA" + tn.maShortDays + "/" + tn.maLongDays + " · 突破" + tn.breakoutDays + "日 · 阈值×" + tn.thresholdScale.ToString("F2", CultureInfo.InvariantCulture);
             // 固定切分：前 70% 样本内、后 30% 样本外；策略参数从未针对任一段调优
             int split = (int)Math.Floor(n * 0.7);
             if (split < 25) split = 25;
