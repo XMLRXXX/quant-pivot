@@ -33,6 +33,7 @@ bash tools/build_apk.sh
 - **研究页「桌面」Tab**（第 5 个分段，只读）：顶部固定「只读展示 · 不参与本机操作单/策略计算」；展示快照总览（生成时间/版本/研究池与样本/因子门槛通过数/PBO 与试验数）、组合级回测（收益/年化/回撤/Sharpe/Sortino/Calmar/费用拖累/区间与缺失资产）、多资产策略稳健性（每行策略/超额/总收益/回撤/Sharpe/Sortino/Calmar/胜率/盈亏比/滚动 1 年超额胜率）、压力测试/PBO/DSR/参数高原/Walk-Forward、锁箱验证、因子证据门槛（20 日 IC/NW t/FDR q/样本外 IC/覆盖/单调/成本后多空/增量 IC 与原因）、纸面模拟前向验证（周数/平仓/胜率/触发率/费用/回撤偏差与门槛说明）、因子归因/失效/晋升状态。
 - **缺失与边界**：`null` 显示「—」，不补零、不伪造；不新增本地调权/操作单入口；旧版桌面（无 `researchSnapshot`）同步时保留手机已有的只读快照；旧版 Android 接收新增字段时会忽略，向后兼容。
 - **测试**：`tests/test_sync_compat.js` 9 项（含 v1.4.1 快照透传/文件持久化/Tab 断言与 Manifest/启动页版本）；`tests/test_plan_v4.js` 18 项在 UTC / America/New_York / Asia/Shanghai 三时区通过。
+- 真机：vivo 仅安装 build 27 核对通过；K40 安装 build 27 后启动正常，总览页正常显示，研究页 5 段 Tab 正常，切到「桌面」空态文案与布局正常，logcat 无崩溃。
 - 版本：`APP_VERSION='1.4.1'`、`versionCode=27` / `versionName=1.4.1`；桌面对应版本 v4.4.0。
 
 ## v1.4.0 桌面 v4.0 交易内核对齐（阶段 1）

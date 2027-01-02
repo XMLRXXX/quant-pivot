@@ -33,7 +33,7 @@ Windows 纯窗口桌面盯盘与量化辅助软件（Android 独立账本 App �
 - **P2 前向验证、归因与晋升**：纸面模拟前向只读统计（`data\paper\`，样本门槛 ≥8 周或 ≥20 笔平仓且回撤偏差 ≤20pp，当前 0 周/0 笔闸门未通过属预期）；操作单/目标配置 Top3 因子贡献与失效因子；因子晋升状态机 candidate→observing→probation→active→retired，试用→启用必须前向闸门通过且人工填写确认人（因子中心「晋升管理」窗口或 `--promote`），不自动调权。
 - **桌面入口与只读边界**：因子中心新增「稳健性与过拟合」「前向与归因」页签、「新建锁箱」「晋升管理」按钮；`UpdateAll` 统一写 `data\research\research_snapshot.json`（严格 JSON：NaN/Infinity 转 null）、`factor_report.txt`、`robust_report.txt`、`forward_report.txt`、`failure_log.json`、`lifecycle_history.json`；不改评分权重、操作单规则与真实账本。
 - **Android v1.4.1（build 27）**：同步负载向后兼容透传 `researchSnapshot`（本地 `research_snapshot.json`），启动/同步/导入接收并只读展示；研究页新增「桌面」Tab（组合级回测、多资产策略稳健性、压力/PBO/DSR/高原/WF、锁箱、因子门槛、纸面模拟前向、归因/失效/晋升），不参与本机操作单/策略计算；本地清空账本保留只读快照。
-- **验收**：离线自检新增 v4.4 9 项，全套 **181 项 PASS / 0 FAIL**；E 盘临时副本真实 `--research` 运行通过（研究池 54/54、53 标的/640 日、组合回测区间 2026-05-13~2026-12-31、快照 0 NaN）；Android 单测 18+9 项通过、三时区（UTC/America/New_York/Asia/Shanghai）通过，APK 已构建（vivo 已装 build 27；K40 因无线调试端口不可达待补测），无头 Chromium 以真实快照实测「桌面」Tab 顶部/中部/底部/空态渲染正常。已知边界：纸面模拟刚起步、前向闸门未通过；研究因子当前 0/10 通过证据门槛；PBO 14.3%。详见 [docs/v4.4.0_更新说明.md](docs/v4.4.0_更新说明.md)。
+- **验收**：离线自检新增 v4.4 9 项，全套 **181 项 PASS / 0 FAIL**；E 盘临时副本真实 `--research` 运行通过（研究池 54/54、53 标的/640 日、组合回测区间 2026-05-13~2026-12-31、快照 0 NaN）；Android 单测 18+9 项通过、三时区（UTC/America/New_York/Asia/Shanghai）通过，APK 已构建（vivo 已装 build 27；K40 已安装 build 27 并真机启动，总览与「研究 → 桌面」空态验证正常），无头 Chromium 以真实快照实测「桌面」Tab 顶部/中部/底部/空态渲染正常。已知边界：纸面模拟刚起步、前向闸门未通过；研究因子当前 0/10 通过证据门槛；PBO 14.3%。详见 [docs/v4.4.0_更新说明.md](docs/v4.4.0_更新说明.md)。
 
 ### v4.3.0 新增：因子台账 2.0、市场情绪周期与主线识别、统一监控中心 2.0
 
