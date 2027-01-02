@@ -512,7 +512,7 @@ namespace QuantPivot
             PortfolioState st = PortfolioStore.BuildState(pd);
             PortfolioStore.SyncConfig(pd, cfg, st);
             QuoteSnapshot s = HistoryStore.LoadLatest();
-            string txt = BuildMonitorCenter(cfg, s, st, pd, DateTime.Now, true);
+            string txt = BuildMonitorCenter(cfg, s, st, pd, QpClock.Now, true);
             File.WriteAllText(path, txt, new UTF8Encoding(false));
         }
     }

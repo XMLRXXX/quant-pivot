@@ -1,9 +1,9 @@
 # 枢机 QuantPivot · Android 对齐 Windows 桌面 v4.3.0 规格书
 
-- 文档版本：v1.1（2027-01-02）
-- Android 基线：`v1.3.8`（`versionCode=23`，规则对齐桌面 v3.7.2 / 规则 3.9）；阶段 0 已交付 `v1.3.9`（`versionCode=24`），阶段 1 已交付 `v1.4.0`（`versionCode=25`，规则 v4.0）
+- 文档版本：v1.2（2027-01-02）
+- Android 基线：`v1.3.8`（`versionCode=23`，规则对齐桌面 v3.7.2 / 规则 3.9）；阶段 0 已交付 `v1.3.9`（`versionCode=24`），阶段 1 已交付 `v1.4.0`（`versionCode=26`，规则 v4.0）
 - 对齐目标：Windows 桌面 `v4.3.0`（`plan.json` `configVersion=4`，v4.0 交易内核 + v3.8 指导/纸面模拟 + v4.1–v4.3 研究与监控只读层）
-- 本阶段交付：Android `v1.4.0`（`versionCode=25`）——阶段 1「对齐桌面 v4.0 现金独立仓位/分批建仓/风控闸门交易内核」；阶段 0 `v1.3.9` 已并入
+- 本阶段交付：Android `v1.4.0`（`versionCode=26`，含 build 26 真机修复）——阶段 1「对齐桌面 v4.0 现金独立仓位/分批建仓/风控闸门交易内核」；阶段 0 `v1.3.9` 已并入
 
 ## 1. 目标、原则与边界
 
@@ -152,8 +152,8 @@ Android 入口：`app.js` `__qpSyncApplied()` → `ledger.js` `normalizePortfoli
   - [x] 检测到 v4.x 字段时，同步完成页、操作页、规则设置页有清晰差异提示；
   - [x] `syncSchemaVersion` 写入负载；旧版同步流程（配对码、覆盖/合并、回滚点）不变；
   - [x] 阶段 0：`AndroidManifest.xml` `versionCode=24` / `versionName=1.3.9`、`app.js APP_VERSION='1.3.9'`、启动页版本一致；v1.3.9 APK 已构建；
-  - [x] 阶段 1：版本号升至 `versionCode=25` / `versionName=1.4.0`；`tests/test_plan_v4.js` 17 项 + `tests/test_sync_compat.js` 7 项全部通过；无头浏览器已验证规则设置页读写与自动模式保存；
-  - [ ] 阶段 1 真机 K40 实测（云主机无真机连接，待在 Windows + ADB 环境补测）；
+  - [x] 阶段 1：版本号升至 `versionCode=26` / `versionName=1.4.0`；`tests/test_plan_v4.js` 18 项 + `tests/test_sync_compat.js` 7 项全部通过；无头浏览器已验证规则设置页读写与自动模式保存；
+  - [x] 阶段 1 真机 K40 实测（2027-01-02，build 26，192.168.1.4:42425）：总览「防守档 / 2027-01-02 休市 · 行情 2026-12-31」与操作页口径一致；已修复总览档位口径与北京时间/休市日期；持仓 11 只 ¥4,455.13 / 现金 ¥2,000.00 / 总资产 ¥6,455.13 未变；UTC / America/New_York / Asia/Shanghai 测试均 18 PASS；桌面端同步修复 QpClock 北京时间、节假日窗口判断，自测 173 项全部 PASS；
   - [ ] 桌面端旧手机版本提示（阶段 1 前评估补入）。
 
 ## 6. 分阶段路线与验收
@@ -167,7 +167,7 @@ Android 入口：`app.js` `__qpSyncApplied()` → `ledger.js` `normalizePortfoli
 - Android 规则设置页改版：现金独立仓位/模式/档位现金比例/分批方式编辑；保存时不再写旧 `attackRatio` 为准。
 - 共享 fixtures：从桌面 `PlanConfig`/`buildPlan` 生成多组输入（含进攻/中性/防守、现金充足/不足、auto/fixed/once、跨日分批、各类风控闸门），与 Android `core.js` 输出逐项比对（订单方向、金额、冻结原因、未通过订单、规则摘要字段）。
 - 验收：同一 fixture 下两端操作单一致（金额误差 ≤0.01 元）；`configVersion=3` 旧数据首次升级自动迁移并留回滚点；与桌面 v4.3.0 双向同步 3 次往返无字段丢失。
-- 版本建议：`v1.4.0` / `versionCode=25`；同步 `android/README.md`、站点 `data/tools.yaml` 的 Android 版本。
+- 版本建议：`v1.4.0` / `versionCode=26`；同步 `android/README.md`、站点 `data/tools.yaml` 的 Android 版本。
 
 ### 阶段 2 — v1.5.0：对齐 v3.8 今日指导与纸面模拟盘
 - 新增底部第 7 个 Tab「指导」（或按移动端信息架构评估放置于总览入口 + 独立页；默认按独立 Tab 设计）。
@@ -193,7 +193,7 @@ Android 入口：`app.js` `__qpSyncApplied()` → `ledger.js` `normalizePortfoli
 
 ## 8. 阶段 1 交付记录（Android v1.4.0）
 
-- **版本**：`versionCode=25` / `versionName=1.4.0`；`app.js APP_VERSION='1.4.0'`、启动页版本同步；同步负载 `syncSchemaVersion=1` 不变。
+- **版本**：`versionCode=26` / `versionName=1.4.0`；`app.js APP_VERSION='1.4.0'`、启动页版本同步；同步负载 `syncSchemaVersion=1` 不变。
 - **`ledger.js`**：`normalizePlan` 与桌面 `PlanStore.NormalizeConfig` 同口径重写：`configVersion<4` 旧比例迁移（1/0.85/0.70 → 现金 0/15/30%）、`cashMode`、`cashRatioAttack/Neutral/Defense`、`batchMode/batchFixedDays/batchPlannedDays/batchStartDate`、`coreBand`、`coreMaxFundPct/satMaxFundPct/top2MaxPct/riskContribMaxPct/maxClusterPct`、`coreMinPct/coreMaxPct/satMinPct/satMaxPct`、`stopCooldownDays/rebalanceCooldownDays`、`stableBand/pendingBand*`、`rebalanceSellStart`、`assetHistory` 排序去重限 500、`takeProfitDone` 掩码、`cashUpdatedAt/cashStaleDays`、`trailingDrawdownPct`、日/周/月亏损限额；`blankPlan()` 升级 v4 默认值。
 - **`core.js`**：
   - `fetchSnapshot` 增加 `klines['__bench_hs300']` 基准 K 线（沪深300）供卫星仓 RS20 判断；
@@ -201,8 +201,12 @@ Android 入口：`app.js` `__qpSyncApplied()` → `ledger.js` `normalizePortfoli
   - 新增 `resolveConfirmedBand`（覆盖度 <40 防守、<60 不得进攻、趋势总闸；两日确认写 `stableBand/pendingBand`）、分批辅助函数（`fixedDaysFromPct/chooseAutoDays/resolveBatch/batchModeLabel`）、`buildBuyBudgetV4`；
   - `buildPlan` 重写为规则 v4.0：现金独立仓位、`cashMode=auto` 有效权重、两日确认、风控历史日/周/月（倒数第1/5/20点）、回撤 5/10/15% 与日/周/月亏损限额、15% 熔断 5 交易日、跨日分批、未通过 Gate（含 COOLDOWN、PAUSED、LIMIT）、核心/卫星/前二/风险贡献/簇群上限、大额目标再平衡卖出分两日、`rebalanceSellStart`、`cashUpdatedAt` 陈旧提示、待确认买入占用可用现金且不改写 `plan.cash`。
 - **`app.js`**：规则设置页重写为 v4 字段（现金模式、三档目标现金比例、分批方式/固定天数、核心带宽、核心/卫星/前二/风险贡献/簇群上限、冷静期、最低保留现金硬底线不高于现金限制）；`savePlanSettings()` 回写 `attackRatio=1-cashRatio*` 兼容旧字段、更新 `cashUpdatedAt`、切换模式/天数重置分批起点、保留 `targets` 扩展字段；操作页展示目标现金/现金比例/分批状态；移除旧“桌面 v4 字段未生效”提示；总览兜底比例改用 v4 现金比例；关于页更新 v4.0 说明。
-- **测试**：新增 `tests/test_plan_v4.js`（17 项），覆盖桌面 v4 自检硬口径与 `buildPlan` 集成路径；`tests/test_sync_compat.js` 更新版本断言，7 项通过；`node --check` 通过；无头浏览器验证设置页字段、保存回写、自动模式权重保留、操作页无旧提示。
-- **未完成/差异**：本轮未做 K40 真机、未构建/安装 APK 到真机（待构建 v1.4.0 APK 并在 Windows 环境真机测试）；未推送 GitHub、未同步站点/私有归档/Windows 文档（需用户明确发布指令）；相关性>0.8 自动并簇仍按 `group` 并簇，未下沉相关系数计算；桌面 `trailingDrawdownPct` 等只读透传字段未在 Android 界面编辑；桌面端旧手机版本提示仍未做。
+- **测试**：新增 `tests/test_plan_v4.js`（18 项，含北京时间/休市/账本默认日期多时区检查），覆盖桌面 v4 自检硬口径与 `buildPlan` 集成路径；`tests/test_sync_compat.js` 更新版本断言，7 项通过；`node --check` 通过；无头浏览器验证设置页字段、保存回写、自动模式权重保留、操作页无旧提示。
+- **构建 26 真机修复与双端同类问题**：
+  - Android：总览档位改用计划有效档位 `pr.band`，与操作页防守档一致；新增 `beijingNow/beijingDateStr` 与 `snapshot.phaseDate`，总览顶部显示「2027-01-02 休市 · 行情 2026-12-31」；账本默认日期、操作单、定投/确认日、公告更新时间、备份文件名改用北京时间。
+  - 桌面端：新增 `QpClock`（UTC+8，不受系统时区影响）并统一替换 168 处 `DateTime.Now/Today`；`QuoteService.PhaseOf`、刷新间隔、窗口状态、资讯/竞价/后台判断统一接入 `QpTradeCalendar.IsTradingDay`，工作日节假日按休市处理；新增北京时间/节假日自测，自测 173 项 0 失败。
+  - K40 实测：build 26 覆盖安装后总览/操作/持仓页正常，持仓 11 只、¥4,455.13、现金 ¥2,000.00、总资产 ¥6,455.13 数据未变，logcat 无 JS 异常。
+- **未完成/差异**：未推送 GitHub、未同步站点/私有归档/Windows 文档（需用户明确发布指令）；相关性>0.8 自动并簇仍按 `group` 并簇，未下沉相关系数计算；桌面 `trailingDrawdownPct` 等只读透传字段未在 Android 界面编辑；桌面端旧手机版本提示仍未做。
 
 ## 9. 历史变更记录（Android v1.3.9）
 - `ledger.js`：新增 `withExtras()`，在 `normalizeHolding/normalizeFund/normalizePortfolio/normalizePlan/normalizeWatchlist` 中透传未知字段；`plan.targets` 保留 `benchmark`；定投计划/记录透传扩展字段。

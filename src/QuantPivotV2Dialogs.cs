@@ -204,7 +204,7 @@ namespace QuantPivot
         protected QpDateBox DatePicker(int x, int y, int w, string date)
         {
             DateTime dt;
-            if (!DateTime.TryParse(date, out dt)) dt = DateTime.Today;
+            if (!DateTime.TryParse(date, out dt)) dt = QpClock.Today;
             QpDateBox d = new QpDateBox(P, K, dt);
             d.Location = Pt(x, y); d.Size = Sz(w, 34);
             body.Controls.Add(d);
@@ -332,7 +332,7 @@ namespace QuantPivot
 
             Lbl("申请日期", 24, 58, 156, 34);
             DateTime initDate;
-            if (!DateTime.TryParse(editing != null ? editing.date : DateTime.Today.ToString("yyyy-MM-dd"), out initDate)) initDate = DateTime.Today;
+            if (!DateTime.TryParse(editing != null ? editing.date : QpClock.Today.ToString("yyyy-MM-dd"), out initDate)) initDate = QpClock.Today;
             datePicker = DatePicker(190, 58, 180, initDate.ToString("yyyy-MM-dd"));
 
             amountLabel = Lbl("金额（元）", 24, 98, 156, 34);
@@ -998,7 +998,7 @@ namespace QuantPivot
             yestNum = Num(400, 358, 180, -100000000m, 1000000000m, 0m, 2);
 
             Lbl("基准日期", 20, 398, 80, 34);
-            datePicker = DatePicker(104, 398, 168, DateTime.Today.ToString("yyyy-MM-dd"));
+            datePicker = DatePicker(104, 398, 168, QpClock.Today.ToString("yyyy-MM-dd"));
             LblMuted("基金按重仓股穿透估算；\r\nETF 按场内实时涨跌估算。", 312, 394, 268, 44);
 
             errLabel = Lbl("", 20, 442, 560, 26);

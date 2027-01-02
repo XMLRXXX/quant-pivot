@@ -28,7 +28,7 @@ namespace QuantPivot
                         || string.IsNullOrEmpty(sp.adjust) || string.IsNullOrEmpty(sp.timezone) || string.IsNullOrEmpty(sp.rateLimit)) bad++;
                     if (sp.id == "tushare_fund_nav") hasTushare = true;
                 }
-                DateTime now = DateTime.Now;
+                DateTime now = QpClock.Now;
                 QpDataRoute idx = QpDataRoutingService.RouteFor("指数快照", now);
                 QpDataRoute unknown = QpDataRoutingService.RouteFor("自检未声明数据集", now);
                 bool ok = bad == 0 && hasTushare && idx.declared && idx.hops != null && idx.hops.Count >= 3 && !unknown.declared && unknown.failClosed;

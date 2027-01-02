@@ -97,7 +97,7 @@ namespace QuantPivot
         {
             StringBuilder b = new StringBuilder();
             b.AppendLine("枢机 · 数据质量中心（体检 2.0 · v4.2）");
-            b.AppendLine("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            b.AppendLine("生成时间：" + QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             b.AppendLine();
             b.AppendLine("【一、行情快照】");
             if (s == null) b.AppendLine("  快照：尚未加载（等待首次刷新或检查网络）");
@@ -117,7 +117,7 @@ namespace QuantPivot
                 else
                 {
                     b.AppendLine("  质量分：" + s.quality.score + " / 100　等级：" + s.quality.level + "　可执行买单：" + (s.quality.allowBuyExecutable ? "允许" : "禁止") + "　可执行卖单：" + (s.quality.allowSellExecutable ? "允许" : "禁止"));
-                    b.AppendLine("  陈旧：" + (s.quality.stale ? "是" : "否") + "　交易日历：" + (QpDataCalendar.HasYear(DateTime.Now.Year) ? ("同花顺缓存 " + QpDataCalendar.Count() + " 天") : "周末兜底（未配置同花顺日历）"));
+                    b.AppendLine("  陈旧：" + (s.quality.stale ? "是" : "否") + "　交易日历：" + (QpDataCalendar.HasYear(QpClock.Now.Year) ? ("同花顺缓存 " + QpDataCalendar.Count() + " 天") : "周末兜底（未配置同花顺日历）"));
                     b.AppendLine("  结论：" + (string.IsNullOrEmpty(s.quality.summary) ? "—" : s.quality.summary));
                     if (s.quality.reasons != null && s.quality.reasons.Count > 0)
                     {
@@ -161,7 +161,7 @@ namespace QuantPivot
                 foreach (QpSourceSpec sp in QpDataSourceRegistry.All)
                     b.AppendLine("  · " + sp.name + "（" + sp.kind + "，优先级 " + sp.priority + "，TTL " + QpDataSourceRegistry.TtlText(sp.ttlSec) + "）：" + sp.metrics + "；兜底：" + sp.fallback);
             }
-            DateTime qnow = DateTime.Now;
+            DateTime qnow = QpClock.Now;
             b.AppendLine();
             b.AppendLine("【一之三之二、能力矩阵（来源 × 数据集）】");
             foreach (QpSourceSpec sp in QpDataSourceRegistry.All)
@@ -217,7 +217,7 @@ namespace QuantPivot
             if (xr == null || xr.items == null || xr.items.Count == 0) b.AppendLine("  双源核验：尚未运行（不阻断；可在「因子中心」手动核验或等待收盘后自动任务）");
             else
             {
-                bool xfresh = QpCrossCheckService.IsFresh(xr, DateTime.Now);
+                bool xfresh = QpCrossCheckService.IsFresh(xr, QpClock.Now);
                 b.AppendLine("  双源核验：" + xr.SummaryText() + " · 生成 " + (string.IsNullOrEmpty(xr.generatedAt) ? "—" : xr.generatedAt) + (xfresh ? "" : "（已过期，不扣分）"));
                 if (xr.warnCount > 0 && xfresh && xr.items != null)
                 {
@@ -319,7 +319,7 @@ namespace QuantPivot
         {
             StringBuilder b = new StringBuilder();
             b.AppendLine("枢机 · 成本看板（v3.7）");
-            b.AppendLine("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            b.AppendLine("生成时间：" + QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             b.AppendLine();
             b.AppendLine("【一、今日操作单预估费用】");
             if (pr == null) b.AppendLine("  操作单尚未生成");

@@ -1020,7 +1020,7 @@ class Collector
         string boardSourceCache = "";
         List<BoardRow> sinaIndAll = new List<BoardRow>(), sinaConAll = new List<BoardRow>();
 
-        public bool Degraded { get { return degradedUntil > DateTime.Now; } }
+        public bool Degraded { get { return degradedUntil > QpClock.Now; } }
 
         static string Short(string s)
         {
@@ -1057,7 +1057,7 @@ class Collector
             if (cfg == null) cfg = new AppConfig();
             int newsBias = cfg.newsBias;
             double targetAmount = cfg.targetAmount;
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             string todayStr = now.ToString("yyyy-MM-dd");
             if (lastFetchDay != todayStr)
             {
@@ -1263,7 +1263,7 @@ class Collector
                     s.up = lastGood.up;
                     s.down = lastGood.down;
                 }
-                if (s.tradeDate.Length == 0 && now.DayOfWeek != DayOfWeek.Saturday && now.DayOfWeek != DayOfWeek.Sunday) s.tradeDate = todayStr;
+                if (s.tradeDate.Length == 0 && QpTradeCalendar.IsTradingDay(now, null)) s.tradeDate = todayStr;
             }
             else
             {
@@ -2060,7 +2060,7 @@ class Collector
 
         static string PhaseOf(DateTime now)
         {
-            if (now.DayOfWeek == DayOfWeek.Saturday || now.DayOfWeek == DayOfWeek.Sunday) return "休市";
+            if (!QpTradeCalendar.IsTradingDay(now, null)) return "休市";
             double m = now.Hour * 60 + now.Minute + now.Second / 60.0;
             if (m < 9 * 60 + 15) return "未开盘";
             if (m < 9 * 60 + 30) return "集合竞价";
@@ -2599,7 +2599,7 @@ class Collector
 
         static string DayDir(QuoteSnapshot s)
         {
-            string d = string.IsNullOrEmpty(s.tradeDate) ? DateTime.Now.ToString("yyyy-MM-dd") : s.tradeDate;
+            string d = string.IsNullOrEmpty(s.tradeDate) ? QpClock.Now.ToString("yyyy-MM-dd") : s.tradeDate;
             string p = Path.Combine(DataRoot, d);
             Directory.CreateDirectory(p);
             return p;
@@ -2653,7 +2653,7 @@ class Collector
             {
                 string path = Path.Combine(dir, "sources.log");
                 StringBuilder sb = new StringBuilder();
-                sb.Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+                sb.Append(QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss"));
                 sb.Append(" phase=").Append(s.phase);
                 sb.Append(" src=").Append(s.sourceSummary);
                 sb.Append(" complete=").Append(s.dataComplete).Append("/5");
@@ -3764,7 +3764,7 @@ class Collector
                         holdingsChanged = true;
                     h.amount = a; h.holdingProfit = p; h.yesterdayPnl = y;
                 }
-                if (holdingsChanged) cfg.holdingsBaseDate = DateTime.Now.ToString("yyyy-MM-dd");
+                if (holdingsChanged) cfg.holdingsBaseDate = QpClock.Now.ToString("yyyy-MM-dd");
                 ConfigStore.Save(cfg);
                 ConfigStore.SetAutoStart(autoStartCheck.Checked);
 
@@ -3919,8 +3919,8 @@ class Collector
         int NextIntervalMs()
         {
             AppConfig cfg = ConfigStore.Load();
-            DateTime now = DateTime.Now;
-            if (now.DayOfWeek == DayOfWeek.Saturday || now.DayOfWeek == DayOfWeek.Sunday) return 300000;
+            DateTime now = QpClock.Now;
+            if (!QpTradeCalendar.IsTradingDay(now, null)) return 300000;
             double m = now.Hour * 60 + now.Minute + now.Second / 60.0;
             bool morning = m >= 9 * 60 + 25 && m < 11 * 60 + 35;
             bool afternoon = m >= 12 * 60 + 55 && m < 15 * 60 + 5;
@@ -4030,7 +4030,7 @@ class Collector
                 alerted.Add("add");
                 Balloon("【达加仓条件】上证 " + F2(s.shPrice) + " 上穿20日线 " + F2(s.ma20) + "，预估成交 " + s.estAmount.ToString("F0") + " 亿 ≥ " + s.targetAmount.ToString("F0") + " 亿。", ToolTipIcon.Info);
             }
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             if (cfg.alert1445 && now.Hour == 14 && now.Minute >= 45 && !alerted.Contains("t1445"))
             {
                 alerted.Add("t1445");
@@ -4197,7 +4197,7 @@ class Collector
             AppConfig cfg = ConfigStore.Load();
             QuoteSnapshot s = new Collector().Fetch(cfg);
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine("=== QuantPivot dump " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " ===");
+            sb.AppendLine("=== QuantPivot dump " + QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss") + " ===");
             sb.AppendLine("phase=" + s.phase + " tradingDay=" + s.tradingDay + " tradeDate=" + s.tradeDate);
             sb.AppendLine("config: newsBias=" + cfg.newsBias + " targetAmount=" + cfg.targetAmount + " refreshSec=" + cfg.refreshSec + " holdingsBaseDate=" + cfg.holdingsBaseDate);
             sb.AppendLine("ths: status=" + s.thsStatus + " detail=" + s.thsDetail + " keySource=" + ThsKeyStore.GetSource());

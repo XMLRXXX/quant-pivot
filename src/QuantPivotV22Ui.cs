@@ -117,7 +117,7 @@ namespace QuantPivot
             try { planConfig = PlanStore.LoadConfig(portfolio); } catch { planConfig = new PlanConfig(); }
             try
             {
-                string today = DateTime.Now.ToString("yyyy-MM-dd");
+                string today = QpClock.Now.ToString("yyyy-MM-dd");
                 planChecked = PlanStore.LoadChecked(today);
                 string rp = Path.Combine(PlanStore.StateDir, "result-" + today + ".json");
                 if (File.Exists(rp))
@@ -154,7 +154,7 @@ namespace QuantPivot
             if (annLoading) { if (force) ShowToast("正在读取基金公告…"); return; }
             if (pstate == null || pstate.ActiveFunds == null) return;
             List<string> codes = new List<string>();
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             foreach (PortfolioFund f in pstate.ActiveFunds)
             {
                 if (f == null || f.exchangeTraded || !IsSixDigits(f.code)) continue;
@@ -183,7 +183,7 @@ namespace QuantPivot
                 {
                     try
                     {
-                        DateTime now2 = DateTime.Now;
+                        DateTime now2 = QpClock.Now;
                         foreach (KeyValuePair<string, QpAnnouncementResult> kv in results)
                         {
                             PortfolioFund f = PortfolioStore.FindFund(portfolio, kv.Key);
@@ -337,7 +337,7 @@ namespace QuantPivot
                 try
                 {
                     klineSeries = KlineService.LoadOrFetch(m, c, kind == "stock" || kind == "index" || kind == "etf" ? kind : "etf", klinePeriod, count, false);
-                    if (klineSeries != null && klineSeries.ok) klineLastLive = DateTime.Now;
+                    if (klineSeries != null && klineSeries.ok) klineLastLive = QpClock.Now;
                 }
                 catch (Exception ex) { KlineSeries ks = new KlineSeries(); ks.ok = false; ks.error = ex.Message; klineSeries = ks; }
                 klineLoading = false;
@@ -374,7 +374,7 @@ namespace QuantPivot
                     if (seq != klineSeq || closing) return;
                     klineSeries = ks;
                     klineLoading = false;
-                    if (ks != null && ks.ok) { klineLastLive = DateTime.Now; klineLiveCount = 1; }
+                    if (ks != null && ks.ok) { klineLastLive = QpClock.Now; klineLiveCount = 1; }
                     Invalidate();
                 });
             });
@@ -387,7 +387,7 @@ namespace QuantPivot
             if (activeItem.market == "us") return false;
             if (klinePeriod != "day" && !KlineService.IsIntradayPeriod(klinePeriod)) return false;
             if (WindowState == FormWindowState.Minimized) return false;
-            return KlineService.IsTradingTime(DateTime.Now);
+            return KlineService.IsTradingTime(QpClock.Now);
         }
 
         void V22TickKlineLive()
@@ -396,7 +396,7 @@ namespace QuantPivot
             if (klineLoading || klineLiveLoading) return;
             int quiet = KlineService.IsIntradayPeriod(klinePeriod) ? 5 : 30;
             if (klineLiveCount == 0) quiet = 1; // 非交易日/首次进入后遇到开盘，尽快刷新
-            if ((DateTime.Now - klineLastLive).TotalSeconds < quiet) return;
+            if ((QpClock.Now - klineLastLive).TotalSeconds < quiet) return;
             V22StartKlineLiveFetch();
         }
 
@@ -422,7 +422,7 @@ namespace QuantPivot
                     {
                         klineSeries = ks;
                         klineLiveCount++;
-                        if (ks.ok) klineLastLive = DateTime.Now;
+                        if (ks.ok) klineLastLive = QpClock.Now;
                         Invalidate();
                     }
                 });
@@ -597,7 +597,7 @@ namespace QuantPivot
         void V22OpenLimitPool()
         {
             string date = snapshot == null ? "" : snapshot.tradeDate;
-            if (string.IsNullOrEmpty(date)) date = DateTime.Now.ToString("yyyy-MM-dd");
+            if (string.IsNullOrEmpty(date)) date = QpClock.Now.ToString("yyyy-MM-dd");
             Cursor = Cursors.WaitCursor;
             LimitPoolData d = null;
             try { d = LimitPoolService.Fetch(date, false); } catch { }
@@ -617,7 +617,7 @@ namespace QuantPivot
                 using (SaveFileDialog dlg = new SaveFileDialog())
                 {
                     dlg.Filter = "CSV 文件 (*.csv)|*.csv";
-                    dlg.FileName = klineSeries.code + "_" + klineSeries.period + "_" + DateTime.Now.ToString("yyyyMMdd") + ".csv";
+                    dlg.FileName = klineSeries.code + "_" + klineSeries.period + "_" + QpClock.Now.ToString("yyyyMMdd") + ".csv";
                     if (dlg.ShowDialog(this) != DialogResult.OK) return;
                     StringBuilder sb = new StringBuilder();
                     sb.AppendLine("date,open,high,low,close,volume,amount,pct");
@@ -1339,7 +1339,7 @@ namespace QuantPivot
             }
             else if (klinePeriod == "day" || KlineService.IsIntradayPeriod(klinePeriod))
             {
-                bool trading = KlineService.IsTradingTime(DateTime.Now);
+                bool trading = KlineService.IsTradingTime(QpClock.Now);
                 if (V22KlineLivePolling())
                 {
                     int sec = KlineService.IsIntradayPeriod(klinePeriod) ? 5 : 30;

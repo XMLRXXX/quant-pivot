@@ -134,7 +134,7 @@ namespace QuantPivot
 
         static int TtlSeconds(string period)
         {
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             bool trading = IsTradingTime(now);
             if (trading && IsIntradayPeriod(period)) return 3;
             if (trading) return 180;
@@ -322,7 +322,7 @@ namespace QuantPivot
                 else if (bars[i - 1].close > 0) bars[i].pct = (bars[i].close / bars[i - 1].close - 1) * 100.0;
                 if (bars[i].amount <= 0 && bars[i].volume > 0) bars[i].amount = bars[i].volume * bars[i].close * 100.0;
             }
-            s.bars = bars; s.ok = bars.Count > 0; s.source = "腾讯K线"; s.adjust = adj == "hfq" ? "后复权" : (adj == "qfq" ? "前复权" : "不复权"); s.fetchedAt = UnixNow(); s.fetchedAtText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture); s.schemaVersion = SchemaVersion; s.error = "";
+            s.bars = bars; s.ok = bars.Count > 0; s.source = "腾讯K线"; s.adjust = adj == "hfq" ? "后复权" : (adj == "qfq" ? "前复权" : "不复权"); s.fetchedAt = UnixNow(); s.fetchedAtText = QpClock.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture); s.schemaVersion = SchemaVersion; s.error = "";
             return s;
         }
 
@@ -381,7 +381,7 @@ namespace QuantPivot
                 if (i == 0) bars[i].pct = double.NaN;
                 else if (bars[i - 1].close > 0) bars[i].pct = (bars[i].close / bars[i - 1].close - 1) * 100.0;
             }
-            s.bars = bars; s.ok = bars.Count > 0; s.source = "腾讯分钟K线"; s.adjust = "不复权"; s.fetchedAt = UnixNow(); s.fetchedAtText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture); s.schemaVersion = SchemaVersion; s.error = bars.Count > 0 ? "" : "腾讯分钟K线无有效数据";
+            s.bars = bars; s.ok = bars.Count > 0; s.source = "腾讯分钟K线"; s.adjust = "不复权"; s.fetchedAt = UnixNow(); s.fetchedAtText = QpClock.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture); s.schemaVersion = SchemaVersion; s.error = bars.Count > 0 ? "" : "腾讯分钟K线无有效数据";
             return s;
         }
 
@@ -421,7 +421,7 @@ namespace QuantPivot
                 if (i == 0) bars[i].pct = double.NaN;
                 else if (bars[i - 1].close > 0) bars[i].pct = (bars[i].close / bars[i - 1].close - 1) * 100.0;
             }
-            r.bars = bars; r.ok = bars.Count > 0; r.source = "新浪K线"; r.adjust = "不复权"; r.fetchedAt = UnixNow(); r.fetchedAtText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture); r.error = "";
+            r.bars = bars; r.ok = bars.Count > 0; r.source = "新浪K线"; r.adjust = "不复权"; r.fetchedAt = UnixNow(); r.fetchedAtText = QpClock.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture); r.error = "";
             return r;
         }
 
@@ -494,7 +494,7 @@ namespace QuantPivot
                 if (i == 0) bars[i].pct = double.NaN;
                 else if (bars[i - 1].close > 0) bars[i].pct = (bars[i].close / bars[i - 1].close - 1) * 100.0;
             }
-            r.bars = bars; r.ok = bars.Count > 0; r.source = "新浪美股K线"; r.adjust = "不复权"; r.fetchedAt = UnixNow(); r.fetchedAtText = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture); r.schemaVersion = SchemaVersion; r.error = "";
+            r.bars = bars; r.ok = bars.Count > 0; r.source = "新浪美股K线"; r.adjust = "不复权"; r.fetchedAt = UnixNow(); r.fetchedAtText = QpClock.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture); r.schemaVersion = SchemaVersion; r.error = "";
             return r;
         }
 
@@ -564,7 +564,7 @@ namespace QuantPivot
             }
             int ohlcBad = 0, priceBad = 0, unsorted = 0, dup = 0, future = 0;
             string badSample = "";
-            DateTime today = DateTime.Today;
+            DateTime today = QpClock.Today;
             for (int i = 0; i < s.bars.Count; i++)
             {
                 Bar b = s.bars[i];
@@ -613,7 +613,7 @@ namespace QuantPivot
             string keepNote = s.qualityNote ?? "";
             s.qualityLevel = hadWarn ? "WARN" : "PASS";
             s.qualityNote = hadWarn && keepNote.Length > 0 ? keepNote : ("已校验 " + s.bars.Count + " 根 · " + s.source);
-            if (string.IsNullOrEmpty(s.fetchedAtText)) s.fetchedAtText = s.fetchedAt > 0 ? DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) : "";
+            if (string.IsNullOrEmpty(s.fetchedAtText)) s.fetchedAtText = s.fetchedAt > 0 ? QpClock.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) : "";
             return s;
         }
     }
@@ -649,7 +649,7 @@ namespace QuantPivot
             lock (sync)
             {
                 Entry e;
-                if (cache.TryGetValue(key, out e) && (DateTime.Now - e.at).TotalSeconds < 90) return e.p;
+                if (cache.TryGetValue(key, out e) && (QpClock.Now - e.at).TotalSeconds < 90) return e.p;
             }
             StockProfile p = new StockProfile();
             p.source = "腾讯行情";
@@ -689,7 +689,7 @@ namespace QuantPivot
                 }
             }
             catch { p.ok = false; }
-            lock (sync) { cache[key] = new Entry { p = p, at = DateTime.Now }; }
+            lock (sync) { cache[key] = new Entry { p = p, at = QpClock.Now }; }
             return p;
         }
     }
@@ -713,7 +713,7 @@ namespace QuantPivot
         {
             lock (sync)
             {
-                if ((DateTime.Now - cachedAt).TotalSeconds < 90 && cached.Count > 0) return new List<MacroQuote>(cached);
+                if ((QpClock.Now - cachedAt).TotalSeconds < 90 && cached.Count > 0) return new List<MacroQuote>(cached);
             }
             List<MacroQuote> list = new List<MacroQuote>();
             try
@@ -754,7 +754,7 @@ namespace QuantPivot
             catch { }
             if (list.Count > 0)
             {
-                lock (sync) { cached = new List<MacroQuote>(list); cachedAt = DateTime.Now; }
+                lock (sync) { cached = new List<MacroQuote>(list); cachedAt = QpClock.Now; }
             }
             return list;
         }
@@ -816,7 +816,7 @@ namespace QuantPivot
         {
             lock (sync)
             {
-                if (!force && cached.Count > 0 && (DateTime.Now - cachedAt).TotalSeconds < 60) return new List<UsQuote>(cached);
+                if (!force && cached.Count > 0 && (QpClock.Now - cachedAt).TotalSeconds < 60) return new List<UsQuote>(cached);
             }
             List<UsQuote> list = new List<UsQuote>();
             try
@@ -853,7 +853,7 @@ namespace QuantPivot
             catch { }
             if (list.Count > 0)
             {
-                lock (sync) { cached = new List<UsQuote>(list); cachedAt = DateTime.Now; }
+                lock (sync) { cached = new List<UsQuote>(list); cachedAt = QpClock.Now; }
             }
             return list;
         }

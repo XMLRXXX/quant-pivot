@@ -723,7 +723,7 @@ namespace QuantPivot
 
         public static string BuildCenterText(AppConfig cfg, QuoteSnapshot snap, PortfolioState st, PortfolioData pf, PlanConfig pcfg, PlanResult pr)
         {
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             StringBuilder b = new StringBuilder();
             b.AppendLine("枢机 · 证据卡与验证（v4.2）");
             b.AppendLine("生成时间：" + now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));

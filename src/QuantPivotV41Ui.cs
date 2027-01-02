@@ -293,9 +293,8 @@ namespace QuantPivot
         {
             try
             {
-                DateTime now = DateTime.Now;
-                if (now.DayOfWeek == DayOfWeek.Saturday || now.DayOfWeek == DayOfWeek.Sunday) return;
-                try { if (!QpDataCalendar.IsTradingDay(now)) return; } catch { }
+                DateTime now = QpClock.Now;
+                if (!QpTradeCalendar.IsTradingDay(now, null)) return;
                 if (now.TimeOfDay < new TimeSpan(15, 15, 0)) return;
                 if ((now - lastCheck).TotalSeconds < 45) return;
                 lastCheck = now;

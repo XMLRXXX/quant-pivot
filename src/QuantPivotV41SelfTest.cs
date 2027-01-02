@@ -118,16 +118,16 @@ namespace QuantPivot
             try
             {
                 QpCrossCheckReport r = new QpCrossCheckReport();
-                r.generatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                r.generatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss");
                 r.warnCount = 1;
                 QpCrossCheckItem it = new QpCrossCheckItem(); it.code = "510300"; it.name = "沪深300ETF"; it.status = "WARN"; it.note = "收盘价差异超过容差";
                 r.items.Add(it);
                 string reason;
-                bool freshWarn = QpCrossCheckService.IsFreshWarn(r, DateTime.Now, out reason) && reason.IndexOf("双源核验冲突") >= 0;
-                r.generatedAt = DateTime.Now.AddDays(-3).ToString("yyyy-MM-dd HH:mm:ss");
-                bool stale = !QpCrossCheckService.IsFreshWarn(r, DateTime.Now, out reason);
-                r.generatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"); r.warnCount = 0; it.status = "PASS";
-                bool noWarn = !QpCrossCheckService.IsFreshWarn(r, DateTime.Now, out reason);
+                bool freshWarn = QpCrossCheckService.IsFreshWarn(r, QpClock.Now, out reason) && reason.IndexOf("双源核验冲突") >= 0;
+                r.generatedAt = QpClock.Now.AddDays(-3).ToString("yyyy-MM-dd HH:mm:ss");
+                bool stale = !QpCrossCheckService.IsFreshWarn(r, QpClock.Now, out reason);
+                r.generatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss"); r.warnCount = 0; it.status = "PASS";
+                bool noWarn = !QpCrossCheckService.IsFreshWarn(r, QpClock.Now, out reason);
                 check("v41 crosscheck quality gate", freshWarn && stale && noWarn, "fresh=" + freshWarn + " stale=" + stale + " noWarn=" + noWarn + " reason=" + reason);
             }
             catch (Exception ex) { check("v41 crosscheck quality gate", false, ex.Message); }

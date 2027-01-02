@@ -22,8 +22,13 @@
     return Date.now();
   }
   function todayStr(d) {
-    const x = d || new Date();
     const p = function (n) { return (n < 10 ? '0' : '') + n; };
+    if (!d) {
+      // 默认按北京时间（UTC+8）取日期，不受设备时区设置影响。
+      const b = new Date(Date.now() + 8 * 3600000);
+      return b.getUTCFullYear() + '-' + p(b.getUTCMonth() + 1) + '-' + p(b.getUTCDate());
+    }
+    const x = d;
     return x.getFullYear() + '-' + p(x.getMonth() + 1) + '-' + p(x.getDate());
   }
   function uid(prefix) {

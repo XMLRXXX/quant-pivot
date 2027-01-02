@@ -211,7 +211,7 @@ namespace QuantPivot
 
         public static void FillKlineComparison(QpCrossCheckItem it, QpOfficialQuote primary, QpOfficialQuote secondary, string primaryErr, string secondaryErr)
         {
-            it.updatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            it.updatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             it.metric = "收盘价";
             if (primary != null)
             {
@@ -285,7 +285,7 @@ namespace QuantPivot
             date = ""; nav = double.NaN; err = "";
             try
             {
-                string url = "https://api.fund.eastmoney.com/f10/lsjz?fundCode=" + Uri.EscapeDataString(code) + "&pageIndex=1&pageSize=5&_=" + DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture);
+                string url = "https://api.fund.eastmoney.com/f10/lsjz?fundCode=" + Uri.EscapeDataString(code) + "&pageIndex=1&pageSize=5&_=" + QpClock.Now.Ticks.ToString(CultureInfo.InvariantCulture);
                 string txt = HttpGet(url, "https://fundf10.eastmoney.com/", TimeoutMs);
                 Dictionary<string, object> root = Api.ParseJson(txt);
                 Dictionary<string, object> data = J.D(root == null ? null : (root.ContainsKey("Data") ? root["Data"] : null));
@@ -347,7 +347,7 @@ namespace QuantPivot
 
         public static void FillNavComparison(QpCrossCheckItem it, string pDate, double pNav, string sDate, double sNav, string pErr, string sErr)
         {
-            it.updatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            it.updatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             it.metric = "单位净值";
             it.primaryDate = pDate ?? ""; it.secondaryDate = sDate ?? "";
             it.primaryValue = pNav; it.secondaryValue = sNav;
@@ -400,7 +400,7 @@ namespace QuantPivot
 
         public static QpCrossCheckReport Run(PortfolioState st, bool includeRecommendations)
         {
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             QpCrossCheckReport r = new QpCrossCheckReport();
             r.generatedAt = now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             r.notes.Add("核验字段：指数/ETF 收盘价（同一交易日差 ≤0.05% 或 0.001 为通过）；场外基金单位净值（同一净值日差 ≤0.0001 为通过）。");
@@ -546,7 +546,7 @@ namespace QuantPivot
                 Directory.CreateDirectory(CkDir);
                 string json = SafeJson(r);
                 File.WriteAllText(LatestPath, json, new UTF8Encoding(false));
-                string day = string.IsNullOrEmpty(r.tradeDate) ? DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : r.tradeDate;
+                string day = string.IsNullOrEmpty(r.tradeDate) ? QpClock.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : r.tradeDate;
                 File.WriteAllText(Path.Combine(CkDir, day + ".json"), json, new UTF8Encoding(false));
                 return LatestPath;
             }
@@ -622,7 +622,7 @@ namespace QuantPivot
 
         public static string BriefText()
         {
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             if (briefCacheText.Length > 0 && (now - briefCacheAt).TotalSeconds < 3.0) return briefCacheText;
             int fn = QpFactorRegistry.All().Count;
             QpCrossCheckReport r = LoadLatest();
@@ -647,8 +647,8 @@ namespace QuantPivot
             b.AppendLine("生成时间：" + (string.IsNullOrEmpty(r.generatedAt) ? "—" : r.generatedAt) + "　参考交易日：" + (string.IsNullOrEmpty(r.tradeDate) ? "—" : r.tradeDate));
             b.AppendLine("结果：" + r.SummaryText());
             string dummyReason;
-            bool freshWarn = IsFreshWarn(r, DateTime.Now, out dummyReason);
-            b.AppendLine("质量联动：" + (freshWarn ? "存在新鲜冲突 → 质量报告记 WARN，禁止可执行买单（卖出不受影响）" : (IsFresh(r, DateTime.Now) ? "无新鲜冲突，不阻断" : "报告已过期，不触发质量扣分")));
+            bool freshWarn = IsFreshWarn(r, QpClock.Now, out dummyReason);
+            b.AppendLine("质量联动：" + (freshWarn ? "存在新鲜冲突 → 质量报告记 WARN，禁止可执行买单（卖出不受影响）" : (IsFresh(r, QpClock.Now) ? "无新鲜冲突，不阻断" : "报告已过期，不触发质量扣分")));
             b.AppendLine();
             b.AppendLine("【核验明细】");
             if (r.items == null || r.items.Count == 0) b.AppendLine("  （无条目）");

@@ -517,6 +517,12 @@ namespace QuantPivot
                 check("v32 live cache + scroll hits", false, ex.GetType().Name + ": " + ex.Message);
             }
 
+            // 北京时间与节假日：不受 Windows 时区影响；工作日节假日按休市处理。
+            DateTime bjNow = QpClock.Now;
+            check("clock beijing utc+8", Math.Abs((bjNow - DateTime.UtcNow.AddHours(8)).TotalSeconds) < 5, "delta=" + (bjNow - DateTime.UtcNow.AddHours(8)).TotalSeconds.ToString("F1") + "s");
+            check("calendar 2027 new year closed", !QpTradeCalendar.IsTradingDay(new DateTime(2027, 1, 1), null) && !QpTradeCalendar.IsTradingDay(new DateTime(2027, 1, 3), null) && QpTradeCalendar.IsTradingDay(new DateTime(2027, 1, 4), null), "2027-01-01=" + QpTradeCalendar.IsTradingDay(new DateTime(2027, 1, 1), null));
+            check("window holiday closed", QpTradeCalendar.WindowStatus(new DateTime(2027, 1, 1, 14, 45, 0), null).StartsWith("休市"), QpTradeCalendar.WindowStatus(new DateTime(2027, 1, 1, 14, 45, 0), null));
+
             // empty holdings must persist (no resurrection of defaults)
             AppConfig emptyCfg = new AppConfig();
             emptyCfg.holdings = new List<HoldingConfig>();
@@ -1163,8 +1169,8 @@ namespace QuantPivot
         {
             int sec = 60;
             try { sec = Math.Max(15, ConfigStore.Load().refreshSec); } catch { }
-            DateTime now = DateTime.Now;
-            bool weekday = now.DayOfWeek != DayOfWeek.Saturday && now.DayOfWeek != DayOfWeek.Sunday;
+            DateTime now = QpClock.Now;
+            bool weekday = QpTradeCalendar.IsTradingDay(now, null);
             TimeSpan t = now.TimeOfDay;
             if (weekday && t >= new TimeSpan(9, 10, 0) && t <= new TimeSpan(15, 15, 0))
                 return sec * 1000;
@@ -1174,7 +1180,7 @@ namespace QuantPivot
         void ApplySnapshot(QuoteSnapshot s)
         {
             snapshot = s;
-            lastUpdate = DateTime.Now;
+            lastUpdate = QpClock.Now;
             shSeries = HistoryStore.LoadRecentShSeries(40);
             ReloadHoldingsCache();
             reviewDirty = true;
@@ -1192,7 +1198,7 @@ namespace QuantPivot
             if (s == null) return;
             bool cut = config.alertCut && Ok(s.shPrice) && Ok(s.prevLow) && s.shPrice < s.prevLow;
             bool add = config.alertAdd && Ok(s.shPrice) && Ok(s.ma20) && Ok(s.estAmount) && s.shPrice > s.ma20 && s.estAmount >= s.targetAmount;
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             bool rv = config.alert1445 && s.tradingDay && s.phase == "交易中" && (now.Hour > 14 || (now.Hour == 14 && now.Minute >= 45));
             bool fund = false;
             if (config.alertFund && s.funds != null)
@@ -1266,7 +1272,7 @@ namespace QuantPivot
         void ShowToast(string text)
         {
             toast = text ?? "";
-            toastUntil = DateTime.Now.AddSeconds(3.2);
+            toastUntil = QpClock.Now.AddSeconds(3.2);
             toastTimer.Stop();
             toastTimer.Start();
             Invalidate();
@@ -1804,7 +1810,7 @@ namespace QuantPivot
             {
                 try
                 {
-                    string txt = QpV43CenterService.BuildMonitorCenter(config, snapshot, pstate, portfolio, DateTime.Now, true);
+                    string txt = QpV43CenterService.BuildMonitorCenter(config, snapshot, pstate, portfolio, QpClock.Now, true);
                     using (QpInsightForm dlg = new QpInsightForm("监控中心", txt)) dlg.ShowDialog(this);
                 }
                 catch (Exception ex) { ShowToast("打开监控中心失败：" + ex.Message); }
@@ -1988,7 +1994,7 @@ namespace QuantPivot
                 v4PaperTab = variant == "paper" ? "paper" : "guide";
                 if (v4PaperTab == "paper" && v4Paper == null)
                 {
-                    try { v4Paper = PaperEngine.LoadSnapshot(portfolio, DateTime.Now); } catch { v4Paper = null; }
+                    try { v4Paper = PaperEngine.LoadSnapshot(portfolio, QpClock.Now); } catch { v4Paper = null; }
                 }
             }
             if (page == 1)
@@ -2118,7 +2124,7 @@ namespace QuantPivot
 
             if (liveChromeCache == null || liveContentCache == null) return;
             BlitLiveCaches(g, k, bw, bh);
-            if (!string.IsNullOrEmpty(toast) && DateTime.Now <= toastUntil)
+            if (!string.IsNullOrEmpty(toast) && QpClock.Now <= toastUntil)
             {
                 GraphicsState st = g.Save();
                 g.ScaleTransform(k, k);
@@ -2346,7 +2352,7 @@ namespace QuantPivot
 
         void DrawToast(Graphics g, Palette p, float W, float H)
         {
-            if (string.IsNullOrEmpty(toast) || DateTime.Now > toastUntil) return;
+            if (string.IsNullOrEmpty(toast) || QpClock.Now > toastUntil) return;
             float tw = Math.Max(160, DrawKit.Measure(g, toast, f13b) + 40);
             float x = W - 24 - tw;
             float y = H - 24 - 42;
@@ -2714,7 +2720,7 @@ namespace QuantPivot
             }
             if (config.alert1445 && s.tradingDay)
             {
-                DateTime now = DateTime.Now;
+                DateTime now = QpClock.Now;
                 bool after = now.Hour > 14 || (now.Hour == 14 && now.Minute >= 45);
                 if (after && s.phase == "交易中")
                     list.Add(Att(2, "14:45 复核", "检查量能、档位与持仓", "nav", "2"));
@@ -3853,7 +3859,7 @@ namespace QuantPivot
             KlineSeries bench;
             if (offline) bench = KlineService.LoadCached("sh", "000300", "day");
             else bench = KlineService.LoadOrFetch("sh", "000300", "index", "day", 160, false);
-            return QpPlanLedger.BuildStats(recs, series, bench, DateTime.Now);
+            return QpPlanLedger.BuildStats(recs, series, bench, QpClock.Now);
         }
 
         void V3BuildForwardStatsSync()

@@ -155,7 +155,7 @@ namespace QuantPivot
             {
                 data = new PortfolioData();
                 data.version = 2;
-                string baseDate = (cfg != null && !string.IsNullOrEmpty(cfg.holdingsBaseDate)) ? cfg.holdingsBaseDate : DateTime.Now.ToString("yyyy-MM-dd");
+                string baseDate = (cfg != null && !string.IsNullOrEmpty(cfg.holdingsBaseDate)) ? cfg.holdingsBaseDate : QpClock.Now.ToString("yyyy-MM-dd");
                 data.openingDate = baseDate;
                 if (cfg != null && cfg.holdings != null)
                 {
@@ -239,7 +239,7 @@ namespace QuantPivot
         {
             if (data == null) return;
             if (data.version <= 0) data.version = 2;
-            if (data.openingDate == null) data.openingDate = DateTime.Now.ToString("yyyy-MM-dd");
+            if (data.openingDate == null) data.openingDate = QpClock.Now.ToString("yyyy-MM-dd");
             if (data.funds == null) data.funds = new List<PortfolioFund>();
             if (data.openings == null) data.openings = new List<OpeningPosition>();
             if (data.trades == null) data.trades = new List<TradeRecord>();
@@ -297,7 +297,7 @@ namespace QuantPivot
                 if (t == null) continue;
                 if (t.id == null) t.id = Guid.NewGuid().ToString("N");
                 t.type = NormalizeTradeType(t.type);
-                if (t.date == null) t.date = DateTime.Now.ToString("yyyy-MM-dd");
+                if (t.date == null) t.date = QpClock.Now.ToString("yyyy-MM-dd");
                 if (t.confirmDate == null) t.confirmDate = "";
                 if (string.IsNullOrEmpty(t.status)) t.status = "confirmed";
                 if (t.note == null) t.note = "";
@@ -527,7 +527,7 @@ namespace QuantPivot
             f = new PortfolioFund();
             f.code = code; f.name = string.IsNullOrEmpty(name) ? code : name;
             f.group = "其他";
-            f.addedDate = DateTime.Now.ToString("yyyy-MM-dd");
+            f.addedDate = QpClock.Now.ToString("yyyy-MM-dd");
             if (kind == "etf")
             {
                 f.etfCode = code; f.lookthroughCode = code; f.etfName = f.name;
@@ -545,7 +545,7 @@ namespace QuantPivot
             if (FindFund(data, code) == null) return;
             OpeningPosition op = new OpeningPosition();
             op.code = code; op.amount = amount; op.holdingProfit = profit; op.yesterdayPnl = yesterday;
-            op.date = string.IsNullOrEmpty(date) ? DateTime.Now.ToString("yyyy-MM-dd") : date;
+            op.date = string.IsNullOrEmpty(date) ? QpClock.Now.ToString("yyyy-MM-dd") : date;
             op.note = note ?? "";
             data.openings.Add(op);
         }
@@ -555,9 +555,9 @@ namespace QuantPivot
             TradeRecord t = new TradeRecord();
             t.id = Guid.NewGuid().ToString("N");
             t.code = code; t.type = NormalizeTradeType(type); t.amount = amount; t.profit = profit;
-            t.date = string.IsNullOrEmpty(date) ? DateTime.Now.ToString("yyyy-MM-dd") : date;
+            t.date = string.IsNullOrEmpty(date) ? QpClock.Now.ToString("yyyy-MM-dd") : date;
             t.note = note ?? "";
-            long stamp = DateTime.Now.Ticks;
+            long stamp = QpClock.Now.Ticks;
             if (data != null && data.trades != null)
             {
                 foreach (TradeRecord old in data.trades)
@@ -912,7 +912,7 @@ namespace QuantPivot
                         {
                             q.dateText = dt.ToString("yyyy-MM-dd");
                             q.timeText = dt.ToString("yyyy-MM-dd HH:mm:ss");
-                            q.statusText = dt.Date < DateTime.Today ? "截至收盘" : "行情时间";
+                            q.statusText = dt.Date < QpClock.Today ? "截至收盘" : "行情时间";
                         }
                         else
                         {
@@ -948,7 +948,7 @@ namespace QuantPivot
                 double vol = ParseDouble(p[8]); q.volume = double.IsNaN(vol) ? double.NaN : vol / 100.0;
                 q.amount = ParseDouble(p[9]);
                 q.dateText = p[30].Trim(); q.timeText = p[30].Trim() + " " + p[31].Trim();
-                q.statusText = q.dateText != DateTime.Today.ToString("yyyy-MM-dd") ? "截至收盘" : "行情时间";
+                q.statusText = q.dateText != QpClock.Today.ToString("yyyy-MM-dd") ? "截至收盘" : "行情时间";
                 if (!double.IsNaN(q.price) && !double.IsNaN(q.prevClose) && q.prevClose > 0)
                 {
                     q.change = q.price - q.prevClose;

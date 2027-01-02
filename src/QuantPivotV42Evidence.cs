@@ -453,7 +453,7 @@ namespace QuantPivot
 
         public static string ExplainOrder(PlanOrder o, PlanResult plan, AppConfig cfg, QuoteSnapshot snap, PortfolioState st, PortfolioData pf, PlanConfig pcfg, bool persist)
         {
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             QpEvidenceCard c = BuildCard(o, plan, cfg, snap, st, pf, pcfg, now);
             if (persist)
             {

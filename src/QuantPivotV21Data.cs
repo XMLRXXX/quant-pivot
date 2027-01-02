@@ -293,7 +293,7 @@ namespace QuantPivot
 
         public static TushareResult Test(string token, out string message)
         {
-            DateTime today = DateTime.Today;
+            DateTime today = QpClock.Today;
             Dictionary<string, object> pars = new Dictionary<string, object>();
             pars["exchange"] = "SSE";
             pars["start_date"] = today.AddDays(-7).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
@@ -480,7 +480,7 @@ namespace QuantPivot
             string token = TushareKeyStore.GetApiKey();
             st.configured = token.Length > 0;
             st.source = TushareKeyStore.GetSource();
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             string today = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             string stamp = V21Time.Stamp(now);
             if (token.Length == 0)
@@ -675,7 +675,7 @@ namespace QuantPivot
                 if (a == null || c == null || a.rows.Count < 21 || c.rows.Count < 21) return false;
                 DateTime last;
                 if (!DateTime.TryParse(a.rows[a.rows.Count - 1].date, out last)) return false;
-                if ((DateTime.Today - last.Date).TotalDays > 20) return false;
+                if ((QpClock.Today - last.Date).TotalDays > 20) return false;
                 sh = a.rows; sz = b == null ? null : b.rows; hs = c.rows;
                 return true;
             }
@@ -913,7 +913,7 @@ namespace QuantPivot
             Dictionary<string, object> data = J.D(root.ContainsKey("data") ? root["data"] : null);
             IList list = J.L(data != null && data.ContainsKey("list") ? data["list"] : null);
             if (list == null) return res;
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             foreach (object o in list)
             {
                 Dictionary<string, object> d = J.D(o);
@@ -960,7 +960,7 @@ namespace QuantPivot
             Dictionary<string, object> data = J.D(root.ContainsKey("data") ? root["data"] : null);
             IList list = J.L(data != null && data.ContainsKey("fastNewsList") ? data["fastNewsList"] : null);
             if (list == null) return res;
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             foreach (object o in list)
             {
                 Dictionary<string, object> d = J.D(o);
@@ -999,7 +999,7 @@ namespace QuantPivot
             Dictionary<string, object> feed = J.D(data != null && data.ContainsKey("feed") ? data["feed"] : null);
             IList list = J.L(feed != null && feed.ContainsKey("list") ? feed["list"] : null);
             if (list == null) return res;
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             foreach (object o in list)
             {
                 Dictionary<string, object> d = J.D(o);
@@ -1038,7 +1038,7 @@ namespace QuantPivot
             object raw = Api.DeserializeAny(json);
             IList arr = raw as IList;
             if (arr == null) return res;
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             foreach (object o in arr)
             {
                 Dictionary<string, object> d = J.D(o);
@@ -1086,7 +1086,7 @@ namespace QuantPivot
             List<NewsItem> res = new List<NewsItem>();
             string html = yearHtml ?? "";
             MatchCollection ms = Regex.Matches(html, "<a[^>]+href=['\"]([^'\"]+)['\"][^>]*>([\\s\\S]*?)</a>");
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             foreach (Match m in ms)
             {
                 string text = CleanText(m.Groups[2].Value);
@@ -1147,7 +1147,7 @@ namespace QuantPivot
                 if (double.IsNaN(y.spread) && !double.IsNaN(y.y10) && !double.IsNaN(y.y2)) y.spread = y.y10 - y.y2;
                 y.ok = true;
                 y.source = "中债国债收益率曲线 · 东方财富";
-                y.updatedAt = V21Time.Stamp(DateTime.Now);
+                y.updatedAt = V21Time.Stamp(QpClock.Now);
             }
             catch (Exception ex) { err = NewsCenter.ShortErr(ex); }
             return y;
@@ -1159,7 +1159,7 @@ namespace QuantPivot
             Dictionary<string, object> root = Api.ParseJson(json);
             IList list = J.L(root.ContainsKey("data") ? root["data"] : null);
             if (list == null) return res;
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             foreach (object o in list)
             {
                 Dictionary<string, object> d = J.D(o);
@@ -1197,7 +1197,7 @@ namespace QuantPivot
             Dictionary<string, object> root = Api.ParseJson(json);
             IList list = J.L(root.ContainsKey("results") ? root["results"] : null);
             if (list == null) return res;
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             foreach (object o in list)
             {
                 Dictionary<string, object> d = J.D(o);
@@ -1280,7 +1280,7 @@ namespace QuantPivot
             ec.ok = ec.stocks.Count > 0 || ec.etfs.Count > 0;
             if (!ec.ok) err = "行情为空";
             ec.source = "腾讯行情";
-            ec.updatedAt = V21Time.Stamp(DateTime.Now);
+            ec.updatedAt = V21Time.Stamp(QpClock.Now);
             return ec;
         }
     }
@@ -1400,7 +1400,7 @@ namespace QuantPivot
 
         static bool IsTradingWindow(DateTime now)
         {
-            if (now.DayOfWeek == DayOfWeek.Saturday || now.DayOfWeek == DayOfWeek.Sunday) return false;
+            if (!QpTradeCalendar.IsTradingDay(now, null)) return false;
             TimeSpan t = now.TimeOfDay;
             return t >= new TimeSpan(9, 10, 0) && t <= new TimeSpan(15, 5, 0);
         }
@@ -1451,7 +1451,7 @@ namespace QuantPivot
             }
             if (mod == "news")
             {
-                string em = "https://np-listapi.eastmoney.com/comm/web/getFastNewsList?client=web&biz=web_724&fastColumn=102&sortEnd=&pageSize=40&req_trace=" + DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture);
+                string em = "https://np-listapi.eastmoney.com/comm/web/getFastNewsList?client=web&biz=web_724&fastColumn=102&sortEnd=&pageSize=40&req_trace=" + QpClock.Now.Ticks.ToString(CultureInfo.InvariantCulture);
                 string err1 = "";
                 try
                 {
@@ -1517,7 +1517,7 @@ namespace QuantPivot
             }
             if (mod == "report")
             {
-                DateTime today = DateTime.Today;
+                DateTime today = QpClock.Today;
                 string beg = today.AddDays(-120).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 string end = today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 string url = "https://reportapi.eastmoney.com/report/list?industryCode=*&pageSize=40&industry=*&rating=&ratingChange=&beginTime=" + beg + "&endTime=" + end + "&pageNo=1&fields=&qType=0&orgCode=&code=&rcode=&p=1&pageNum=1";
@@ -1670,7 +1670,7 @@ namespace QuantPivot
 
         public static IntelSnapshot RefreshAll(AppConfig cfg, IntelContext ctx, bool force)
         {
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             IntelSnapshot s = LoadCached();
             string[] mods = { "ann", "news", "policy", "report", "qa" };
             foreach (string mod in mods)

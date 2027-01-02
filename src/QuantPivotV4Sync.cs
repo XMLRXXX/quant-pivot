@@ -49,7 +49,7 @@ namespace QuantPivot
             List<WatchItem> wl = WatchStore.Load();
             Dictionary<string, object> state = new Dictionary<string, object>();
             state["appVersion"] = "desktop-4.3.0";
-            state["exportedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            state["exportedAt"] = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             state["config"] = ParseDict(Api.Serialize(cfg));
             state["portfolio"] = ParseDict(Api.Serialize(pdata));
             state["plan"] = ParseDict(Api.Serialize(pcfg));
@@ -73,7 +73,7 @@ namespace QuantPivot
         public static void SaveBase(Dictionary<string, object> state)
         {
             Dictionary<string, object> root = new Dictionary<string, object>();
-            root["savedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            root["savedAt"] = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             root["data"] = state;
             WriteUtf8(BaseFilePath, Api.Serialize(root));
         }
@@ -178,7 +178,7 @@ namespace QuantPivot
             List<object> mWl = MergeWatchList(dWl, pWl, bWl, preferDesktop, r);
 
             r.merged["appVersion"] = "desktop-4.3.0";
-            r.merged["exportedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            r.merged["exportedAt"] = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             r.merged["config"] = GetDict(desktop, "config") ?? new Dictionary<string, object>();
             r.merged["portfolio"] = mPf;
             r.merged["plan"] = mPlan;
@@ -1144,10 +1144,10 @@ namespace QuantPivot
                     }
                 }
                 catch { }
-                DateTime deadline = DateTime.Now.AddMilliseconds(timeoutMs);
-                while (DateTime.Now < deadline)
+                DateTime deadline = QpClock.Now.AddMilliseconds(timeoutMs);
+                while (QpClock.Now < deadline)
                 {
-                    int remain = (int)(deadline - DateTime.Now).TotalMilliseconds;
+                    int remain = (int)(deadline - QpClock.Now).TotalMilliseconds;
                     if (remain <= 0) break;
                     udp.Client.ReceiveTimeout = Math.Max(120, Math.Min(600, remain));
                     try

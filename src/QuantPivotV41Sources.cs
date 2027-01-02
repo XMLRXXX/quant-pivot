@@ -171,7 +171,7 @@ namespace QuantPivot
                 }
                 if (string.IsNullOrEmpty(curveId)) { err = "中债曲线目录未找到「中债国债收益率曲线」"; return false; }
 
-                DateTime now = DateTime.Now;
+                DateTime now = QpClock.Now;
                 for (int back = 0; back <= 12; back++)
                 {
                     DateTime day = now.Date.AddDays(-back);
@@ -272,7 +272,7 @@ namespace QuantPivot
             date = ""; close = double.NaN; pct = double.NaN; peg = double.NaN; err = "";
             try
             {
-                DateTime today = DateTime.Today;
+                DateTime today = QpClock.Today;
                 string from = today.AddDays(-20).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
                 string to = today.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
                 string url = "https://www.csindex.com.cn/csindex-home/perf/index-perf?indexCode=000300&startDate=" + from + "&endDate=" + to;
@@ -611,7 +611,7 @@ namespace QuantPivot
 
         public static QpP2SourceReport ProbeAll(PortfolioState st, PlanResult pr)
         {
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             QpP2SourceReport r = new QpP2SourceReport();
             r.generatedAt = now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             try { r.items.Add(BuildChinaBondItem(now)); }

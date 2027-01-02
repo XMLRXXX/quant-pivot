@@ -84,7 +84,7 @@ namespace QuantPivot
             lock (Gate)
             {
                 if (doc == null) return;
-                doc.updatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                doc.updatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
                 WriteAtomic(HealthPath, SafeJson(doc));
             }
         }
@@ -686,7 +686,7 @@ namespace QuantPivot
 
         public static QpTushareVerifyReport VerifyAndSave(PortfolioState st, QuoteSnapshot snap)
         {
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             QpTushareVerifyReport r = Verify(st, snap, now);
             WriteAtomic(VerifyPath, SafeJson(r));
             return r;

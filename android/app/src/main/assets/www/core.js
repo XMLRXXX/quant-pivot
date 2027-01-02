@@ -79,6 +79,18 @@
   function dateStr(d) {
     return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
   }
+  // 行情状态按北京时间（UTC+8）判断，不受设备时区影响；返回的 Date 本地字段即北京时间。
+  function beijingNow(ts) {
+    const raw = ts == null ? Date.now() : (ts instanceof Date ? ts.getTime() : Number(ts));
+    const t = Number.isFinite(raw) ? raw : Date.now();
+    return new Date(t + 8 * 3600000 + new Date(t).getTimezoneOffset() * 60000);
+  }
+  function beijingDateStr(ts) {
+    const raw = ts == null ? Date.now() : (ts instanceof Date ? ts.getTime() : Number(ts));
+    const t = Number.isFinite(raw) ? raw : Date.now();
+    const b = new Date(t + 8 * 3600000);
+    return b.getUTCFullYear() + '-' + pad2(b.getUTCMonth() + 1) + '-' + pad2(b.getUTCDate());
+  }
   function timeStr(d) { return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()); }
   function dateTimeStr(d) { return dateStr(d) + ' ' + timeStr(d); }
   function parseYmdHms(raw) {
@@ -325,7 +337,7 @@
     const rawTime = (f[30] || '').trim();
     const pretty = parseYmdHms(rawTime);
     const dText = pretty.length >= 10 ? pretty.slice(0, 10) : '';
-    const today = dateStr(new Date());
+    const today = beijingDateStr();
     const amtWan = num(f[37]);
     return {
       ok: true, symbol: symbol, market: symbol.slice(0, 2), code: (f[2] || symbol.slice(2)).trim(),
@@ -363,7 +375,7 @@
       price: price, pct: pct, change: change, prevClose: prev, open: open,
       high: num(p[4]), low: num(p[5]), amount: num(p[9]),
       dateText: dText, timeText: dText + ' ' + (p[31] || '').trim(),
-      statusText: dText && dText < dateStr(new Date()) ? '截至收盘' : '行情时间',
+      statusText: dText && dText < beijingDateStr() ? '截至收盘' : '行情时间',
       source: '新浪行情', isFund: false, kind: 'stock'
     };
   }
@@ -705,7 +717,7 @@
   }
   function estimateConfirmDate(h, applyDate) {
     // 15:00 后或非交易日提交顺延至下一开放日，再按 T+N 确认（QDII 默认 T+2）
-    let d = applyDate || new Date();
+    let d = applyDate || beijingNow();
     const hasClock = d && typeof d.getHours === 'function' && (d.getHours() || d.getMinutes() || d.getSeconds());
     if (hasClock && minutesOfDay(d) >= 15 * 60) d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
     return addTradingDays(nextTradingDay(d), confirmDaysOf(h));
@@ -714,14 +726,14 @@
     return isQdii(h) ? 10 : 7;
   }
   function estimateRedeemArrival(h, applyDate) {
-    let d = applyDate || new Date();
+    let d = applyDate || beijingNow();
     const hasClock = d && typeof d.getHours === 'function' && (d.getHours() || d.getMinutes() || d.getSeconds());
     if (hasClock && minutesOfDay(d) >= 15 * 60) d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
     const base = nextTradingDay(d);
     return addTradingDays(base, redemptionArrivalDays(h));
   }
   function settlementDatesText(h, now) {
-    const n = now || new Date();
+    const n = now || beijingNow();
     const cd = estimateConfirmDate(h, n);
     const ad = estimateRedeemArrival(h, n);
     return (isQdii(h) ? 'QDII' : '普通基金') + '：预计 ' + dateStr(cd) + ' 确认（T+' + confirmDaysOf(h) + '），赎回到账最迟 ' + dateStr(ad) + '（T+' + redemptionArrivalDays(h) + '，以销售机构为准）';
@@ -901,7 +913,7 @@
   }
   function applyFundAnnouncement(fund, r, now) {
     if (!fund || !r || !r.ok) return false;
-    now = now || new Date();
+    now = now || beijingNow();
     const today = dateStr(now);
     const prevNote = String(fund.annNote || '');
     if (r.purchase === 'resume') { fund.purchasePaused = false; if (fund.annLimit) fund.maxDailyBuy = 0; fund.annLimit = false; fund.annApproxLimit = false; }
@@ -1233,7 +1245,7 @@
 
   async function fetchSnapshot(config) {
     config = config || {};
-    const now = new Date();
+    const now = beijingNow();
     const today = dateStr(now);
     const warnings = [];
     const warn = function (s) { if (s) warnings.push(s); };
@@ -1589,6 +1601,7 @@
     return {
       time: timeStr(now),
       tradeDate: tradeDate,
+      phaseDate: today,
       phase: phase,
       tradingDay: tradingDay,
       indices: indices,
@@ -1963,7 +1976,7 @@
   }
 
   function buildPlan(snapshot, data, now) {
-    now = now || new Date();
+    now = now || beijingNow();
     data = data || {};
     const cfg = data.config || {};
     const planObj = (data.plan && typeof data.plan === 'object') ? data.plan : {};
@@ -2761,6 +2774,7 @@
     fmtFixed: fmtFixed, fmtMoney: fmtMoney, fmtSignedMoney: fmtSignedMoney, fmtPct: fmtPct, fmtInt: fmtInt,
     fmtAmountYi: fmtAmountYi, fmtPrice: fmtPrice, clsOf: clsOf, dateStr: dateStr, timeStr: timeStr,
     datetimeStr: dateTimeStr, parseDateOnly: parseDateOnly, isWeekday: isWeekday, phaseOf: phaseOf,
+    beijingNow: beijingNow, beijingDateStr: beijingDateStr,
     minutesOfDay: minutesOfDay,
     normalizeUsCode: normalizeUsCode, tencentSymbol: tencentSymbol,
     nativeFetch: nativeFetch,

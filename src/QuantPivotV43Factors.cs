@@ -318,7 +318,7 @@ namespace QuantPivot
             keep.Sort(delegate(QpFactorSnapshotVersion a, QpFactorSnapshotVersion b) { return string.CompareOrdinal(a.date ?? "", b.date ?? ""); });
             if (keep.Count > 120) keep.RemoveRange(0, keep.Count - 120);
             idx.items = keep;
-            idx.updatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            idx.updatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             Directory.CreateDirectory(System.IO.Path.Combine(Dir, "versions"));
             File.WriteAllText(SnapshotIndexPath, Api.Serialize(idx), new UTF8Encoding(false));
         }
@@ -353,7 +353,7 @@ namespace QuantPivot
         public static QpFactorLifecycleDoc BuildLifecycle(QpFactorEvalReport r, string snapshotId)
         {
             QpFactorLifecycleDoc doc = new QpFactorLifecycleDoc();
-            doc.generatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            doc.generatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             doc.snapshotId = snapshotId ?? "";
             doc.source = r == null ? "" : (r.source ?? "");
             doc.notes.Add("状态机：active 生产在用 / watch 观察 / retired 退役标记（不删除、不自动调权）/ draft 草稿（PIT 数据未接入）");
@@ -471,7 +471,7 @@ namespace QuantPivot
             }
             b.AppendLine("· 状态机汇总：active " + a + " · watch " + w + " · retired " + rt + " · draft " + d + "（retired 仅标记不删除；draft 财务因子 PIT 未接入不参与计算）");
             b.AppendLine("· 快照版本：" + SnapshotVersionSummary());
-            string asOf = r != null && !string.IsNullOrEmpty(r.endDate) ? r.endDate : DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            string asOf = r != null && !string.IsNullOrEmpty(r.endDate) ? r.endDate : QpClock.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             b.AppendLine("· " + QpFinancialPitService.SummaryText(asOf));
             b.AppendLine("· PIT 规则：财务观测必须带公告日 ann_date，只有 ann_date≤评估日 才能进入截面；缺失 ann_date 一律剔除，不猜测报告期。");
             return b.ToString();

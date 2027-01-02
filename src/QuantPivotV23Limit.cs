@@ -47,7 +47,7 @@ namespace QuantPivot
             {
                 LimitPoolData c;
                 DateTime at;
-                if (!force && cache.TryGetValue(date, out c) && cacheAt.TryGetValue(date, out at) && (DateTime.Now - at).TotalSeconds < 90)
+                if (!force && cache.TryGetValue(date, out c) && cacheAt.TryGetValue(date, out at) && (QpClock.Now - at).TotalSeconds < 90)
                     return c;
             }
             string dp = date.Replace("-", "");
@@ -61,7 +61,7 @@ namespace QuantPivot
             try { d = Parse(date, ztJson, dtJson, fbJson); } catch (Exception ex) { d = new LimitPoolData(); d.date = date; d.error = ex.Message; }
             if (d.ok)
             {
-                lock (sync) { cache[date] = d; cacheAt[date] = DateTime.Now; }
+                lock (sync) { cache[date] = d; cacheAt[date] = QpClock.Now; }
                 try { SaveCache(d); } catch { }
             }
             return d;
@@ -105,7 +105,7 @@ namespace QuantPivot
                 if (s != null && !string.IsNullOrEmpty(s.tradeDate) && s.tradeDate.Length >= 10) return s.tradeDate.Substring(0, 10);
             }
             catch { }
-            return DateTime.Now.ToString("yyyy-MM-dd");
+            return QpClock.Now.ToString("yyyy-MM-dd");
         }
 
         static double D(Dictionary<string, object> d, string k, double fallback)

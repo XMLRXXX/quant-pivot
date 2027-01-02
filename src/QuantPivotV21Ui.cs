@@ -65,8 +65,8 @@ namespace QuantPivot
 
         int NextNewsInterval()
         {
-            DateTime now = DateTime.Now;
-            bool weekday = now.DayOfWeek != DayOfWeek.Saturday && now.DayOfWeek != DayOfWeek.Sunday;
+            DateTime now = QpClock.Now;
+            bool weekday = QpTradeCalendar.IsTradingDay(now, null);
             TimeSpan t = now.TimeOfDay;
             if (weekday && t >= new TimeSpan(9, 14, 0) && t <= new TimeSpan(9, 31, 0)) return 60000;
             if (weekday && t >= new TimeSpan(9, 10, 0) && t <= new TimeSpan(15, 5, 0)) return 180000;
@@ -77,7 +77,7 @@ namespace QuantPivot
         {
             if (closing || newsWorker == null) return;
             if (newsRefreshing) return;
-            if (intel == null || intel.builtAt == DateTime.MinValue || (DateTime.Now - intel.builtAt).TotalSeconds > 60)
+            if (intel == null || intel.builtAt == DateTime.MinValue || (QpClock.Now - intel.builtAt).TotalSeconds > 60)
                 newsWake.Set();
         }
 
@@ -150,7 +150,7 @@ namespace QuantPivot
 
         static bool IsAuctionTime(DateTime now)
         {
-            if (now.DayOfWeek == DayOfWeek.Saturday || now.DayOfWeek == DayOfWeek.Sunday) return false;
+            if (!QpTradeCalendar.IsTradingDay(now, null)) return false;
             return now.TimeOfDay >= new TimeSpan(9, 15, 0) && now.TimeOfDay <= new TimeSpan(9, 25, 0);
         }
 
@@ -285,7 +285,7 @@ namespace QuantPivot
         void DrawAuctionCard(Graphics g, Palette p, float x, float y, float w, float h)
         {
             DrawKit.Card(g, p, x, y, w, h);
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             bool auction = IsAuctionTime(now);
             DrawKit.Left(g, "集合竞价 / 盘前股本", f15b, p.ink, x + 16, y + 10, w - 100, 24, false);
             string pill = auction ? "竞价时段" : "开盘/股本";

@@ -212,7 +212,7 @@ namespace QuantPivot
                 string dir = Path.GetDirectoryName(cachePath);
                 if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
                 Dictionary<string, object> root = new Dictionary<string, object>();
-                root["updatedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                root["updatedAt"] = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
                 root["source"] = "同花顺交易日历";
                 root["days"] = cached;
                 File.WriteAllText(cachePath, Api.Serialize(root), new UTF8Encoding(false));

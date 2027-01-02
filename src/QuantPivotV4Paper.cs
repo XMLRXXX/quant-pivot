@@ -270,11 +270,11 @@ namespace QuantPivot
         public static string LedgerPath { get { return Path.Combine(PaperDir, "paper_ledger.jsonl"); } }
         public static string EquityPath { get { return Path.Combine(PaperDir, "paper_equity.csv"); } }
 
-        static string Today() { return DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); }
+        static string Today() { return QpClock.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); }
 
         public static string NewRunId()
         {
-            string baseId = "run-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            string baseId = "run-" + QpClock.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
             string id = baseId; int n = 2;
             while (Directory.Exists(Path.Combine(ArchiveDir, id))) id = baseId + "-" + (n++);
             return id;
@@ -336,7 +336,7 @@ namespace QuantPivot
             {
                 a = new PaperAccount();
                 a.runId = cfg.runId; a.ruleVersion = cfg.ruleVersion; a.initialCash = cfg.initialCash; a.cash = cfg.initialCash;
-                a.startDate = cfg.startDate; a.createdAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                a.startDate = cfg.startDate; a.createdAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
                 a.updatedAt = a.createdAt;
                 SaveAccount(a);
             }
@@ -380,7 +380,7 @@ namespace QuantPivot
             {
                 Directory.CreateDirectory(PaperDir);
                 Dictionary<string, object> row = new Dictionary<string, object>();
-                row["time"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                row["time"] = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
                 row["type"] = type ?? ""; row["code"] = code ?? ""; row["side"] = side ?? ""; row["amount"] = amount; row["note"] = note ?? "";
                 File.AppendAllText(LedgerPath, Api.Serialize(row) + "\n", new UTF8Encoding(false));
             }
@@ -446,7 +446,7 @@ namespace QuantPivot
             Directory.CreateDirectory(PaperDir);
             bool cfgCreated = false;
             PaperConfig old = EnsureConfig(out cfgCreated);
-            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            string stamp = QpClock.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
             string adir = Path.Combine(ArchiveDir, (string.IsNullOrEmpty(old.runId) ? "run" : old.runId) + "_" + stamp);
             Directory.CreateDirectory(adir);
             string[] files = new string[] { ConfigPath, AccountPath, OrdersPath, LedgerPath, EquityPath };
@@ -466,11 +466,11 @@ namespace QuantPivot
             nc.autoFollow = old.autoFollow;
             nc.maxNewBuysPerDay = old.maxNewBuysPerDay;
             nc.maxRiskPerTradePct = old.maxRiskPerTradePct;
-            nc.startDate = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            nc.startDate = QpClock.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             SaveConfig(nc);
             PaperAccount na = new PaperAccount();
             na.runId = nc.runId; na.ruleVersion = nc.ruleVersion; na.initialCash = nc.initialCash; na.cash = nc.initialCash; na.startDate = nc.startDate;
-            na.createdAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture); na.updatedAt = na.createdAt;
+            na.createdAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture); na.updatedAt = na.createdAt;
             SaveAccount(na);
             SaveOrders(new List<PaperOrder>());
             SaveEquity(new List<PaperEquityPoint>());
@@ -484,7 +484,7 @@ namespace QuantPivot
     {
         static string CachePath(string code) { return Path.Combine(PaperStore.NavDir, code + ".json"); }
 
-        public static string TodayText() { return DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); }
+        public static string TodayText() { return QpClock.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); }
 
         public static PaperNavSeries LoadCached(string code)
         {
@@ -519,7 +519,7 @@ namespace QuantPivot
 
         static bool FetchEastmoney(string code, List<PaperNavPoint> pts)
         {
-            string url = "https://api.fund.eastmoney.com/f10/lsjz?fundCode=" + code + "&pageIndex=1&pageSize=160&_=" + DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture);
+            string url = "https://api.fund.eastmoney.com/f10/lsjz?fundCode=" + code + "&pageIndex=1&pageSize=160&_=" + QpClock.Now.Ticks.ToString(CultureInfo.InvariantCulture);
             string txt = Api.GetText(url, Encoding.UTF8, "https://fundf10.eastmoney.com/");
             Dictionary<string, object> root = Api.ParseJson(txt);
             Dictionary<string, object> data = J.D(root == null ? null : (root.ContainsKey("Data") ? root["Data"] : null));
@@ -756,7 +756,7 @@ namespace QuantPivot
                         double shares = Math.Round(net / nav, 4, MidpointRounding.AwayFromZero);
                         if (shares <= 0) { o.status = "rejected"; o.note = "确认净值为 0，无法成交"; acc.frozenCash = Math.Max(0, acc.frozenCash - o.amount); acc.cash += o.amount; continue; }
                         PaperLot lot = new PaperLot();
-                        lot.id = "L" + DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture);
+                        lot.id = "L" + QpClock.Now.Ticks.ToString(CultureInfo.InvariantCulture);
                         lot.code = o.code; lot.name = o.name; lot.buyDate = o.tradeDate; lot.confirmDate = today;
                         lot.shares = shares; lot.cost = o.amount; lot.buyNav = nav; lot.sourceOrderId = o.id;
                         acc.lots.Add(lot);
@@ -824,7 +824,7 @@ namespace QuantPivot
                     foreach (PaperLotSlice sl in o.slices)
                     {
                         PaperLot lot = new PaperLot();
-                        lot.id = string.IsNullOrEmpty(sl.lotId) ? ("R" + DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture)) : sl.lotId;
+                        lot.id = string.IsNullOrEmpty(sl.lotId) ? ("R" + QpClock.Now.Ticks.ToString(CultureInfo.InvariantCulture)) : sl.lotId;
                         lot.code = o.code; lot.name = o.name; lot.buyDate = sl.buyDate; lot.confirmDate = sl.confirmDate;
                         lot.shares = sl.shares; lot.cost = sl.cost; lot.buyNav = 0; lot.sourceOrderId = "restore-" + o.id;
                         acc.lots.Add(lot);
@@ -842,7 +842,7 @@ namespace QuantPivot
 
         static string NewOrderId(List<PaperOrder> orders)
         {
-            string baseId = "P" + DateTime.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
+            string baseId = "P" + QpClock.Now.ToString("yyyyMMddHHmmssfff", CultureInfo.InvariantCulture);
             string id = baseId; int n = 2;
             while (true)
             {
@@ -868,7 +868,7 @@ namespace QuantPivot
             // frozenCash is maintained incrementally; guard against tiny negative rounding
             if (acc.frozenCash < 0 && acc.frozenCash > -0.02) acc.frozenCash = 0;
             if (acc.cash < 0 && acc.cash > -0.02) acc.cash = 0;
-            acc.updatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            acc.updatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         }
 
         static bool PlaceOrderInternal(PortfolioData portfolio, PaperConfig cfg, PaperAccount acc, List<PaperOrder> orders,

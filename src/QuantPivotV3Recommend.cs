@@ -105,7 +105,7 @@ namespace QuantPivot
             if (r == null || string.IsNullOrEmpty(r.updatedAt)) return false;
             DateTime t;
             if (!DateTime.TryParseExact(r.updatedAt, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out t)) return false;
-            return Math.Abs((DateTime.Now - t).TotalHours) < maxAgeHours;
+            return Math.Abs((QpClock.Now - t).TotalHours) < maxAgeHours;
         }
 
         static void SaveCache(QpRecommendResult r)
@@ -313,7 +313,7 @@ namespace QuantPivot
             it.nav = bars[bars.Count - 1].close; it.navDate = bars[bars.Count - 1].date;
             it.d5 = d5; it.d20 = d20; it.d60 = d60; it.d120 = d120; it.d250 = d250;
             it.maxDrawdown = dd; it.volatility = vol;
-            it.updatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            it.updatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             if (th.horizon == "长线")
             {
                 it.score = Math.Round(longScore, 1);
@@ -350,7 +350,7 @@ namespace QuantPivot
             QpRecommendResult cached = LoadCache();
             if (!force && CacheFresh(cached, 6)) return cached;
             QpRecommendResult res = new QpRecommendResult();
-            res.updatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            res.updatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             res.source = "东方财富公开基金搜索 + 基金历史净值；本地量化评分（短线趋势/长线配置）";
             HashSet<string> held = new HashSet<string>();
             if (data != null && data.funds != null)

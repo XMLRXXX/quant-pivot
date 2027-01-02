@@ -100,7 +100,7 @@ namespace QuantPivot
         public static DcaRun Record(string planId, double nav, AppConfig config, PortfolioData data, PlanConfig cfg, out string error)
         {
             error = "";
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             string today = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             DcaPlan p = null;
             if (cfg != null && cfg.dcaPlans != null) foreach (DcaPlan x in cfg.dcaPlans) if (x != null && x.id == planId) p = x;
@@ -168,7 +168,7 @@ namespace QuantPivot
             LblMuted("每月扣款日（1–28）", 220, 222, 120, 20);
             dayNum = Num(220, 244, 110, 1, 28, 1, 0);
             LblMuted("起始日期", 346, 222, 170, 20);
-            startDate = DatePicker(346, 244, 170, DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            startDate = DatePicker(346, 244, 170, QpClock.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
             LblMuted("备注（可选）", 532, 222, 154, 20);
             noteBox = Tb(532, 244, 154, "", false);
             hint = LblMuted("扣款日遇周末/节假日按平台规则处理；到扣款日点「记一期」写入已确认买入流水。", 24, 286, 660, 34);
@@ -240,21 +240,21 @@ namespace QuantPivot
                 amountNum.Value = (decimal)Math.Max(0, p.amount);
                 dayNum.Value = Math.Max(1, Math.Min(28, p.day));
                 DateTime sd;
-                if (!DateTime.TryParseExact(p.startDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out sd)) sd = DateTime.Today;
+                if (!DateTime.TryParseExact(p.startDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out sd)) sd = QpClock.Today;
                 startDate.Value = sd;
                 noteBox.Text = p.note ?? "";
             }
             else
             {
                 BuildFundCombo("");
-                amountNum.Value = 0; dayNum.Value = 1; startDate.Value = DateTime.Today; noteBox.Text = "";
+                amountNum.Value = 0; dayNum.Value = 1; startDate.Value = QpClock.Today; noteBox.Text = "";
             }
             UpdateSummary();
         }
 
         void UpdateSummary()
         {
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             PortfolioState st = PortfolioStore.BuildState(data);
             if (selectedPlan < 0)
             {
@@ -281,7 +281,7 @@ namespace QuantPivot
             PortfolioFund f = funds[fundCombo.SelectedIndex];
             DcaPlan p;
             if (selectedPlan >= 0) p = cfg.dcaPlans[selectedPlan];
-            else { p = new DcaPlan(); p.id = Guid.NewGuid().ToString("N"); p.createdAt = DateTime.Now.Ticks; cfg.dcaPlans.Add(p); }
+            else { p = new DcaPlan(); p.id = Guid.NewGuid().ToString("N"); p.createdAt = QpClock.Now.Ticks; cfg.dcaPlans.Add(p); }
             p.code = f.code; p.name = f.name; p.amount = Math.Round(amount, 2); p.day = (int)dayNum.Value;
             p.startDate = startDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); p.note = noteBox.Text.Trim();
             PlanStore.SaveConfig(cfg);
@@ -304,7 +304,7 @@ namespace QuantPivot
             navNum.Value = 0;
             UpdateSummary();
             if (afterChange != null) afterChange();
-            MessageBox.Show(this, "已记定投 " + run.period + "：¥" + run.amount.ToString("N2", CultureInfo.InvariantCulture) + "，确认日 " + QpFeeGuard.EstimateConfirmDate(PortfolioStore.FindFund(data, p.code), DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "。", "定投计划", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "已记定投 " + run.period + "：¥" + run.amount.ToString("N2", CultureInfo.InvariantCulture) + "，确认日 " + QpFeeGuard.EstimateConfirmDate(PortfolioStore.FindFund(data, p.code), QpClock.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "。", "定投计划", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         void TogglePlan()

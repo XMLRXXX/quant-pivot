@@ -1084,7 +1084,7 @@ namespace QuantPivot
             c.trailingDrawdownPct = trail;
             c.dailyLossLimitPct = dLoss / 100.0; c.weeklyLossLimitPct = wLoss / 100.0; c.monthlyLossLimitPct = mLoss / 100.0;
             c.defenseNoBuy = cbRiskDefense.Checked; c.takeProfitEnabled = cbRiskTakeProfit.Checked;
-            c.cashUpdatedAt = Math.Abs(cash - src.cash) > 0.001 ? DateTime.Now.ToString("yyyy-MM-dd") : (src.cashUpdatedAt ?? "");
+            c.cashUpdatedAt = Math.Abs(cash - src.cash) > 0.001 ? QpClock.Now.ToString("yyyy-MM-dd") : (src.cashUpdatedAt ?? "");
             c.cashStaleDays = src.cashStaleDays;
             c.targets = new List<PlanTarget>();
             for (int i = 0; i < funds.Count; i++)

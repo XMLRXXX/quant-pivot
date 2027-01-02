@@ -120,7 +120,7 @@ namespace QuantPivot
             double loss = st == null ? 0 : Math.Max(0, -st.TotalProfit);
             c.startTotal = Math.Round(total, 2);
             c.targetTotal = Math.Round(total + loss, 2);
-            c.startedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv);
+            c.startedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", Inv);
             return c;
         }
 

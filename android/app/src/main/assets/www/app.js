@@ -461,7 +461,7 @@
       (d.config.holdings || []).forEach(function (h) { if (h && h.code && (Q.num(h.amount) || 0) > 0.005) active[h.code] = true; });
       Object.keys(d.plan.takeProfitDone).forEach(function (c) { if (!active[c]) delete d.plan.takeProfitDone[c]; });
     }
-    state.planResult = Q.buildPlan(state.snapshot, d, new Date());
+    state.planResult = Q.buildPlan(state.snapshot, d, Q.beijingNow());
     if (state.planResult && state.planResult.planMutated) savePlanCfg();
   }
   async function refresh() {
@@ -676,7 +676,7 @@
     const pr = state.planResult;
     const cfg = state.data.config || {};
     const score = Q.finite(Q.num(s.scTotal)) ? Math.round(Q.num(s.scTotal)) : null;
-    const band = s.band || '中性';
+    const band = (pr && pr.band) ? pr.band : (s.band || '中性');
     const ratio = pr ? pr.targetRatio : (band === '进攻' ? Math.max(0, 1 - (Q.finite(Q.num(cfg.cashRatioAttack)) ? Q.num(cfg.cashRatioAttack) : 0.10))
       : (band === '防守' ? Math.max(0, 1 - (Q.finite(Q.num(cfg.cashRatioDefense)) ? Q.num(cfg.cashRatioDefense) : 0.35))
         : Math.max(0, 1 - (Q.finite(Q.num(cfg.cashRatioNeutral)) ? Q.num(cfg.cashRatioNeutral) : 0.20))));
@@ -686,6 +686,8 @@
     const bandLine = band === '防守'
       ? '防守档：提高目标现金比例，默认<strong>禁止主动买入</strong>；等待数据修复与决策窗口。'
       : (band === '进攻' ? '进攻档：按进攻档目标现金比例配置权益，带宽触发才再平衡。' : '中性档：按中性档目标现金比例控制仓位，仅在带宽触发时再平衡。');
+    const phaseDate = s.phaseDate || s.tradeDate || (Q.beijingDateStr ? Q.beijingDateStr() : Q.dateStr(new Date()));
+    const quoteDateNote = (s.tradeDate && s.tradeDate !== phaseDate) ? ' · 行情 ' + Q.esc(s.tradeDate) : '';
     const setupHtml = (cfg.holdings || []).length ? '' :
       '<section class="card setup-card"><div class="card-title-row"><h3 class="card-title">开始建账</h3><span class="pill small accent">3 步完成</span></div>' +
       '<div class="setup-steps"><div class="setup-step"><b>1</b><div><div class="setup-t">设置可用现金与目标权重</div><div class="setup-d">「规则与目标」填现金与权重</div></div></div>' +
@@ -759,7 +761,7 @@
       '<section class="card hero">' +
         '<div class="hero-top">' +
           '<div class="hero-main">' +
-            '<div class="hero-kicker"><span>市场总分</span><span class="pill ' + bandCls(band) + '"><i class="dot"></i>' + band + '档</span><span class="faint">' + Q.esc(s.tradeDate || '') + ' ' + Q.esc(s.phase || '') + '</span></div>' +
+            '<div class="hero-kicker"><span>市场总分</span><span class="pill ' + bandCls(band) + '"><i class="dot"></i>' + band + '档</span><span class="faint">' + Q.esc(phaseDate) + ' ' + Q.esc(s.phase || '—') + quoteDateNote + '</span></div>' +
             '<div class="score-row"><span class="score-big numeric">' + (score == null ? '—' : score) + '</span><span class="score-unit">/ 100</span></div>' +
             '<div class="hero-band-line">' + bandLine + ' 目标权益 <strong>' + ratioPct + '%</strong>。</div>' +
           '</div>' +
@@ -1369,11 +1371,11 @@
     try {
       if (!window.QPResearch) throw new Error('研究模块未加载');
       const targets = window.QPResearch.buildSignalTargets(state.data.config || {}, state.data.researchPool || []);
-      if (!targets.length) { if (seq === R.scanSeq) { R.signals = []; R.scanAt = Q.timeStr(new Date()); R.scanning = false; } if (state.tab === 'research') renderAll(false); return; }
+      if (!targets.length) { if (seq === R.scanSeq) { R.signals = []; R.scanAt = Q.timeStr(Q.beijingNow()); R.scanning = false; } if (state.tab === 'research') renderAll(false); return; }
       const res = await window.QPResearch.scanTargets(targets);
       if (seq !== R.scanSeq) return;
       res.sort(function (a, b) { return (b.ok ? 1 : 0) - (a.ok ? 1 : 0) || (b.score || 0) - (a.score || 0); });
-      R.signals = res; R.scanAt = Q.timeStr(new Date());
+      R.signals = res; R.scanAt = Q.timeStr(Q.beijingNow());
     } catch (e) { if (seq === R.scanSeq) R.scanError = String((e && e.message) || e); }
     if (seq !== R.scanSeq) return;
     R.scanning = false;
@@ -1472,7 +1474,7 @@
     try {
       if (!window.QPResearch) throw new Error('研究模块未加载');
       const res = await window.QPResearch.fetchNews();
-      if (res && res.ok) { R.news = res; R.newsAt = Q.timeStr(new Date()); }
+      if (res && res.ok) { R.news = res; R.newsAt = Q.timeStr(Q.beijingNow()); }
       else { R.newsError = (res && res.error) || '资讯暂不可用'; if (!R.news) R.news = { ok: false, items: [], source: '' }; }
     } catch (e) { R.newsError = String((e && e.message) || e); }
     R.newsLoading = false;
@@ -2305,7 +2307,7 @@
     const titleMap = { buy: '加仓 / 买入', sell: '卖出 / 减仓', dividend: '红利再投', cashDividend: '现金分红', calibrate: '校准持仓', convert: '基金转换' };
     let code = sh.code || '';
     const h = (cfg.holdings || []).filter(function (x) { return x.code === code; })[0];
-    const confirmDefault = h ? Q.dateStr(Q.estimateConfirmDate(h, new Date())) : today;
+    const confirmDefault = h ? Q.dateStr(Q.estimateConfirmDate(h, Q.beijingNow())) : today;
     const pickHtml = code ? '<div class="form-field"><div class="form-label">基金</div><div class="form-static">' + Q.esc(h ? h.name : code) + ' <span class="row-code">' + Q.esc(code) + '</span></div></div>'
       : '<div class="form-field"><label class="form-label" for="trade-code">选择持仓基金</label><select class="form-input" id="trade-code">' + (cfg.holdings || []).map(function (x) { return '<option value="' + Q.esc(x.code) + '">' + Q.esc(x.name) + ' ' + Q.esc(x.code) + '</option>'; }).join('') + '</select></div>';
     const cur = h ? Q.num(h.amount) : 0;
@@ -2414,7 +2416,7 @@
         fld('单日最多笔数', 'plan-maxorders', plan.maxOrders, 'inputmode="numeric"') +
         fld('持有期硬保护（天，0=关闭）', 'plan-feeguard', plan.feeGuardDays, 'inputmode="numeric"') +
         fld('自定义休市日（可选，逗号分隔）', 'plan-extra-holidays', (cfg.customHolidays || []).join(', '), 'placeholder="如 2028-01-03,2028-02-08"') +
-      '</div><div class="form-hint">0 = 不冻结，仅提示赎回费；>0 未满期冻结。' + Q.esc(Q.calendarNote(new Date())) + '；QDII 默认 T+2 确认，赎回到账 T+10 内。</div></div>' +
+      '</div><div class="form-hint">0 = 不冻结，仅提示赎回费；>0 未满期冻结。' + Q.esc(Q.calendarNote(Q.beijingNow())) + '；QDII 默认 T+2 确认，赎回到账 T+10 内。</div></div>' +
       '<div class="form-section"><div class="form-section-title">档位纪律与止损止盈</div>' +
         '<label class="check-row"><input type="checkbox" id="plan-defense-nobuy"' + (plan.defenseNoBuy !== false ? ' checked' : '') + '><span>防守档禁止主动买入（含低配补齐）</span></label>' +
         '<label class="check-row"><input type="checkbox" id="plan-short"' + (plan.enableShortTerm !== false ? ' checked' : '') + '><span>启用短线止损/止盈矩阵（趋势/反转硬止损，+1R/+2R 分批止盈）</span></label>' +
@@ -2833,7 +2835,7 @@
   // ---------------- 独立定投计划 ----------------
   function dcaPad2(n) { return (n < 10 ? '0' : '') + n; }
   function dcaDueInfo(p, now) {
-    now = now || new Date();
+    now = now || Q.beijingNow();
     const today = L.todayStr(now);
     const start = String(p.startDate || today);
     let y = now.getFullYear(), m = now.getMonth();
@@ -2867,7 +2869,7 @@
     const plan = state.data.plan || {};
     const plans = plan.dcaPlans || [];
     const holdings = (state.data.config && state.data.config.holdings) || [];
-    const now = new Date();
+    const now = Q.beijingNow();
     const edit = sh.editId ? plans.filter(function (x) { return x.id === sh.editId; })[0] : null;
     const cards = plans.length ? plans.map(function (p) {
       const info = dcaDueInfo(p, now);
@@ -2935,7 +2937,7 @@
     const p = (plan.dcaPlans || []).filter(function (x) { return x.id === id; })[0];
     if (!p) throw new Error('定投计划不存在');
     if (!p.enabled) throw new Error('计划已暂停，请先启用');
-    const info = dcaDueInfo(p, new Date());
+    const info = dcaDueInfo(p, Q.beijingNow());
     if (!info.isDue) throw new Error('未到扣款日（' + info.dueDate + '），届时再记一期');
     const h = (state.data.config.holdings || []).filter(function (x) { return x.code === p.code; })[0];
     if (!h) throw new Error('持仓中未找到该基金，请先添加持仓');
@@ -2950,7 +2952,7 @@
     if (!Array.isArray(pf.trades)) pf.trades = [];
     const tradeId = L.uid('tr');
     const fee = Q.round2(Q.buyFeeAmount(h, p.amount));
-    const confirmDate = Q.dateStr(Q.estimateConfirmDate(h, new Date()));
+    const confirmDate = Q.dateStr(Q.estimateConfirmDate(h, Q.beijingNow()));
     const runId = L.uid('dcar');
     pf.trades.push({
       id: tradeId, date: today, code: p.code, type: 'buy', amount: Q.round2(p.amount), profit: 0,
@@ -2976,7 +2978,7 @@
     await Promise.all(funds.map(async function (f) {
       try {
         const r = await Q.fetchFundAnnouncementState(f);
-        if (r && r.ok) { Q.applyFundAnnouncement(f, r, new Date()); ok++; } else fail++;
+        if (r && r.ok) { Q.applyFundAnnouncement(f, r, Q.beijingNow()); ok++; } else fail++;
       } catch (e) { fail++; }
       done++; state.annMsg = '正在读取公告 ' + done + '/' + funds.length;
     }));
@@ -2984,7 +2986,7 @@
       L.recalculate(state.data); saveAllData(); rebaseSnapshot(); recomputePlan();
     }
     state.annBusy = false;
-    state.annMsg = '已更新 ' + ok + ' 只' + (fail ? '，失败 ' + fail + ' 只' : '') + ' · ' + Q.timeStr(new Date());
+    state.annMsg = '已更新 ' + ok + ' 只' + (fail ? '，失败 ' + fail + ' 只' : '') + ' · ' + Q.timeStr(Q.beijingNow());
     // 后台刷新（启动时自动）不改写已打开的表单，避免覆盖用户正在输入的内容；结果在下次渲染或手动刷新时显示。
     renderAll(false); if (showResult && state.sheet) renderSheet();
     if (showResult) toast(state.annMsg);
@@ -3057,7 +3059,7 @@
     };
     const content = JSON.stringify(payload, null, 2);
     try {
-      Bridge.exportBackup('QuantPivot-backup-' + Q.dateStr(new Date()) + '.json', content);
+      Bridge.exportBackup('QuantPivot-backup-' + Q.beijingDateStr() + '.json', content);
     } catch (e) {
       toast('无法调用系统导出：' + (e && e.message ? e.message : '未知错误'));
     }

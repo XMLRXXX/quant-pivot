@@ -138,7 +138,7 @@ namespace QuantPivot
                     if (idx >= 0 && int.TryParse(fn.Substring(idx + 2), out rev) && rev > maxRev) maxRev = rev;
                 }
                 int next = maxRev + 1;
-                string savedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                string savedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
                 string submittedAt = PlanStore.SubmittedAt(r.date);
                 QpLedgerRecord rec = ToRecord(r, next, savedAt, submittedAt);
                 string path = Path.Combine(LedgerDir, r.date + "_r" + next.ToString(CultureInfo.InvariantCulture) + ".json");
@@ -435,7 +435,7 @@ namespace QuantPivot
         public static string CreateBackup(out int copiedFiles)
         {
             copiedFiles = 0;
-            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            string stamp = QpClock.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
             Directory.CreateDirectory(BackupRoot);
             string dir = Path.Combine(BackupRoot, "qp-backup-" + stamp);
             int seq = 2;
@@ -470,7 +470,7 @@ namespace QuantPivot
             {
                 StringBuilder sb = new StringBuilder();
                 sb.AppendLine("QuantPivot 本地备份");
-                sb.AppendLine("备份时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+                sb.AppendLine("备份时间：" + QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
                 sb.AppendLine("文件数：" + copiedFiles);
                 sb.AppendLine("包含：config.json / portfolio.json / watchlist.json / plan.json / data/plan / data/recovery / data/history / data/paper（模拟盘，独立隔离）");
                 sb.AppendLine("不含：data/kline 行情缓存、data/backups 旧备份。");

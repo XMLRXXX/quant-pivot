@@ -69,7 +69,7 @@ namespace QuantPivot
         {
             c = Normalize(c);
             Directory.CreateDirectory(PaperStore.PaperDir);
-            c.updatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            c.updatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             string tmp = ConfigPath + ".tmp";
             File.WriteAllText(tmp, Api.Serialize(c), new UTF8Encoding(false));
             if (File.Exists(ConfigPath)) File.Delete(ConfigPath);

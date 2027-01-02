@@ -690,7 +690,7 @@ namespace QuantPivot
         {
             PlanCheckedState st = LoadState(date);
             st.date = date;
-            if (string.IsNullOrEmpty(st.submittedAt)) st.submittedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            if (string.IsNullOrEmpty(st.submittedAt)) st.submittedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             if (!string.IsNullOrEmpty(orderId) && !st.submittedIds.Contains(orderId)) st.submittedIds.Add(orderId);
             SaveState(st);
         }
@@ -748,7 +748,7 @@ namespace QuantPivot
                     }
                 }
                 Directory.CreateDirectory(StateDir);
-                File.WriteAllText(ClearedPath, "{\"clearedAt\":\"" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "\",\"removed\":" + removed.ToString(CultureInfo.InvariantCulture) + "}", new UTF8Encoding(false));
+                File.WriteAllText(ClearedPath, "{\"clearedAt\":\"" + QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "\",\"removed\":" + removed.ToString(CultureInfo.InvariantCulture) + "}", new UTF8Encoding(false));
             }
             catch { }
             return removed;
@@ -1961,7 +1961,7 @@ namespace QuantPivot
 
         public static PlanResult BuildNow(PlanConfig cfg, PortfolioData data, PortfolioState st, QuoteSnapshot snap, bool forceFetch)
         {
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             string today = now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             string batchStartBefore = cfg == null ? "" : (cfg.batchStartDate ?? "");
             if (PlanStore.HasSubmitted(today))

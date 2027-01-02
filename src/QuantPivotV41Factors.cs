@@ -148,7 +148,7 @@ namespace QuantPivot
         {
             StringBuilder b = new StringBuilder();
             b.AppendLine("枢机 · 因子台账（P0）");
-            b.AppendLine("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+            b.AppendLine("生成时间：" + QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
             b.AppendLine("清单：" + StatusSummary());
             b.AppendLine("口径：只读台账，不修改评分权重；候选因子仅登记观察，未接入任何买卖决策。");
             b.AppendLine();
@@ -727,7 +727,7 @@ namespace QuantPivot
         public static QpFactorEvalReport EvaluatePanel(QpFactorPanel panel)
         {
             QpFactorEvalReport r = new QpFactorEvalReport();
-            r.generatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            r.generatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
             r.notes.Add("口径：因子只用当日及以前数据；5/20/60 日前瞻收益仅作评价标签；RankIC=Spearman 秩相关。");
             r.notes.Add("分组：每日按因子值降序，前 30% 为多头组、后 30% 为空头组（至少各 1 个）；多空差=多头均收-空头均收；换手=相邻有效交易日多头组单边变更比例。");
             r.notes.Add("样本外：按日期先后前 70% 计算、后 30% 检验；只出体检报告，不自动改任何评分权重。");
@@ -983,7 +983,7 @@ namespace QuantPivot
                 List<QpFactorPoint> rows = byDate[bestDate];
                 QpFactorDailySnapshot snap = new QpFactorDailySnapshot();
                 snap.date = bestDate;
-                snap.generatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+                snap.generatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
                 snap.source = panel.source;
                 snap.symbols = rows.Count;
                 foreach (QpFactorPoint p in rows)

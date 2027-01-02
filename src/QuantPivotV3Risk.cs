@@ -6,8 +6,21 @@ using System.Text;
 
 namespace QuantPivot
 {
+    // 统一北京时间（UTC+8），不受 Windows 系统时区设置影响；返回的 DateTime 本地字段即北京时间。
+    static class QpClock
+    {
+        static readonly TimeSpan BeijingOffset = TimeSpan.FromHours(8);
+        public static DateTime Now
+        {
+            get { return DateTime.SpecifyKind(DateTimeOffset.UtcNow.ToOffset(BeijingOffset).DateTime, DateTimeKind.Unspecified); }
+        }
+        public static DateTime Today { get { return Now.Date; } }
+        public static string DateStr() { return Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); }
+        public static string TimeStr() { return Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture); }
+    }
+
     // ======================= v3.0 native C# risk kernel =======================
-    // Pure calculation helpers only: no UI, no DateTime.Now, no network.
+    // Pure calculation helpers only: no UI, no clock reads by default, no network.
 
     class QpDataAudit
     {

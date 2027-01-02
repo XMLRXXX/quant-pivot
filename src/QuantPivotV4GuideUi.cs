@@ -27,7 +27,7 @@ namespace QuantPivot
         GuideResult V4BuildGuide()
         {
             V4EnsureGuideCfg();
-            try { return GuideEngine.Build(planResult, v4GuideCfg, DateTime.Now); }
+            try { return GuideEngine.Build(planResult, v4GuideCfg, QpClock.Now); }
             catch (Exception ex)
             {
                 GuideResult r = new GuideResult();
@@ -54,7 +54,7 @@ namespace QuantPivot
             PortfolioData pf = portfolio;
             PlanResult pr = planResult;
             GuideConfig gc = v4GuideCfg;
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             ThreadPool.QueueUserWorkItem(delegate
             {
                 PaperRuntime rt = null; string err = "";
@@ -81,14 +81,14 @@ namespace QuantPivot
             v4PaperLoading = true;
             int seq = ++v4PaperSeq;
             PortfolioData pf = portfolio;
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             ThreadPool.QueueUserWorkItem(delegate
             {
                 PaperRuntime rt = null; string err = "";
                 try
                 {
                     rt = task();
-                    if (rt != null) { try { PaperEngine.BuildViews(rt, pf, DateTime.Now, true); } catch { } }
+                    if (rt != null) { try { PaperEngine.BuildViews(rt, pf, QpClock.Now, true); } catch { } }
                 }
                 catch (Exception ex) { err = ex.Message; }
                 V22Post(delegate
@@ -118,7 +118,7 @@ namespace QuantPivot
             string msg = "只写入模拟盘，不改真实持仓、流水或操作单执行状态。\n\n" + o.name + "（" + o.code + "）\n模拟" + sideTxt + " ¥" + o.amount.ToString("N2", CultureInfo.InvariantCulture) + "\n\n确认记入模拟盘？";
             if (!ConfirmDialog.Ask(this, config, "只记模拟盘", msg, "记入模拟盘", false)) return;
             V4EnsureGuideCfg();
-            PortfolioData pf = portfolio; PlanResult pr = planResult; GuideConfig gc = v4GuideCfg; PlanOrder target = o; DateTime now = DateTime.Now;
+            PortfolioData pf = portfolio; PlanResult pr = planResult; GuideConfig gc = v4GuideCfg; PlanOrder target = o; DateTime now = QpClock.Now;
             V4StartPaperTask(delegate
             {
                 bool ok; string m;
@@ -173,7 +173,7 @@ namespace QuantPivot
                 v4GuideCfg.autoFollow = !v4GuideCfg.autoFollow;
                 GuideStore.Save(v4GuideCfg);
                 GuideConfig gc = v4GuideCfg; bool on = gc.autoFollow;
-                PortfolioData pf = portfolio; PlanResult pr = planResult; DateTime now = DateTime.Now;
+                PortfolioData pf = portfolio; PlanResult pr = planResult; DateTime now = QpClock.Now;
                 V4StartPaperTask(delegate { return PaperEngine.Sync(pf, pr, gc, now, false, on); });
                 ShowToast("模拟盘自动跟随已" + (on ? "开启（只影响模拟盘）" : "关闭"));
                 return true;
@@ -186,7 +186,7 @@ namespace QuantPivot
                     if (dlg.ShowDialog(this) != DialogResult.OK) return true;
                     string code = dlg.SelectedCode; string sd = dlg.SelectedSide; double amount = dlg.Amount;
                     V4EnsureGuideCfg();
-                    PortfolioData pf = portfolio; PlanResult pr = planResult; GuideConfig gc = v4GuideCfg; DateTime now = DateTime.Now;
+                    PortfolioData pf = portfolio; PlanResult pr = planResult; GuideConfig gc = v4GuideCfg; DateTime now = QpClock.Now;
                     V4StartPaperTask(delegate
                     {
                         bool ok; string m;
@@ -199,7 +199,7 @@ namespace QuantPivot
             {
                 if (!ConfirmDialog.Ask(this, config, "撤销模拟单", "撤销后释放冻结资金/份额，不产生真实影响。\n\n确认撤销该模拟单？", "撤销", false)) return true;
                 V4EnsureGuideCfg();
-                PortfolioData pf = portfolio; PlanResult pr = planResult; GuideConfig gc = v4GuideCfg; DateTime now = DateTime.Now; string oid = tag;
+                PortfolioData pf = portfolio; PlanResult pr = planResult; GuideConfig gc = v4GuideCfg; DateTime now = QpClock.Now; string oid = tag;
                 V4StartPaperTask(delegate
                 {
                     bool ok; string m;
@@ -211,7 +211,7 @@ namespace QuantPivot
             {
                 if (!ConfirmDialog.Ask(this, config, "重置模拟轮次", "将归档当前模拟轮次（配置/账户/订单/流水/权益），并以同样初始资金新建一轮。\n真实持仓、流水和操作单不受影响。\n\n确认重置？", "归档并重置", true)) return true;
                 V4EnsureGuideCfg();
-                PortfolioData pf = portfolio; PlanResult pr = planResult; GuideConfig gc = v4GuideCfg; DateTime now = DateTime.Now;
+                PortfolioData pf = portfolio; PlanResult pr = planResult; GuideConfig gc = v4GuideCfg; DateTime now = QpClock.Now;
                 V4StartPaperTask(delegate
                 {
                     string adir;

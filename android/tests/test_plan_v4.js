@@ -288,6 +288,18 @@ check('buildPlan v4：大额再平衡卖出分 2 个交易日（第 1 日先卖 
   assert.ok(!data.plan.rebalanceSellStart['999001'], '第2日应清除分批记录');
 });
 
+check('北京时间状态：日期/时间/休市判断按 UTC+8，不受设备时区影响', () => {
+  const sat = Date.parse('2027-01-02T08:14:52Z'); // 北京时间 2027-01-02 16:14:52 周六
+  assert.strictEqual(QP.beijingDateStr(sat), '2027-01-02');
+  assert.strictEqual(QP.timeStr(QP.beijingNow(sat)), '16:14:52');
+  assert.strictEqual(QP.phaseOf(QP.beijingNow(sat)), '休市');
+  const mon = Date.parse('2027-01-04T01:31:00Z'); // 北京时间 2027-01-04 09:31 周一
+  assert.strictEqual(QP.beijingDateStr(mon), '2027-01-04');
+  assert.strictEqual(QP.phaseOf(QP.beijingNow(mon)), '交易中');
+  const ledgerDay = vm.runInContext('(function(){const old=Date.now;Date.now=function(){return Date.parse("2027-01-01T17:30:00Z");};const s=window.QPLedger.todayStr();Date.now=old;return s;})()', sandbox);
+  assert.strictEqual(ledgerDay, '2027-01-02'); // 账本默认日期同样取北京时间，而非设备本地日期
+});
+
 let failed = 0;
 for (const c of checks) {
   console.log((c.ok ? 'PASS ' : 'FAIL ') + c.name + (c.ok ? '' : ' :: ' + c.error));

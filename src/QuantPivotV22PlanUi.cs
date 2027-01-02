@@ -34,8 +34,8 @@ namespace QuantPivot
             {
                 planResult = new PlanResult();
                 planResult.ok = false; planResult.error = ex.Message;
-                planResult.date = DateTime.Now.ToString("yyyy-MM-dd");
-                planResult.generatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                planResult.date = QpClock.Now.ToString("yyyy-MM-dd");
+                planResult.generatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss");
             }
             planLoading = false;
         }
@@ -50,9 +50,9 @@ namespace QuantPivot
                 Invalidate();
                 return;
             }
-            if (!force && PlanStore.HasSubmitted(DateTime.Now.ToString("yyyy-MM-dd")))
+            if (!force && PlanStore.HasSubmitted(QpClock.Now.ToString("yyyy-MM-dd")))
             {
-                if (planResult == null) planResult = PlanStore.LoadResult(DateTime.Now.ToString("yyyy-MM-dd"));
+                if (planResult == null) planResult = PlanStore.LoadResult(QpClock.Now.ToString("yyyy-MM-dd"));
                 Invalidate();
                 return;
             }
@@ -71,7 +71,7 @@ namespace QuantPivot
                 catch (Exception ex)
                 {
                     r = new PlanResult(); r.ok = false; r.error = ex.Message;
-                    r.date = DateTime.Now.ToString("yyyy-MM-dd"); r.generatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                    r.date = QpClock.Now.ToString("yyyy-MM-dd"); r.generatedAt = QpClock.Now.ToString("yyyy-MM-dd HH:mm:ss");
                 }
                 try { if (r != null && r.ok) PlanStore.SaveResult(r); } catch { }
                 V22Post(delegate
@@ -250,18 +250,14 @@ namespace QuantPivot
 
         static string V22WindowText(DateTime now)
         {
-            if (now.DayOfWeek == DayOfWeek.Saturday || now.DayOfWeek == DayOfWeek.Sunday) return "休市 · 仅供下一交易日预排";
-            TimeSpan t = now.TimeOfDay;
-            if (t < new TimeSpan(14, 30, 0)) return "14:30 前 · 预演（未到决策窗口）";
-            if (t < new TimeSpan(15, 0, 0)) return "14:30–15:00 · 决策窗口（15:00 前可提交）";
-            return "15:00 后 · 今日订单失效，仅供下一交易日预排";
+            return QpTradeCalendar.WindowStatus(now, null);
         }
 
         float V22DrawPlan(Graphics g, Palette p, float cx, float cy, float cw, float ch)
         {
             V22EnsureInit();
             if (planConfig == null) planConfig = PlanStore.LoadConfig(portfolio);
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             string win = V22WindowText(now);
             // top strip
             float topH = 104f;
@@ -310,7 +306,7 @@ namespace QuantPivot
             }
             string winTxt = planResult != null && planResult.ok && !string.IsNullOrEmpty(planResult.windowStatus) ? planResult.windowStatus : win;
             float wpw = Math.Min(cw * 0.46f, Math.Max(170f, PillWidth(g, winTxt) + 4f));
-            bool inWin = planResult != null && planResult.ok ? planResult.actionable : (now.TimeOfDay <= new TimeSpan(15, 0, 0) && now.DayOfWeek != DayOfWeek.Saturday && now.DayOfWeek != DayOfWeek.Sunday && now.TimeOfDay >= new TimeSpan(14, 30, 0));
+            bool inWin = planResult != null && planResult.ok ? planResult.actionable : (now.TimeOfDay < new TimeSpan(15, 0, 0) && now.TimeOfDay >= new TimeSpan(14, 30, 0) && QpTradeCalendar.IsTradingDay(now, null));
             DrawPill(g, p, winTxt, inWin ? p.accent : p.muted, p.soft, cx + cw - 18 - wpw, cy + 44, 22);
 
             // tabs
@@ -677,7 +673,7 @@ namespace QuantPivot
             DrawKit.Left(g, "执行时点与纪律", f15b, p.ink, rx + 16, y + 12, 130, 22, false);
             string[] steps = { "14:30 前：预演，不出决策单", "14:30–15:00：决策单（15:00 前提交）", "15:00 后：订单失效，仅供下一交易日预排" };
             int curStep = -1;
-            DateTime now = DateTime.Now;
+            DateTime now = QpClock.Now;
             PlanRiskContext calCtx = new PlanRiskContext();
             calCtx.tradingDayHint = true;
             if (QpTradeCalendar.IsTradingDay(now, calCtx))
@@ -851,11 +847,11 @@ namespace QuantPivot
                     "012643=" + p012643ok + " 004433=" + p004433ok + " goldStock=" + goldStockOk + " plainRedHint=" + plainRedHint);
 
                 KlineSeries vks = new KlineSeries(); vks.ok = true; vks.source = "selftest";
-                vks.bars.Add(new Bar { date = DateTime.Today.AddDays(-2).ToString("yyyy-MM-dd"), open = 1, high = 1.2, low = 0.9, close = 1.1, volume = 100 });
-                vks.bars.Add(new Bar { date = DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd"), open = 1.1, high = 1.3, low = 1.0, close = 1.2, volume = 120 });
+                vks.bars.Add(new Bar { date = QpClock.Today.AddDays(-2).ToString("yyyy-MM-dd"), open = 1, high = 1.2, low = 0.9, close = 1.1, volume = 100 });
+                vks.bars.Add(new Bar { date = QpClock.Today.AddDays(-1).ToString("yyyy-MM-dd"), open = 1.1, high = 1.3, low = 1.0, close = 1.2, volume = 120 });
                 KlineService.ValidateSeries(vks);
                 KlineSeries badks = new KlineSeries(); badks.ok = true; badks.source = "selftest";
-                badks.bars.Add(new Bar { date = DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd"), open = 1, high = 0.8, low = 0.9, close = 1.1, volume = 100 });
+                badks.bars.Add(new Bar { date = QpClock.Today.AddDays(-1).ToString("yyyy-MM-dd"), open = 1, high = 0.8, low = 0.9, close = 1.1, volume = 100 });
                 KlineService.ValidateSeries(badks);
                 check("v381 kline validate", vks.ok && vks.qualityLevel == "PASS" && !badks.ok && badks.qualityLevel == "FAIL",
                     "good=" + vks.qualityLevel + " bad=" + badks.qualityLevel + " " + badks.error);
